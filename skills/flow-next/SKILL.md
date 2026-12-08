@@ -12,7 +12,7 @@ metadata:
 
 ## Activation Contract
 
-Use on explicit `/flow-next` invocation, or when the person types `siguiente` in a repo whose `AGENTS.md` carries the Orquestación `registro` block (`siguiente` is the same command). Pi only, in the principal conversation. No delegation and no runtime script: this skill is the only authority. It starts ONE task of the repo's own roadmap; it never delivers it.
+Use on explicit `/flow-next` invocation, or when the person types `siguiente` in a repo whose `AGENTS.md` carries the Orquestación `registro` block (`siguiente` is the same command). Pi only, in the principal conversation, which takes the task, implements it and keeps the gate, the roadmap, the person's decisions and the report. No runtime script: this skill is the only authority. Implementation is not handed to another agent by default, but ordinary harness delegation is never suppressed: read-only independent verification when the work is high risk or the repository requires it (for example a critical zone), read-only exploration when discovery exceeds the evidence budget, and a bounded implementation writer only when the harness's own triggers call for it. Those agents never commit, push, create or switch branches, open or merge a pull request, or answer the person's decisions. It starts ONE task of the repo's own roadmap; it never delivers it.
 
 Arguments: `/flow-next` (take the next task), `/flow-next <ID>` (take that row), `/flow-next ?` (only report which row is next and why), `--confirm` (always show the summary first, even when every condition holds).
 
