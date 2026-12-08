@@ -79,3 +79,13 @@ test("it never creates or switches branches, never commits, pushes or opens PRs,
   assert.match(s, /one task per invocation/i);
   assert.match(s, /`Siguiente: ...`/);
 });
+
+test("the task stays in the principal conversation, but the harness's read-only verification and exploration are not suppressed; no agent is named", () => {
+  for (const t of [SKILL(), PROMPT()]) {
+    assert.doesNotMatch(t, /Do not delegate|No delegation/);
+    assert.match(t, /independent verification/i);
+    assert.match(t, /read-only/);
+    assert.match(t, /never commit, push/i);
+    assert.doesNotMatch(t, /gentle-ai-/);
+  }
+});
