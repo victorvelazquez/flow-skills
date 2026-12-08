@@ -228,7 +228,7 @@ Las query keys se arman con fábricas por feature (`userKeys.list(filters)`), no
 **Por defecto:** **un solo cliente `fetch` tipado** en `src/lib/api-client.ts`, sin dependencias:
 
 - Envía la cookie de sesión (`credentials: 'include'`) y un timeout con `AbortSignal`.
-- Desenvuelve el envelope `{ data, meta }` y convierte `{ error }` en un `ApiError` con `status`, `code`, `message` y `requestId` (ver `api-contract.md` y `error-catalog.md`).
+- Desenvuelve el envelope `{ data, meta }` y convierte `{ error }` en un `ApiError` con `status`, `code`, `message`, `requestId` y `details` (ver `api-contract.md` §11 y `error-catalog.md`).
 - Ante un `401`, invalida la sesión y manda al login.
 - Puede validar la respuesta con un esquema Zod cuando el contrato lo pide.
 
@@ -240,6 +240,7 @@ export class ApiError extends Error {
     readonly code: string,
     message: string,
     readonly requestId?: string,
+    readonly details?: Record<string, unknown> | null,
   ) {
     super(message);
   }
@@ -256,7 +257,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const body = res.status === 204 ? undefined : await res.json();
   if (!res.ok) {
     const e = body?.error ?? {};
-    throw new ApiError(res.status, e.code ?? 'SYS_001', e.message ?? res.statusText, e.requestId);
+    throw new ApiError(res.status, e.code ?? 'SYS_001', e.message ?? res.statusText, e.requestId, e.details);
   }
   return body as T;
 }
