@@ -1,10 +1,13 @@
 # API Contract — Backend ↔ Frontend
 
-> **Propósito:** Fuente de verdad del contrato de comunicación entre el backend NestJS y el frontend React.
-> Define envelopes de respuesta, estructura de errores, autenticación, paginación y headers requeridos.
-> Cualquier cambio en el backend que afecte este contrato debe reflejarse aquí primero.
-> Ver `backend-patterns.md` para implementaciones server-side. Ver `frontend-stack.md` para implementaciones client-side.
-> Última actualización: 2026-03-19
+> **Propósito:** fuente de verdad del contrato entre el backend NestJS y el frontend React: envelopes,
+> errores, sesión, paginación, headers y cómo se comparte el contrato entre los dos lados.
+> Cualquier cambio en el backend que afecte este contrato se escribe aquí primero.
+> Sin versiones: cada librería usa la última estable al iniciar y la versión vive en el lockfile.
+> Un proyecto que se aparta de este contrato lo deja escrito en un ADR propio; sin ADR, vale este documento
+> (ver `.agent/rules/playbook.md`).
+> Ver `backend-stack.md` y `frontend-stack.md` para las elecciones por defecto de cada lado y
+> `error-catalog.md` para los códigos de error.
 
 ---
 
@@ -15,14 +18,14 @@
 3. [Paginación](#3-paginación)
 4. [Estructura de Errores](#4-estructura-de-errores)
 5. [Códigos de Error](#5-códigos-de-error)
-6. [Autenticación — JWT Bearer](#6-autenticación--jwt-bearer)
-7. [Refresh Token — HttpOnly Cookie](#7-refresh-token--httponly-cookie)
+6. [Sesión — Cookie de la librería de autenticación](#6-sesión--cookie-de-la-librería-de-autenticación)
+7. [Rutas de autenticación — `/api/auth/*`](#7-rutas-de-autenticación--apiauth)
 8. [Headers](#8-headers)
 9. [HTTP Status Codes usados](#9-http-status-codes-usados)
-10. [Flujo de Auth Completo](#10-flujo-de-auth-completo)
-11. [Configuración del cliente Axios](#11-configuración-del-cliente-axios)
+10. [Flujo de Sesión Completo](#10-flujo-de-sesión-completo)
+11. [Cliente HTTP — fetch tipado](#11-cliente-http--fetch-tipado)
 12. [Configuración de TanStack Query](#12-configuración-de-tanstack-query)
-13. [Auth Endpoints](#13-auth-endpoints)
+13. [Contrato compartido](#13-contrato-compartido)
 
 ---
 
@@ -39,8 +42,9 @@ Ejemplos:
   GET  /api/v1/items
   POST /api/v1/items
   GET  /api/v1/items/:id
-  GET  /api/health          ← sin /api en health por exclusión explícita
-  GET  /api/docs            ← Swagger UI (solo non-production)
+  *    /api/auth/*        ← handler de la librería de autenticación, sin versión (§7)
+  GET  /api/health        ← sin versión
+  GET  /api/docs          ← Swagger UI (solo fuera de producción)
 ```
 
 > Nunca hardcodear la base URL en el cliente. Usar `VITE_API_BASE_URL` como variable de entorno.
@@ -49,7 +53,7 @@ Ejemplos:
 
 ## 2. Envelope de Respuesta Exitosa
 
-Todas las respuestas exitosas (2xx con body) siguen el mismo envelope `{ data, meta }`.
+Todas las respuestas exitosas de `/api/v1/*` (2xx con body) siguen el mismo envelope `{ data, meta }`.
 
 ### Recurso único (GET /:id, POST, PATCH)
 
@@ -58,7 +62,6 @@ Todas las respuestas exitosas (2xx con body) siguen el mismo envelope `{ data, m
   "data": {
     "id": "550e8400-e29b-41d4-a716-446655440000",
     "name": "My Item",
-    "email": "user@example.com",
     "status": "active",
     "createdAt": "2026-01-01T12:00:00.000Z"
   },
@@ -106,9 +109,8 @@ Todas las respuestas exitosas (2xx con body) siguen el mismo envelope `{ data, m
 HTTP 204 No Content — sin body
 ```
 
-> **Regla de oro para el frontend**: nunca acceder directamente a `response.data` de Axios.
-> La respuesta de Axios tiene `response.data.data` (el recurso) y `response.data.meta` (metadatos).
-> Usar `select` en TanStack Query para hacer el unwrap. Ver §12.
+> El envelope de éxito nunca lleva `error`, y el de error nunca lleva `data`: el status HTTP decide cuál llega.
+> Las respuestas se arman con forma explícita; nunca se devuelve la entidad completa de la base (ver `backend-stack.md` §Validación).
 
 ---
 
@@ -127,6 +129,8 @@ HTTP 204 No Content — sin body
 GET /api/v1/items?page=2&limit=20&sortBy=name&sortDirection=asc
 ```
 
+Los query params se validan con un esquema Zod como cualquier input; un valor fuera de rango devuelve `VAL_001`.
+
 ### Campos de meta de paginación
 
 | Campo             | Tipo    | Descripción                                |
@@ -144,12 +148,12 @@ GET /api/v1/items?page=2&limit=20&sortBy=name&sortDirection=asc
 
 ## 4. Estructura de Errores
 
-Todos los errores siguen el mismo envelope `{ error: { ... } }`:
+Todos los errores de `/api/v1/*` siguen el mismo envelope `{ error: { ... } }`:
 
 ```json
 {
   "error": {
-    "code": "ITEM_001",
+    "code": "RESOURCE_001",
     "message": "Item not found",
     "statusCode": 404,
     "details": null,
@@ -166,10 +170,13 @@ Todos los errores siguen el mismo envelope `{ error: { ... } }`:
 {
   "error": {
     "code": "VAL_001",
-    "message": "name must not be empty; email must be a valid email",
+    "message": "Validation failed",
     "statusCode": 422,
     "details": {
-      "fields": ["name", "email"]
+      "fields": [
+        { "field": "name", "message": "Must not be empty" },
+        { "field": "address.zip", "message": "Invalid format" }
+      ]
     },
     "timestamp": "2026-01-01T12:00:00.123Z",
     "requestId": "f47ac10b-...",
@@ -177,6 +184,9 @@ Todos los errores siguen el mismo envelope `{ error: { ... } }`:
   }
 }
 ```
+
+- `field` es el path del issue de Zod unido con puntos; el frontend lo pasa a `form.setError`.
+- `details` nunca repite el valor recibido: podría ser una contraseña o un dato personal.
 
 ### Error interno (500)
 
@@ -194,384 +204,248 @@ Todos los errores siguen el mismo envelope `{ error: { ... } }`:
 }
 ```
 
-> En producción, los errores 500 **nunca** exponen el stack trace ni el mensaje interno.
-> El `details` de errores 500 siempre es `null` en producción.
+> Los errores 5xx **nunca** exponen el stack trace ni el mensaje interno, y su `details` es siempre `null`.
+> El detalle va al logger y a Sentry, correlacionado por `requestId`.
 
-### Acceso al error en el cliente Axios
+### Tipos del contrato
 
 ```typescript
-// El interceptor de Axios normaliza el error para que el cliente lo consuma directamente
-// error.response.data.error.code     → 'ITEM_001'
-// error.response.data.error.message  → 'Item not found'
-// error.response.data.error.requestId → para correlación con logs del backend
+export interface PaginatedMeta {
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+  hasNextPage: boolean;
+  hasPreviousPage: boolean;
+  timestamp: string;
+  requestId: string;
+}
 
-// ❌ Incorrecto — patrón Express genérico
-const message = error.response.data.message; // undefined
+export interface Envelope<T, M = { timestamp: string; requestId: string }> {
+  data: T;
+  meta: M;
+}
 
-// ✅ Correcto — patrón de este backend
-const { code, message, requestId } = error.response.data.error;
+export interface ErrorEnvelope {
+  error: {
+    code: string;
+    message: string;
+    statusCode: number;
+    details: Record<string, unknown> | null;
+    timestamp: string;
+    requestId: string;
+    path: string;
+  };
+}
 ```
+
+Estos tipos viven en el contrato compartido (§13), no copiados a mano en cada repo.
 
 ---
 
 ## 5. Códigos de Error
 
-Formato: `{DOMINIO}_{NNN}` — permite al frontend identificar el dominio sin inspeccionar el mensaje.
+Formato: `{DOMINIO}_{NNN}` — el frontend identifica el dominio sin inspeccionar el mensaje.
+La lista completa, el status HTTP de cada código y la acción del frontend están en `error-catalog.md`.
+Los más usados en el contrato:
 
-| Código     | Status HTTP | Descripción              | Acción recomendada en frontend                   |
-| ---------- | ----------- | ------------------------ | ------------------------------------------------ |
-| `VAL_001`  | 422         | Error de validación      | Mostrar mensajes de campo desde `details.fields` |
-| `AUTH_001` | 401         | Credenciales inválidas   | Mostrar error en form de login                   |
-| `AUTH_002` | 401         | No autenticado           | Redirigir a `/login`                             |
-| `AUTH_003` | 403         | Cuenta suspendida        | Mostrar mensaje y logout                         |
-| `AUTH_004` | 401         | Token expirado           | Intentar refresh automático                      |
-| `AUTH_005` | 401         | Firma de token inválida  | Logout + redirigir a `/login`                    |
-| `RATE_001` | 429         | Rate limit excedido      | Mostrar "Too many requests" + backoff            |
-| `SYS_001`  | 500         | Error interno            | Toast genérico + log en Sentry con `requestId`   |
-| `HTTP_403` | 403         | Forbidden (sin permisos) | Mostrar página 403                               |
-| `HTTP_404` | 404         | Not found genérico       | Mostrar página 404                               |
-
-> Los códigos de dominio específicos (`ITEM_001`, `USER_001`, etc.) se definen por proyecto
-> en `src/common/constants/error-codes.ts` del backend.
+| Código         | Status | Significado                         |
+| -------------- | ------ | ----------------------------------- |
+| `VAL_001`      | 422    | Error de validación (ver `details`) |
+| `AUTH_001`     | 401    | Sin sesión válida                   |
+| `AUTHZ_001`    | 403    | Sin permiso para la acción          |
+| `RESOURCE_001` | 404    | Recurso no encontrado               |
+| `SYS_004`      | 429    | Rate limit excedido                 |
+| `SYS_001`      | 500    | Error interno                       |
 
 ---
 
-## 6. Autenticación — JWT Bearer
+## 6. Sesión — Cookie de la librería de autenticación
 
-### Algoritmo
-
-RS256 — el backend verifica con la clave pública. La clave privada (para firmar) vive en el auth server o en el backend según la arquitectura.
-
-### Envío del token
+La autenticación la resuelve una **librería madura** (hoy Better Auth, ver `backend-stack.md` §Autenticación).
+El contrato con el frontend es una **cookie de sesión**, no un token:
 
 ```
-Authorization: Bearer <access_token>
+Set-Cookie: <cookie de sesión de la librería>; HttpOnly; Secure; SameSite=Lax; Path=/
 ```
 
-### Payload del JWT
+| Aspecto     | Contrato                                                                                     |
+| ----------- | -------------------------------------------------------------------------------------------- |
+| Transporte  | Cookie `httpOnly` + `Secure` + `SameSite` (valores en `backend-stack.md` §Sesión)            |
+| Frontend    | **No guarda tokens**: ni en `localStorage`, ni en memoria, ni en Zustand                     |
+| Envío       | El navegador la manda sola; el cliente HTTP usa `credentials: 'include'`                     |
+| Renovación  | La librería la renueva con el uso; no hay endpoint de refresh ni lógica de refresh en el cliente |
+| Validación  | Un guard global propio pide la sesión a la librería en cada request de `/api/v1/*`            |
+| Sin sesión  | `401` con `AUTH_001`                                                                         |
+| Tenant y permisos | Propios del producto: los resuelve nuestra API, no la librería (§13 y `backend-stack.md`) |
 
-```typescript
-interface JwtPayload {
-  sub: string; // userId — usar como identificador
-  email: string;
-  roles?: string[]; // ['ADMIN', 'ROOT', etc.] — usados por RolesGuard del backend
-  iss: string; // issuer
-  aud: string; // audience
-  exp: number; // Unix timestamp de expiración
-  iat: number; // Unix timestamp de emisión
-}
-```
-
-### TTL
-
-- **Access token**: 15 minutos (configurable via `JWT_ACCESS_TTL`)
-- **Refresh token**: 7 días en HttpOnly cookie
-
-### Store de auth recomendado (Zustand)
-
-```typescript
-// src/store/auth.store.ts
-import { create } from 'zustand';
-
-interface AuthState {
-  accessToken: string | null;
-  user: {
-    sub: string;
-    email: string;
-    roles: string[];
-  } | null;
-  setAuth: (token: string, payload: JwtPayload) => void;
-  logout: () => void;
-}
-
-export const useAuthStore = create<AuthState>()((set) => ({
-  accessToken: null,
-  user: null,
-  setAuth: (token, payload) =>
-    set({
-      accessToken: token,
-      user: { sub: payload.sub, email: payload.email, roles: payload.roles ?? [] },
-    }),
-  logout: () => set({ accessToken: null, user: null }),
-}));
-// En memoria — no persistir el access token en localStorage
-```
+> Nunca `Authorization: Bearer` desde el navegador, ni un JWT emitido a mano. Si el proyecto adopta un
+> proveedor externo (Keycloak u otro), el contrato de sesión lo define su ADR.
 
 ---
 
-## 7. Refresh Token — HttpOnly Cookie
+## 7. Rutas de autenticación — `/api/auth/*`
 
-El refresh token viaja en una cookie HttpOnly, configurada por el backend:
+Las rutas de autenticación (registro, login, logout, recuperación de contraseña, verificación de email,
+sesión actual) son **del handler de la librería**, montado en `/api/auth/*`:
+
+- **No se reimplementan** como controllers propios, ni se envuelven en el envelope `{ data, meta }`.
+- El frontend las consume **solo con el cliente de la librería** (`authClient.signIn.email(...)`,
+  `authClient.signOut()`, `authClient.useSession()`; ver `frontend-stack.md` §11), nunca con el cliente HTTP de §11.
+- Sus errores llegan con la forma y los códigos de la librería; el formulario de login los traduce a
+  mensajes propios (ver `error-catalog.md` §3).
+- Rate limit: el de la librería más el de `backend-stack.md` §Rate Limiting.
+
+Lo que es del producto (perfil, tenant activo, permisos del usuario) se expone en `/api/v1/*` con el contrato normal:
 
 ```
-Set-Cookie: refresh_token=<token>; HttpOnly; Secure; SameSite=Strict; Path=/api/v1/auth; Max-Age=604800
-```
-
-### Flujo de refresh
-
-```
-1. Request falla con 401
-2. Axios interceptor detecta 401 + flag _retry=false
-3. POST /api/v1/auth/refresh  ← la cookie se envía automáticamente (withCredentials: true)
-4. Backend valida refresh token, retorna nuevo access token en body
-5. Interceptor actualiza el store de auth con el nuevo token
-6. Reintentar el request original
-7. Si el refresh también falla → logout + redirect /login
-```
-
-### Prevención de race condition (múltiples 401 simultáneos)
-
-```typescript
-// src/lib/api-client.ts
-let refreshPromise: Promise<void> | null = null;
-
-apiClient.interceptors.response.use(undefined, async (error: AxiosError) => {
-  if (error.response?.status !== 401 || error.config?._retry) {
-    return Promise.reject(normalizeError(error));
-  }
-  error.config._retry = true;
-
-  // Serializar: si ya hay un refresh en curso, esperar al mismo promise
-  if (!refreshPromise) {
-    refreshPromise = apiClient
-      .post('/api/v1/auth/refresh')
-      .then((res) => {
-        useAuthStore.getState().setAuth(res.data.data.accessToken, res.data.data.user);
-      })
-      .catch(() => {
-        useAuthStore.getState().logout();
-        window.location.href = '/login';
-      })
-      .finally(() => {
-        refreshPromise = null;
-      });
-  }
-
-  await refreshPromise;
-  return apiClient(error.config);
-});
+GET /api/v1/me   → 200 { data: { user, tenant, permissions }, meta }
 ```
 
 ---
 
 ## 8. Headers
 
-### Headers que el frontend debe enviar
+### Headers que el frontend envía
 
-| Header            | Valor                           | Cuándo                                        |
-| ----------------- | ------------------------------- | --------------------------------------------- |
-| `Authorization`   | `Bearer <access_token>`         | Todos los requests autenticados               |
-| `Content-Type`    | `application/json`              | Requests con body (POST, PATCH)               |
-| `x-request-id`    | UUID v4 generado por el cliente | Opcional — mejora correlación de logs         |
-| `withCredentials` | `true` (opción Axios)           | Siempre — necesario para la cookie de refresh |
+| Header         | Valor                           | Cuándo                                |
+| -------------- | ------------------------------- | ------------------------------------- |
+| `Cookie`       | Sesión de la librería           | Lo pone el navegador (`credentials: 'include'`) |
+| `Content-Type` | `application/json`              | Requests con body (POST, PUT, PATCH)  |
+| `X-Request-ID` | UUID v4 generado por el cliente | Opcional — mejora la correlación      |
 
 ### Headers que el backend retorna
 
-| Header         | Valor                             | Significado                                                |
-| -------------- | --------------------------------- | ---------------------------------------------------------- |
-| `x-request-id` | UUID v4                           | ID único de este request — incluirlo en reportes de Sentry |
-| `Content-Type` | `application/json; charset=utf-8` | —                                                          |
+| Header         | Valor                             | Significado                                       |
+| -------------- | --------------------------------- | ------------------------------------------------- |
+| `X-Request-ID` | UUID v4                           | ID de este request — también va en `meta`/`error` |
+| `Content-Type` | `application/json; charset=utf-8` | —                                                 |
+| `Retry-After`  | Segundos                          | Con `429` y `503`                                 |
 
-### Propagación de X-Request-ID a Sentry
-
-```typescript
-apiClient.interceptors.response.use(undefined, (error: AxiosError) => {
-  const requestId = (error.response?.data as any)?.error?.requestId;
-  if (requestId) {
-    Sentry.setTag('backend.requestId', requestId);
-    // Ahora el error de Sentry está correlacionado con el log del backend
-  }
-  return Promise.reject(normalizeError(error));
-});
-```
+> **CORS con credenciales:** el backend responde con el origen exacto (nunca `*`) y
+> `Access-Control-Allow-Credentials: true`; la lista de orígenes es la misma que la de orígenes confiables
+> de la librería de auth (ver `backend-stack.md` §CORS). En desarrollo, el proxy de Vite evita el CORS.
 
 ---
 
 ## 9. HTTP Status Codes usados
 
-| Status                      | Cuándo                                        |
-| --------------------------- | --------------------------------------------- |
-| `200 OK`                    | GET, PATCH exitosos                           |
-| `201 Created`               | POST exitoso que crea un recurso              |
-| `204 No Content`            | DELETE exitoso — sin body                     |
-| `400 Bad Request`           | Error genérico de request malformado          |
-| `401 Unauthorized`          | Token ausente, expirado o inválido            |
-| `403 Forbidden`             | Token válido pero sin permisos para la acción |
-| `404 Not Found`             | Recurso no encontrado                         |
-| `422 Unprocessable Entity`  | Error de validación (`VAL_001`)               |
-| `429 Too Many Requests`     | Rate limit excedido (`RATE_001`)              |
-| `500 Internal Server Error` | Error inesperado del servidor                 |
-| `503 Service Unavailable`   | App en shutdown (graceful shutdown activo)    |
+| Status                      | Cuándo                                             |
+| --------------------------- | -------------------------------------------------- |
+| `200 OK`                    | GET, PATCH, PUT exitosos                           |
+| `201 Created`               | POST exitoso que crea un recurso                   |
+| `204 No Content`            | DELETE exitoso — sin body                          |
+| `400 Bad Request`           | Request malformado antes de validar (`SYS_005`)    |
+| `401 Unauthorized`          | Sin sesión o sesión vencida (`AUTH_001`)           |
+| `403 Forbidden`             | Sesión válida pero sin permiso (`AUTHZ_*`)         |
+| `404 Not Found`             | Recurso no encontrado (`RESOURCE_001`)             |
+| `409 Conflict`              | Recurso duplicado o en uso (`RESOURCE_002/003`)    |
+| `422 Unprocessable Entity`  | Error de validación (`VAL_001`) o de negocio       |
+| `429 Too Many Requests`     | Rate limit excedido (`SYS_004`)                    |
+| `500 Internal Server Error` | Error inesperado del servidor                      |
+| `503 Service Unavailable`   | App en shutdown o dependencia caída (`SYS_002`)    |
 
 ---
 
-## 10. Flujo de Auth Completo
+## 10. Flujo de Sesión Completo
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
 │ Login                                                           │
 │                                                                 │
-│  1. POST /api/v1/auth/login  { email, password }               │
-│     ← 200 { data: { accessToken, user } }                      │
-│        + Set-Cookie: refresh_token=... (HttpOnly)              │
-│  2. Store: setAuth(accessToken, user)                          │
-│  3. Redirigir a /dashboard                                     │
+│  1. authClient.signIn.email({ email, password })               │
+│     → POST /api/auth/... (handler de la librería)              │
+│     ← Set-Cookie: sesión (HttpOnly)                            │
+│  2. authClient.useSession() pasa a tener usuario               │
+│  3. GET /api/v1/me → tenant activo y permisos                  │
+│  4. Redirigir al inicio                                        │
 └─────────────────────────────────────────────────────────────────┘
 
 ┌─────────────────────────────────────────────────────────────────┐
 │ Request autenticado                                             │
 │                                                                 │
-│  1. Axios interceptor agrega Bearer token                      │
+│  1. El navegador envía la cookie (credentials: 'include')      │
 │  2. GET /api/v1/items → 200 { data: [...], meta: {...} }       │
-│  3. TanStack Query hace select: unwrap data + meta             │
-│  4. Componente recibe { items, meta }                          │
+│  3. El hook del feature hace select: { items, meta }           │
 └─────────────────────────────────────────────────────────────────┘
 
 ┌─────────────────────────────────────────────────────────────────┐
-│ Token expirado (silencioso)                                     │
+│ Sesión vencida o cerrada en otro lado                           │
 │                                                                 │
-│  1. Request → 401 AUTH_004 (token expired)                     │
-│  2. Interceptor: POST /api/v1/auth/refresh (cookie auto)       │
-│     ← 200 { data: { accessToken } }                            │
-│  3. Store: setAuth(newToken)                                    │
-│  4. Reintentar request original → éxito                        │
-│  5. Usuario no nota nada                                       │
-└─────────────────────────────────────────────────────────────────┘
-
-┌─────────────────────────────────────────────────────────────────┐
-│ Refresh fallido (sesión caducada)                               │
-│                                                                 │
-│  1. POST /api/v1/auth/refresh → 401                            │
-│  2. store.logout()                                              │
-│  3. Redirigir a /login con ?reason=session_expired             │
+│  1. Request → 401 AUTH_001                                      │
+│  2. El cliente HTTP llama a onUnauthorized():                  │
+│     limpia la caché de TanStack Query y la sesión del cliente  │
+│  3. Redirigir a /login?reason=session_expired                  │
 └─────────────────────────────────────────────────────────────────┘
 
 ┌─────────────────────────────────────────────────────────────────┐
 │ Logout                                                          │
 │                                                                 │
-│  1. POST /api/v1/auth/logout                                   │
-│     Backend invalida refresh token + limpia cookie             │
-│  2. store.logout()                                              │
+│  1. authClient.signOut()                                        │
+│     La librería invalida la sesión en la base y borra la cookie│
+│  2. queryClient.clear()                                         │
 │  3. Redirigir a /login                                         │
 └─────────────────────────────────────────────────────────────────┘
 ```
 
 ---
 
-## 11. Configuración del cliente Axios
+## 11. Cliente HTTP — fetch tipado
+
+**Por defecto:** **un solo cliente `fetch` tipado** en `src/lib/api-client.ts`, sin dependencias.
+El esqueleto está en `frontend-stack.md` §8; este es el contrato que cumple:
+
+| Caso                     | Comportamiento                                                                |
+| ------------------------ | ----------------------------------------------------------------------------- |
+| Todo request             | Base URL de `VITE_API_BASE_URL`, `credentials: 'include'`, timeout con `AbortSignal` |
+| `2xx` con body           | Devuelve el envelope tipado; opcionalmente lo valida con el esquema del contrato (§13) |
+| `204`                    | Devuelve `undefined` sin leer el body                                         |
+| Error con envelope       | Lanza `ApiError` con `status`, `code`, `message`, `requestId` y `details`     |
+| Error sin envelope (proxy) | Lanza `ApiError` con `code: 'SYS_001'` y el `statusText` como mensaje       |
+| Sin respuesta (red, timeout) | Deja pasar el error de `fetch`; TanStack Query decide si reintenta (§12)   |
+| `401`                    | Llama a `onUnauthorized()` (§10) y además lanza el `ApiError`                 |
+| Error 5xx                | Adjunta `requestId` al evento de Sentry (ver `frontend-stack.md` §15)         |
 
 ```typescript
-// src/lib/api-client.ts
-import axios, { AxiosError } from 'axios';
-import { useAuthStore } from '@/store/auth.store';
-import * as Sentry from '@sentry/react';
-
-// Type augmentation para Axios — _retry no existe en el tipo base
-declare module 'axios' {
-  interface InternalAxiosRequestConfig {
-    _retry?: boolean;
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+    readonly requestId?: string,
+    readonly details?: Record<string, unknown> | null,
+  ) {
+    super(message);
   }
 }
-
-// Tipo normalizado de error — lo que el frontend siempre recibe
-export interface ApiError {
-  code: string;
-  message: string;
-  statusCode: number;
-  requestId?: string;
-  details?: Record<string, unknown>;
-}
-
-function normalizeError(error: AxiosError): ApiError {
-  const backendError = (error.response?.data as any)?.error;
-  return {
-    code: backendError?.code ?? 'NETWORK_ERROR',
-    message: backendError?.message ?? error.message ?? 'Unknown error',
-    statusCode: error.response?.status ?? 0,
-    requestId: backendError?.requestId,
-    details: backendError?.details,
-  };
-}
-
-let refreshPromise: Promise<void> | null = null;
-
-export const apiClient = axios.create({
-  baseURL: import.meta.env.VITE_API_BASE_URL,
-  timeout: 30_000,
-  withCredentials: true,
-});
-
-// Request: inyectar Bearer token
-apiClient.interceptors.request.use((config) => {
-  const token = useAuthStore.getState().accessToken;
-  if (token) config.headers.Authorization = `Bearer ${token}`;
-  return config;
-});
-
-// Response: refresh + normalización de errores
-apiClient.interceptors.response.use(
-  (response) => response,
-  async (error: AxiosError) => {
-    const apiError = normalizeError(error);
-
-    // Correlacionar errores con logs del backend en Sentry
-    if (apiError.requestId) {
-      Sentry.setTag('backend.requestId', apiError.requestId);
-    }
-
-    // Refresh automático en 401
-    if (error.response?.status === 401 && !error.config?._retry) {
-      error.config._retry = true;
-
-      if (!refreshPromise) {
-        refreshPromise = apiClient
-          .post<{ data: { accessToken: string; user: JwtPayload } }>('/api/v1/auth/refresh') // import type { JwtPayload } from '@/types/auth'; // ← definir en el proyecto
-          .then((res) => {
-            useAuthStore.getState().setAuth(res.data.data.accessToken, res.data.data.user);
-          })
-          .catch(() => {
-            useAuthStore.getState().logout();
-            window.location.href = '/login?reason=session_expired';
-          })
-          .finally(() => {
-            refreshPromise = null;
-          });
-      }
-
-      await refreshPromise;
-      return apiClient(error.config);
-    }
-
-    return Promise.reject(apiError);
-  },
-);
 ```
 
-> ⚠️ **CORS y withCredentials**: El uso de `withCredentials: true` requiere que el backend tenga configurado:
-> - `Access-Control-Allow-Origin`: debe ser el origen exacto (no `*`) cuando se envían credenciales
-> - `Access-Control-Allow-Credentials: true`
-> - El preflight (OPTIONS) debe responder con los headers correctos
->
-> En desarrollo, el proxy de Next.js/Vite evita el CORS. En producción, el backend debe tener el origen del frontend en la whitelist de CORS.
+- Los componentes **nunca** usan el cliente ni `fetch`: lo hacen las funciones `api/` de cada feature, a través de los hooks (regla de lint, ver `frontend-stack.md` §7 y §14).
+- El cliente no reintenta: los reintentos son de TanStack Query (§12).
+
+**Desvío permitido:** **Axios**, si el proyecto lo justifica (progreso de subida de archivos, interceptores de un
+proyecto heredado), con ADR. Cumple la misma tabla: una sola instancia con `withCredentials: true`, un interceptor
+de respuesta que convierte el envelope en `ApiError` y llama a `onUnauthorized()` en `401`. Sigue sin manejar tokens.
+
+**Control:** pruebas del cliente con MSW, una por fila de la tabla (éxito, `204`, error con envelope, error sin
+envelope, sin respuesta, `401`, timeout); lint que impide importar `axios` sin ADR.
 
 ---
 
 ## 12. Configuración de TanStack Query
 
 ```typescript
-// src/main.tsx
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { ApiError } from '@/lib/api-client';
+// src/lib/query-client.ts
+import { QueryClient } from '@tanstack/react-query';
+import { ApiError } from '@/lib/api-client';
 
-const queryClient = new QueryClient({
+export const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      staleTime: 5 * 60 * 1000, // 5 min
-      retry: (failureCount, error: ApiError) => {
-        // No reintentar en errores de cliente (4xx)
-        if (error.statusCode >= 400 && error.statusCode < 500) return false;
-        return failureCount < 2;
-      },
+      staleTime: 5 * 60 * 1000,
+      // No reintentar errores del cliente (4xx); sí red y 5xx, hasta 2 veces
+      retry: (failureCount, error) =>
+        !(error instanceof ApiError && error.status < 500) && failureCount < 2,
       refetchOnWindowFocus: false,
     },
     mutations: {
@@ -584,152 +458,74 @@ const queryClient = new QueryClient({
 ### Patrón de hook con unwrap
 
 ```typescript
-// features/<name>/hooks/useGet<Resource>s.ts
-import { useQuery } from '@tanstack/react-query';
-import { apiClient } from '@/lib/api-client';
-import type { PaginatedMeta } from '@/types/api';
+// features/items/api/items.api.ts
+export const getItems = (params: { page: number; limit: number }) =>
+  api.get<Envelope<Item[], PaginatedMeta>>(`/api/v1/items?${new URLSearchParams(toQuery(params))}`);
 
-export function useGetItems(params: { page?: number; limit?: number } = {}) {
+// features/items/hooks/useItems.ts
+export function useItems(params: { page: number; limit: number }) {
   return useQuery({
-    queryKey: ['items', params],
-    queryFn: () =>
-      apiClient
-        .get<{ data: Item[]; meta: PaginatedMeta }>('/api/v1/items', { params })
-        .then((res) => res.data), // res.data = { data: Item[], meta: PaginatedMeta }
-    select: (envelope) => ({
-      items: envelope.data, // Item[]
-      meta: envelope.meta, // PaginatedMeta con hasNextPage, etc.
-    }),
+    queryKey: itemKeys.list(params),
+    queryFn: () => getItems(params),
+    select: (envelope) => ({ items: envelope.data, meta: envelope.meta }),
   });
 }
 
 // En el componente:
-// const { data, isPending, isError, error } = useGetItems({ page: 1, limit: 20 });
-// data.items         → Item[]
+// const { data, isPending, error } = useItems({ page: 1, limit: 20 });
+// data.items            → Item[]
 // data.meta.hasNextPage → boolean
-// error.message      → string (normalizado por el interceptor)
-// error.code         → 'ITEM_001' | 'VAL_001' | etc.
+// error.code            → 'RESOURCE_001' | 'VAL_001' | ...
 ```
 
-### Tipos compartidos de API
-
-```typescript
-// src/types/api.ts
-export interface PaginatedMeta {
-  total: number;
-  page: number;
-  limit: number;
-  totalPages: number;
-  hasNextPage: boolean;
-  hasPreviousPage: boolean;
-  timestamp: string;
-  requestId?: string;
-}
-
-// Envelope para respuestas de un solo recurso
-export interface SingleEnvelope<T> {
-  data: T;
-  meta: Record<string, unknown>;
-  error: null;
-}
-
-// Envelope para respuestas paginadas
-export interface PaginatedEnvelope<T> {
-  data: T[];
-  meta: PaginatedMeta;
-  error: null;
-}
-
-// Envelope de error
-export interface ErrorEnvelope {
-  data: null;
-  meta: Record<string, unknown>;
-  error: ApiError;
-}
-
-// Union type para compatibilidad
-export type ApiEnvelope<T> = SingleEnvelope<T> | PaginatedEnvelope<T> | ErrorEnvelope;
-
-export interface ApiErrorEnvelope {
-  error: {
-    code: string;
-    message: string;
-    statusCode: number;
-    details: Record<string, unknown> | null;
-    timestamp: string;
-    requestId?: string;
-    path: string;
-  };
-}
-```
+> La sesión se lee con `authClient.useSession()`; los datos del servidor, siempre con TanStack Query.
+> Nunca se copian a Zustand.
 
 ---
 
-## 13. Auth Endpoints
+## 13. Contrato compartido
 
-### POST /auth/login
+**Problema:** que frontend y backend no difieran en la forma de un request o de una respuesta sin que nadie se entere.
 
-**Request:**
+**Por defecto, según cómo esté organizado el código:**
+
+| Organización    | Cómo se comparte                                                                         | Quién valida                                       |
+| --------------- | ---------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| **Monorepo**    | Esquemas **Zod** en un paquete compartido (`packages/schemas`); los tipos salen de `z.infer` | El backend valida cada request con el esquema (`createZodDto`); el frontend usa el mismo esquema en sus formularios (`zodResolver`) |
+| **Repos distintos** | Un **contrato versionado**: un paquete con los esquemas Zod publicado con semver, **o** la spec **OpenAPI** que genera el backend, con tipos generados en el frontend | **Cada lado valida lo que recibe**: el backend, el cuerpo y los params de cada request; el frontend, lo que necesita de las respuestas |
+
 ```typescript
-{
-  email: string;
-  password: string;
-}
+// packages/schemas/src/item.ts
+import { z } from 'zod';
+
+export const createItemSchema = z.object({
+  name: z.string().min(1).max(100),
+  status: z.enum(['active', 'archived']),
+});
+export type CreateItemInput = z.infer<typeof createItemSchema>;
+
+export const itemSchema = createItemSchema.extend({
+  id: z.uuid(),
+  createdAt: z.iso.datetime(),
+});
+export type Item = z.infer<typeof itemSchema>;
 ```
 
-**Response exitoso (200):**
-```typescript
-{
-  data: {
-    accessToken: string;  // JWT, expira en 15min
-    user: {
-      id: string;
-      email: string;
-      role: string;
-    };
-  };
-  meta: {};
-  error: null;
-}
-```
-> El `refreshToken` se setea como httpOnly cookie — no aparece en el body.
+- El contrato incluye también los tipos de §4 (`Envelope`, `PaginatedMeta`, `ErrorEnvelope`).
+- Un cambio que rompe el contrato (quitar un campo, cambiar un tipo, cambiar un código de error) es un **cambio mayor**:
+  en monorepo se hace en el mismo PR para los dos lados; entre repos, con una versión mayor del paquete o de la spec,
+  y el backend mantiene la versión anterior de la ruta (`/v1`) mientras haya clientes que la usan.
+- Agregar un campo opcional o un código nuevo no rompe el contrato.
+
+**Desvío permitido:** class-validator en un backend que ya lo usa; entonces el contrato entre los dos lados es la spec
+OpenAPI, con tipos generados en el frontend.
+
+**Control:**
+- Monorepo: el typecheck de los dos lados rompe si el esquema cambia.
+- Repos distintos: en CI, el backend genera la spec y se compara con la publicada (un cambio que rompe sin versión
+  mayor falla); el frontend regenera los tipos y corre el typecheck.
+- Pruebas de los esquemas con casos válidos e inválidos, y pruebas e2e de que un cuerpo inválido devuelve `422` con `VAL_001`.
 
 ---
 
-### POST /auth/refresh
-
-**Request:** No body — usa el refreshToken de la cookie httpOnly automáticamente.
-
-**Response exitoso (200):**
-```typescript
-{
-  data: {
-    accessToken: string;  // Nuevo JWT
-  };
-  meta: {};
-  error: null;
-}
-```
-
-**Error (401):** Session expirada — el cliente debe redirigir a login.
-
----
-
-### POST /auth/logout
-
-**Request:** No body.
-
-**Response exitoso (200):**
-```typescript
-{
-  data: null;
-  meta: {};
-  error: null;
-}
-```
-> Invalida el refreshToken en el servidor y limpia la cookie.
-
----
-
-_Mantener actualizado cuando el backend cambie el formato de respuestas, códigos de error o flujo de auth._
-_Última actualización: 2026-03-19_
+_Mantener actualizado cuando el backend cambie el formato de respuestas, los códigos de error o el flujo de sesión._
