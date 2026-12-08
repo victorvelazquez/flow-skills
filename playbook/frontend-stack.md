@@ -1,113 +1,80 @@
-# React Admin Stack — Referencia de Decisiones Técnicas
+# React Admin Stack — Principios y elecciones por defecto
 
 > Referencia para proyectos React de tipo admin/dashboard.
-> Basado en análisis de State of JS 2024, npm trends, datos de GitHub stars verificados, y TkDodo Design Systems series (2025-2026).
-> Ver `api-contract.md` para el contrato de integración con el backend (envelopes, errores, auth flow).
-> Última actualización: 2026-03-19
+> Cada capa dice cuatro cosas: **problema**, **por defecto**, **desvío permitido** y **control**.
+> Sin versiones: se instala la última estable al iniciar y la versión vive en el lockfile.
+> Un proyecto que se aparta de una capa lo deja escrito en un ADR propio; sin ADR, vale este documento
+> (ver `.agent/rules/playbook.md`).
+> Ver `api-contract.md` para el contrato con el backend (envelopes, errores, sesión).
 
 ---
 
-## Indice
+## Índice
 
-1. [Stack recomendado — tabla rápida](#1-stack-recomendado--tabla-rápida)
-2. [Framework UI](#2-framework-ui)
-3. [Build Tool](#3-build-tool)
-4. [Lenguaje](#4-lenguaje)
-5. [UI Component Library](#5-ui-component-library)
-6. [Iconos](#6-iconos)
-7. [Charts y Visualización](#7-charts-y-visualización)
-8. [Tablas de Datos](#8-tablas-de-datos)
-9. [Estado Global (Client State)](#9-estado-global-client-state)
-10. [Server State / Data Fetching](#10-server-state--data-fetching)
-11. [HTTP Client](#11-http-client)
-12. [Formularios](#12-formularios)
-13. [Validación / Schema](#13-validación--schema)
-14. [Routing](#14-routing)
-15. [Testing Unitario / Integración](#15-testing-unitario--integración)
-16. [Testing Library (componentes)](#16-testing-library-componentes)
-17. [API Mocking en Tests](#17-api-mocking-en-tests)
-18. [E2E Testing](#18-e2e-testing)
-19. [Linter](#19-linter)
-20. [Formatter](#20-formatter)
-21. [Git Hooks](#21-git-hooks)
-22. [Notificaciones / Toast](#22-notificaciones--toast)
-23. [Fechas](#23-fechas)
-24. [Integración con el Backend NestJS](#24-integración-con-el-backend-nestjs)
-25. [Gaps recomendados — agregar en proyectos nuevos](#25-gaps-recomendados--agregar-en-proyectos-nuevos)
+1. [Resumen](#1-resumen)
+2. [Framework y build](#2-framework-y-build)
+3. [Lenguaje](#3-lenguaje)
+4. [Interfaz](#4-interfaz)
+5. [Iconos, gráficos y tablas](#5-iconos-gráficos-y-tablas)
+6. [Estado del cliente](#6-estado-del-cliente)
+7. [Datos del servidor](#7-datos-del-servidor)
+8. [Cliente HTTP](#8-cliente-http)
+9. [Formularios](#9-formularios)
+10. [Validación](#10-validación)
+11. [Autenticación](#11-autenticación)
+12. [Routing](#12-routing)
+13. [Pruebas](#13-pruebas)
+14. [Calidad: lint, formato y hooks](#14-calidad-lint-formato-y-hooks)
+15. [Monitoreo de errores](#15-monitoreo-de-errores)
+16. [Dependencias](#16-dependencias)
+17. [Variables de entorno](#17-variables-de-entorno)
+18. [Toasts y fechas](#18-toasts-y-fechas)
+19. [Integración con el backend](#19-integración-con-el-backend)
 
 ---
 
-## 1. Stack recomendado — tabla rápida
+## 1. Resumen
 
-| Categoría                | Recomendado            | Versión   | Alternativa válida                |
-| ------------------------ | ---------------------- | --------- | --------------------------------- |
-| Framework                | React 19               | 19        | —                                 |
-| Build                    | Vite                   | —         | —                                 |
-| Lenguaje                 | TypeScript strict      | 5+        | —                                 |
-| UI Library               | shadcn/ui + Radix UI   | latest    | —                                 |
-| Tablas de datos          | TanStack Table v8      | v8        | —                                 |
-| Client State             | Zustand                | v5        | Redux Toolkit (enterprise legacy) |
-| Server State             | TanStack Query v5      | v5        | SWR (proyectos simples)           |
-| HTTP Client              | Axios                  | —         | fetch nativo (sin auth compleja)  |
-| Forms                    | react-hook-form v7     | v7        | TanStack Form (monitorear)        |
-| Validación               | Zod                    | v3        | —                                 |
-| Routing                  | React Router v6        | —         | TanStack Router (monitorear)      |
-| Test runner              | Vitest                 | v2        | —                                 |
-| Test components          | @testing-library/react | —         | —                                 |
-| API Mocking              | MSW v2                 | —         | —                                 |
-| E2E                      | Playwright             | v1.4x     | —                                 |
-| Linter                   | ESLint v9 flat config  | —         | Biome (monitorear)                |
-| Formatter                | Prettier               | —         | —                                 |
-| Git Hooks                | Husky + lint-staged    | —         | —                                 |
-| Toasts                   | sonner                 | —         | react-hot-toast                   |
-| Fechas                   | date-fns               | —         | dayjs                             |
-| **GAP** Error monitoring | @sentry/react          | —         | —                                 |
-| **GAP** Error boundaries | react-error-boundary   | —         | —                                 |
-| **GAP** Package manager  | pnpm                   | —         | —                                 |
-| **GAP** Commits          | commitlint             | —         | —                                 |
-| **GAP** Env vars         | @t3-oss/env-core       | —         | Zod manual                        |
+| Capa | Por defecto | Desvío permitido | Control |
+| --- | --- | --- | --- |
+| Framework y build | React + Vite | Sitios de contenido: Astro u otro, sin framework de interfaz | Revisión |
+| Lenguaje | TypeScript `strict` | — | `tsc --noEmit` en CI |
+| Interfaz | shadcn (código propio) con tokens de la marca + componentes de producto | Sitios de contenido sin framework de interfaz | Lint (`no-restricted-imports`) + revisión |
+| Estado del cliente | Escalera: `useState` → URL → TanStack Query → Context → Zustand | — (nada de Redux) | Lint + revisión |
+| Datos del servidor | TanStack Query, siempre | — | Lint (plugin de TanStack Query + `no-restricted-imports`) |
+| Cliente HTTP | Un solo cliente `fetch` tipado, con errores y sesión | Axios, si el proyecto lo justifica (ADR) | Pruebas del cliente + lint |
+| Formularios | React Hook Form + `zodResolver` | — | Revisión |
+| Validación | Zod | class-validator solo en proyectos que ya lo usan | Pruebas de esquemas |
+| Autenticación | Cliente de la librería de auth del backend (hoy Better Auth) | Proveedor externo (Keycloak u otro), con el backend | Pruebas de rutas protegidas |
+| Routing | React Router | TanStack Router (ADR) | Revisión |
+| Pruebas | Vitest + Testing Library + MSW; Playwright en flujos críticos | — | CI |
+| Calidad | ESLint estricto + Prettier + Husky/lint-staged + commitlint | — | CI + hooks |
+| Monitoreo | Sentry + `react-error-boundary`, desde el día 1 | Otro servicio de monitoreo equivalente (ADR) | Revisión del setup |
+| Dependencias | pnpm + alertas de dependencias desde el día 1 | npm o yarn (ADR) | Dependabot o Renovate activo |
+| Variables de entorno | Validadas con Zod al arrancar | — | Build falla si falta una |
+| Toasts / fechas | sonner / date-fns | react-hot-toast / dayjs | Revisión |
 
 ---
 
-## 2. Framework UI
+## 2. Framework y build
 
-| #   | Herramienta  | Adopción / Notas                                               |
-| --- | ------------ | -------------------------------------------------------------- |
-| 1   | **React** ⭐ | 81% uso State of JS 2024. Ecosistema admin más grande.         |
-| 2   | Vue.js       | 51% uso, 87% retention. Excelente, pero menos librerías admin. |
-| 3   | Angular      | 50% uso, 54% retention. Enterprise pero opiniones divididas.   |
+**Problema:** renderizar una interfaz con estado y tener un ciclo de desarrollo rápido.
 
-**Recomendación: React**
-Ecosistema de librerías admin más grande. La mayoría de las librerías de esta referencia son React-first. Mayor disponibilidad de talento en el mercado.
+**Por defecto:** React con Vite. Es el ecosistema con más librerías para paneles de administración y la herramienta de build estándar para proyectos nuevos.
 
----
+**Desvío permitido:**
+- Sitios de contenido (landing, blog, documentación): Astro u otro generador, **sin framework de interfaz** salvo en las islas que lo necesiten.
+- Webpack solo en un proyecto heredado que ya lo usa.
 
-## 3. Build Tool
-
-| #   | Herramienta | Adopción / Notas                                                  |
-| --- | ----------- | ----------------------------------------------------------------- |
-| 1   | **Vite** ⭐ | Tier S State of JS 2024 (98% retention). #1 más amado. 78% uso.   |
-| 2   | Webpack     | 85% uso pero Tier C (35% retention). Legacy dominante.            |
-| 3   | esbuild     | Tier S (91% retention) pero primitivo — Vite lo usa internamente. |
-
-**Recomendación: Vite**
-El estándar indiscutido para proyectos nuevos. Webpack pierde aceptación cada año. La combinación Vite + esbuild internamente es la más rápida disponible.
-
-**Cuándo considerar alternativa:** nunca para proyectos nuevos. Solo Webpack si heredás un proyecto existente.
+**Control:** revisión al crear el proyecto; cualquier otro framework necesita ADR.
 
 ---
 
-## 4. Lenguaje
+## 3. Lenguaje
 
-| #   | Herramienta              | Adopción / Notas                                                      |
-| --- | ------------------------ | --------------------------------------------------------------------- |
-| 1   | **TypeScript strict** ⭐ | Estándar de industria. Reduce bugs 15-38% según estudios.             |
-| 2   | TypeScript loose         | Misma herramienta sin strictness. No aporta suficiente valor.         |
-| 3   | JavaScript               | Sin tipos. Inviable en proyectos medianos/grandes con múltiples devs. |
+**Problema:** detectar errores antes de ejecutar y documentar los contratos entre módulos.
 
-**Recomendación: TypeScript con `strict: true`**
-
-Config mínima recomendada en `tsconfig.app.json`:
+**Por defecto:** TypeScript con `strict: true`. Config mínima en `tsconfig.app.json`:
 
 ```json
 {
@@ -116,6 +83,7 @@ Config mínima recomendada en `tsconfig.app.json`:
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true,
+    "noUncheckedIndexedAccess": true,
     "verbatimModuleSyntax": true,
     "moduleResolution": "bundler",
     "target": "ES2022",
@@ -126,287 +94,116 @@ Config mínima recomendada en `tsconfig.app.json`:
 }
 ```
 
+**Desvío permitido:** ninguno. JavaScript sin tipos no es una opción en proyectos con más de una persona.
+
+**Control:** `tsc --noEmit` en CI; `@typescript-eslint/no-explicit-any` en `error`.
+
 ---
 
-## 5. UI Component Library
+## 4. Interfaz
 
-> **Decisión confirmada 2026-03-19** — shadcn/ui es la librería de componentes recomendada para proyectos nuevos. Análisis basado en datos verificados: GitHub stars, npm trends, adopción del ecosistema, y TkDodo Design Systems series (dic 2025 – ene 2026).
+**Problema:** tener componentes accesibles y consistentes con la marca, sin pelear contra una librería ajena.
 
-### La distinción fundamental: librería vs código propio
+**Por defecto:** **shadcn**: el código de cada componente se copia al proyecto (`src/components/ui/`) y es nuestro. Encima:
 
-La diferencia clave entre librerías npm tradicionales y shadcn/ui es de arquitectura:
-
-```
-npm package (modelo tradicional):
-        npm install <ui-library>
-        → código vive en node_modules
-        → customizar = override de estilos (battle contra la librería)
-        → atado a sus breaking changes y roadmap
-
-shadcn: npx shadcn add button
-        → código vive en src/components/ui/button.tsx (TU proyecto)
-        → customizar = editar directamente el archivo
-        → actualizás cuando querés, nadie te fuerza
-        → los LLMs leen y modifican el código directamente (AI-ready)
-```
-
-Esto no es una preferencia estética — es una diferencia de arquitectura.
-
-### Datos verificados (2026-03-19)
-
-| Métrica              | shadcn/ui (`shadcn` CLI)                                                       |
-| -------------------- | ------------------------------------------------------------------------------ |
-| GitHub stars         | **110.049 ⭐** (2 años — la curva de adopción más rápida del ecosistema React) |
-| Versión actual       | CLI v4.0.8                                                                     |
-| Última actualización | hace 5 días                                                                    |
-| Modelo               | CLI que copia código al proyecto                                               |
-| Base técnica         | Radix UI (headless) + Tailwind + CVA                                           |
-| Usuarios notables    | OpenAI, Sonos, Adobe (en shadcn/ui docs)                                       |
-
-### Comparativa por caso de uso
-
-| Caso de uso                  | Ganador                        | Razón                                                  |
-| ---------------------------- | ------------------------------ | ------------------------------------------------------ |
-| Diseño custom / brand propio | **shadcn**                     | Código propio = control total. Sin override wars.      |
-| AI-assisted development      | **shadcn**                     | Código en el repo — LLMs lo leen, entienden y generan  |
-| Long-term maintainability    | **shadcn**                     | Sin dependencia externa que puede cambiar su API       |
-| Design system propio         | **shadcn**                     | Es exactamente el caso de uso para el que fue diseñado |
-| Accesibilidad out-of-the-box | **shadcn**                     | Via Radix UI (ARIA nativo)                             |
-| Bundle size                  | **shadcn**                     | Solo traés lo que agregás; Tailwind purga lo no usado  |
-| Tablas de datos              | **TanStack Table v8**          | Headless, composable, zero opinión de estilos          |
-| DatePickers                  | **shadcn Calendar + date-fns** | Control total sobre el UI, sin dependencia externa     |
-
-### Señales del ecosistema (verificadas)
-
-**TkDodo** (maintainer de TanStack Query, ahora en Design Engineering de Sentry) publicó sus principios de design systems en dic 2025:
-
-- _"Headless is good if possible"_ → shadcn está construido sobre Radix UI (headless)
-- _"Design tokens first, components second"_ → Tailwind design tokens
-- _"Build for the future of React"_ → shadcn alineado con React 19
-- Señala componentes de bajo nivel tipo `<Tooltip>` como anti-pattern en librerías npm tradicionales (ver "Tooltip Components Should Not Exist")
-
-### Recomendación 2026
-
-**shadcn/ui es la elección para proyectos nuevos. Sin excepciones.**
-
-Los casos de uso de un panel admin (CRUDs, tablas paginadas, formularios, dashboards) están cubiertos completamente por shadcn/ui + TanStack Table v8 + shadcn Calendar + date-fns. No hay necesidad de DataGrid enterprise ni de DatePickers de terceros.
+1. **Tokens de la marca** (colores, tipografía, radios, espaciado) como variables CSS en el tema de Tailwind. Los componentes usan los tokens, nunca colores sueltos.
+2. **Componentes de producto** (`src/components/<dominio>/`) que componen los de `ui/` con el lenguaje del negocio: `<StatusBadge>`, `<MoneyInput>`, `<EntityTable>`.
 
 ```
-src/components/ui/          ← componentes shadcn (Button, Input, Dialog, etc.)
-src/components/data-table/  ← tablas con TanStack Table v8 + shadcn Table primitives
+npm package (librería cerrada):          shadcn (código propio):
+  código en node_modules                   código en src/components/ui/
+  personalizar = pisar estilos             personalizar = editar el archivo
+  atado a su API y sus breaking changes    se actualiza cuando el equipo decide
 ```
-
-**Usar shadcn/ui:**
-
-- Siempre en proyectos nuevos
-- AI-assisted development efectivo — los LLMs leen el código directamente en el repo
-- Long-term maintainability — sin dependencia externa que puede romper la API
-- Control total sobre el diseño: sin override wars, sin ThemeProvider, sin CSS-in-JS
-
-### Setup de shadcn/ui
 
 ```bash
-# Inicializar en proyecto Vite + React
-npx shadcn@latest init
-
-# Agregar componentes (se copian a src/components/ui/)
-npx shadcn@latest add button input dialog select table card badge
+pnpm dlx shadcn@latest init
+pnpm dlx shadcn@latest add button input dialog select table card badge
 ```
 
 ```typescript
-// components.json — generado por shadcn init
-{
-  "style": "new-york",   // "default" o "new-york" — diferencia visual sutil
-  "rsc": false,          // false para Vite (true solo para Next.js)
-  "tsx": true,
-  "tailwind": {
-    "config": "tailwind.config.ts",
-    "css": "src/index.css",
-    "baseColor": "slate",
-    "cssVariables": true
-  },
-  "aliases": {
-    "components": "@/components",
-    "utils": "@/lib/utils"
-  }
-}
-```
-
-```typescript
-// src/lib/utils.ts — generado automáticamente
+// src/lib/utils.ts — generado por shadcn
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 
-// cn() — merge de clases Tailwind sin conflictos
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
-
-// Uso:
-// <Button className={cn('w-full', isLoading && 'opacity-50')} />
 ```
 
-> 📌 **Tailwind v4 (2025)**: Cambios breaking significativos:
-> - Nuevo motor de parsing (Oxide, en Rust) — hasta 5x más rápido
-> - `tailwind.config.js` reemplazado por `@theme` en el CSS principal
-> - Detección automática de clases sin necesidad de configurar `content`
-> - Compatibilidad con shadcn/ui: usar `shadcn@canary` para soporte de v4
->
-> ```css
-> /* Antes (v3): tailwind.config.js */
-> /* Ahora (v4): globals.css */
-> @import "tailwindcss";
-> @theme {
->   --color-primary: oklch(0.7 0.15 200);
-> }
-> ```
->
-> Para proyectos nuevos en 2026, Tailwind v4 es la elección. Para proyectos existentes en v3, la migración tiene fricción con shadcn/ui — esperar a que la integración se estabilice.
+**Nada de librerías cerradas** de componentes (MUI, Ant Design, Chakra y similares): traen su propio sistema de estilos, que termina compitiendo con los tokens de la marca.
+
+**Desvío permitido:** sitios de contenido (Astro u otro) sin framework de interfaz; usan los mismos tokens en CSS.
+
+**Control:**
+- Lint: `no-restricted-imports` bloquea los paquetes de librerías cerradas (ver §14).
+- Revisión: un color o tamaño literal en un componente en lugar de un token se corrige en el PR.
 
 ---
 
-## 6. Iconos
+## 5. Iconos, gráficos y tablas
 
-### Decisión: Lucide React
+**Problema:** cubrir las necesidades típicas de un panel sin sumar sistemas de estilos paralelos.
 
-| Librería | Stars | Bundle | Tree-shakeable | Usado por |
-|----------|-------|--------|----------------|-----------|
-| **Lucide React** | 11k+ | ~1KB/icon | ✅ | shadcn/ui |
-| Heroicons | 21k+ | ~1KB/icon | ✅ | Tailwind team |
-| Phosphor Icons | 4k+ | ~1KB/icon | ✅ | Independiente |
-| React Icons | 11k+ | Variable | ⚠️ Parcial | General |
+**Por defecto:**
+- **Iconos:** Lucide (`lucide-react`), el set que ya usa shadcn. Importar solo los iconos usados.
+- **Gráficos:** Recharts, base de los gráficos de shadcn. Revisá esos componentes antes de armar uno desde cero.
+- **Tablas:** TanStack Table (headless) pintada con la `Table` de shadcn; el `DataTable` de shadcn es el punto de partida.
+- **Selector de fechas:** el `Calendar` de shadcn con date-fns.
 
-**Decisión: Lucide React**
+**Desvío permitido:** otra librería de gráficos (por ejemplo Visx) cuando Recharts no alcanza, con ADR.
 
-shadcn/ui ya lo usa internamente — usar la misma librería evita tener dos sets de iconos en el bundle. Tree-shakeable por defecto.
-
-```typescript
-import { Search, Plus, Trash2, ChevronDown } from 'lucide-react';
-
-// Uso con tamaño y color custom
-<Search className="h-4 w-4 text-muted-foreground" />
-```
-
-> ⚠️ No importar desde `lucide-react` de forma masiva — siempre importar solo los iconos que se usan para aprovechar el tree-shaking.
+**Control:** revisión; un segundo set de iconos o una grilla de datos cerrada no entra sin ADR.
 
 ---
 
-## 7. Charts y Visualización
+## 6. Estado del cliente
 
-### Decisión: Recharts
+**Problema:** guardar cada dato en el lugar que corresponde, para que no haya dos fuentes de verdad.
 
-| Librería | Stars | Tamaño | React 19 | Composable | Mejor para |
-|----------|-------|--------|----------|------------|------------|
-| **Recharts** | 24k+ | ~500KB | ✅ | ✅ | Dashboards, composición |
-| Chart.js + react-chartjs-2 | 64k+ | ~200KB | ✅ | ❌ | Simplicidad, canvas |
-| Visx (Airbnb) | 18k+ | Modular | ✅ | ✅ | Control total, D3 |
-| Tremor | 15k+ | ~300KB | ⚠️ | ✅ | Admin apps con shadcn |
+**Por defecto: la escalera.** Se usa el primer escalón que alcanza:
 
-**Decisión: Recharts**
+| Escalón | Para qué | Ejemplo |
+| --- | --- | --- |
+| 1. `useState` / `useReducer` | Estado de una sola pantalla o componente | Un modal abierto, el paso de un wizard |
+| 2. URL (search params) | Lo que se tiene que poder compartir o recargar | Filtros, página, orden, pestaña activa |
+| 3. TanStack Query | **Datos del servidor, siempre** | Listados, detalles, el usuario actual |
+| 4. Context | Global y que cambia poco | Tema, idioma, configuración de la app |
+| 5. Zustand | Compartido entre pantallas, que cambia seguido o tiene que persistir | Preferencias de la interfaz, un carrito local, el estado de la barra lateral |
 
-Composable, basado en SVG, excelente integración con React. Curva de aprendizaje baja para el tipo de dashboards admin. `shadcn/ui` tiene componentes de charts basados en Recharts en su documentación oficial.
+Reglas:
+- **Nunca datos del servidor en Zustand** (ni en Context, ni en `useState` copiados de una query). Si vino del servidor, vive en la caché de TanStack Query.
+- **Nada de Redux** (ni Redux Toolkit).
+- Un store de Zustand por responsabilidad, en `src/stores/` o `features/<name>/stores/`.
 
-```typescript
-import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
+**Desvío permitido:** ninguno.
 
-export function RevenueChart({ data }: { data: ChartData[] }) {
-  return (
-    <ResponsiveContainer width="100%" height={300}>
-      <LineChart data={data}>
-        <CartesianGrid strokeDasharray="3 3" />
-        <XAxis dataKey="month" />
-        <YAxis />
-        <Tooltip />
-        <Line type="monotone" dataKey="revenue" stroke="hsl(var(--primary))" strokeWidth={2} />
-      </LineChart>
-    </ResponsiveContainer>
-  );
-}
-```
-
-> 📌 shadcn/ui tiene componentes `<AreaChart>`, `<BarChart>`, etc. pre-estilizados con Recharts como base. Revisá su documentación antes de crear charts desde cero.
+**Control:**
+- Lint: `no-restricted-imports` prohíbe `redux`, `react-redux` y `@reduxjs/toolkit`, y prohíbe importar el cliente HTTP desde los stores (ver §14).
+- Revisión: un `useEffect` que copia datos de una query a un store se rechaza.
 
 ---
 
-## 8. Tablas de Datos
+## 7. Datos del servidor
 
-### Decisión: TanStack Table v8
+**Problema:** caché, revalidación, estados de carga y error, y mutaciones, sin `useEffect` + `useState` a mano.
 
-Headless table library — no trae UI, solo lógica. Se integra perfecto con shadcn/ui para el rendering.
-
-Features clave para admin apps:
-- Sorting, filtering, pagination del lado del cliente
-- Virtualización para datasets grandes
-- Column visibility toggle
-- Row selection con checkboxes
-
-```typescript
-// Uso básico con shadcn/ui Table
-import { useReactTable, getCoreRowModel, flexRender } from '@tanstack/react-table';
-
-const table = useReactTable({
-  data,
-  columns,
-  getCoreRowModel: getCoreRowModel(),
-});
-```
-
-> 📌 shadcn/ui tiene un componente `DataTable` pre-construido con TanStack Table. Usalo como base.
-
----
-
-## 9. Estado Global (Client State)
-
-| #   | Herramienta    | Adopción / Notas                                                               |
-| --- | -------------- | ------------------------------------------------------------------------------ |
-| 1   | **Zustand** ⭐ | 57k stars, **4 issues abiertos** (!). Actualizado hace días. Zero boilerplate. |
-| 2   | Jotai          | 21k stars. Atómico, mismo ecosistema (pmndrs). Más nicho.                      |
-| 3   | Redux Toolkit  | 61k stars. Estándar enterprise pero verboso.                                   |
-
-**Recomendación: Zustand**
-El ratio 57k stars / 4 issues es excepcional. Zero boilerplate, zero providers. Funciona fuera de React (ideal para interceptors de Axios con `useStore.getState()`).
-
-> 📌 **Zustand v5 (2024)**: Cambios relevantes al migrar desde v4:
-> - `useShallow` ahora importa desde `zustand/react/shallow` (antes `zustand/shallow`)
-> - Mejor inferencia de tipos en TypeScript strict
-> - Fix de bugs con StrictMode (doble render)
-> - La API de `create` y los middlewares (`immer`, `persist`, `devtools`) son compatibles sin cambios
-
-**Regla de oro:** si el estado tiene menos de 5 slices, Zustand. Si el equipo ya conoce Redux, RTK.
-
-**Patron de stores:**
+**Por defecto:** **TanStack Query**. Los componentes **no llaman al servidor directo**: consumen hooks del feature, que envuelven `useQuery` / `useMutation` y usan el cliente HTTP.
 
 ```
-store/
-├── auth.store.ts     # En memoria, no persistido
-└── ui.store.ts       # Persistido con zustand/middleware persist
+features/<name>/
+├── api/          # funciones que usan el cliente HTTP (getUsers, createUser)
+├── hooks/        # useUsers, useCreateUser — envuelven TanStack Query
+└── components/   # usan los hooks; nunca el cliente HTTP ni fetch
 ```
-
----
-
-## 10. Server State / Data Fetching
-
-| #   | Herramienta              | Adopción / Notas                                                      |
-| --- | ------------------------ | --------------------------------------------------------------------- |
-| 1   | **TanStack Query v5** ⭐ | 48k stars. Cache, stale-while-revalidate, mutations, devtools.        |
-| 2   | SWR                      | 32k stars, de Vercel. Más liviano pero menos features para mutations. |
-| 3   | Apollo Client            | 19k stars. Solo si el backend usa GraphQL.                            |
-
-**Recomendación: TanStack Query v5**
-Elimina el 90% del `useEffect + useState` para fetching. TanStack Query supera a SWR en downloads y sigue creciendo.
-
-**Config recomendada:**
 
 ```ts
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      staleTime: 5 * 60 * 1000, // 5 minutos
-      retry: (failureCount, error) => {
-        // Don't retry on 4xx errors (client errors)
-        if (error?.response?.status >= 400 && error?.response?.status < 500) return false;
-        return failureCount < 2;
-      },
+      staleTime: 5 * 60 * 1000,
+      retry: (failureCount, error) =>
+        !(error instanceof ApiError && error.status < 500) && failureCount < 2,
       refetchOnWindowFocus: false,
     },
     mutations: { retry: 0 },
@@ -414,145 +211,161 @@ const queryClient = new QueryClient({
 });
 ```
 
-**Patron de hooks:**
+Las query keys se arman con fábricas por feature (`userKeys.list(filters)`), no con strings sueltos.
 
-```
-features/<name>/hooks/
-├── useGetUsers.ts      # useQuery wrapper
-└── useCreateUser.ts    # useMutation wrapper
-```
+**Desvío permitido:** ninguno.
 
-Los componentes nunca llaman TanStack Query directamente.
+**Control:**
+- Lint: `@tanstack/eslint-plugin-query` (`flat/recommended`): dependencias de la key, funciones estables.
+- Lint: en `components/` y `pages/`, `no-restricted-imports` prohíbe el cliente HTTP y `no-restricted-globals` prohíbe `fetch` (ver §14).
 
 ---
 
-## 11. HTTP Client
+## 8. Cliente HTTP
 
-| #   | Herramienta  | Adopción / Notas                                                    |
-| --- | ------------ | ------------------------------------------------------------------- |
-| 1   | **Axios** ⭐ | 108k stars. Interceptors nativos, 12 años de estabilidad.           |
-| 2   | ky           | 16k stars. fetch-wrapper moderno. Interceptors más limitados.       |
-| 3   | fetch nativo | Sin dependencias. Sin interceptors, más verboso para auth compleja. |
+**Problema:** hablar con la API de una sola manera: misma base URL, mismo manejo de errores, misma sesión.
 
-**Recomendación: Axios**
-Para apps admin con auth JWT + refresh token, Axios es insustituible. Su sistema de interceptors para manejar retry de 401 no tiene equivalente tan maduro en fetch o ky.
+**Por defecto:** **un solo cliente `fetch` tipado** en `src/lib/api-client.ts`, sin dependencias:
 
-**Cuándo usar fetch nativo:** proyectos sin auth compleja, o si se usa TanStack Query con su propio fetching simple.
-
-**Patrón de instancia única:**
+- Envía la cookie de sesión (`credentials: 'include'`) y un timeout con `AbortSignal`.
+- Desenvuelve el envelope `{ data, meta }` y convierte `{ error }` en un `ApiError` con `status`, `code`, `message` y `requestId` (ver `api-contract.md` y `error-catalog.md`).
+- Ante un `401`, invalida la sesión y manda al login.
+- Puede validar la respuesta con un esquema Zod cuando el contrato lo pide.
 
 ```ts
-// src/lib/api-client.ts
-export const apiClient = axios.create({
-  baseURL: import.meta.env.VITE_API_BASE_URL,
-  timeout: 30_000,
-  withCredentials: true, // si usás cookies HttpOnly
+// src/lib/api-client.ts (esqueleto)
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+    readonly requestId?: string,
+  ) {
+    super(message);
+  }
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const res = await fetch(`${env.VITE_API_BASE_URL}${path}`, {
+    ...init,
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json', ...init.headers },
+    signal: init.signal ?? AbortSignal.timeout(30_000),
+  });
+  if (res.status === 401) onUnauthorized();
+  const body = res.status === 204 ? undefined : await res.json();
+  if (!res.ok) {
+    const e = body?.error ?? {};
+    throw new ApiError(res.status, e.code ?? 'SYS_001', e.message ?? res.statusText, e.requestId);
+  }
+  return body as T;
+}
+
+export const api = {
+  get: <T>(path: string, init?: RequestInit) => request<T>(path, { ...init, method: 'GET' }),
+  post: <T>(path: string, data?: unknown) =>
+    request<T>(path, { method: 'POST', body: JSON.stringify(data) }),
+  // patch, put, delete con la misma forma
+};
+```
+
+**Desvío permitido:** Axios, si el proyecto lo justifica (por ejemplo, progreso de subida de archivos o interceptores que ya existen en un proyecto heredado), con ADR. Sigue siendo **un solo** cliente.
+
+**Control:**
+- Pruebas del cliente con MSW: éxito, error con envelope, `401`, timeout y respuesta `204`.
+- Lint: `no-restricted-imports` impide importar `axios` si no hay ADR, y el cliente desde componentes.
+
+---
+
+## 9. Formularios
+
+**Problema:** formularios con validación, errores por campo y buen rendimiento.
+
+**Por defecto:** **React Hook Form** con **`zodResolver`** (`@hookform/resolvers/zod`). El esquema Zod es la única definición de la forma del formulario; el tipo sale de `z.infer`.
+
+```ts
+const form = useForm<CreateUserInput>({
+  resolver: zodResolver(createUserSchema),
+  defaultValues: { email: '', name: '' },
 });
-// + request interceptor (inject Bearer token)
-// + response interceptor (401 refresh + error normalization)
 ```
 
----
+Los errores de validación del servidor (`VAL_*`) se mapean a `form.setError` por campo.
 
-## 12. Formularios
+**Desvío permitido:** ninguno.
 
-| #   | Herramienta               | Adopción / Notas                                                             |
-| --- | ------------------------- | ---------------------------------------------------------------------------- |
-| 1   | **react-hook-form v7** ⭐ | 44k stars, 125 issues. Uncontrolled por defecto — mejor performance.         |
-| 2   | Formik                    | 34k stars, 836 issues. Prácticamente abandonado (último release hace meses). |
-| 3   | TanStack Form             | Nuevo, del mismo autor de TanStack Query. Prometedor pero joven.             |
-
-**Recomendación: react-hook-form v7**
-Formik está en declive claro. RHF es el estándar actual por amplia diferencia.
-
-**Cuándo monitorear TanStack Form:** cuando madure lo suficiente — 2025-2026.
+**Control:** revisión (no hay validación manual en `onSubmit`); pruebas de los formularios críticos con Testing Library.
 
 ---
 
-## 13. Validación / Schema
+## 10. Validación
 
-| #   | Herramienta | Adopción / Notas                                            |
-| --- | ----------- | ----------------------------------------------------------- |
-| 1   | **Zod** ⭐  | 42k stars, 289 issues. TypeScript-first, inferencia nativa. |
-| 2   | Yup         | 23k stars. Precursor, TypeScript support menos ergonómico.  |
-| 3   | Valibot     | 8k stars. Bundle size mínimo, ecosistema pequeño.           |
+**Problema:** una sola definición de cada forma de datos, compartida por tipos y validación.
 
-**Recomendación: Zod**
-El patrón `z.infer<typeof schema>` es uno de los más poderosos en TypeScript — single source of truth para tipos + validación.
-
-**Patrón recomendado:**
+**Por defecto:** **Zod**.
+- **Monorepo:** los esquemas viven en un paquete compartido (`packages/schemas`) que usan frontend y backend.
+- **Repos distintos:** se comparte un **contrato** (un paquete versionado con los esquemas, o la especificación OpenAPI del backend con tipos generados) y **cada lado valida lo que recibe**: el backend valida el cuerpo de cada request; el frontend valida lo que necesita de las respuestas.
 
 ```ts
-// features/<name>/schemas/createUser.schema.ts
-import { z } from 'zod';
-
+// packages/schemas/src/user.ts
 export const createUserSchema = z.object({
-  email: z.string().email(),
-  password: z.string().min(8),
+  email: z.email(),
+  name: z.string().min(1).max(100),
 });
-
-export type CreateUserFormData = z.infer<typeof createUserSchema>;
-// Este tipo se usa como genérico en useForm<CreateUserFormData>
+export type CreateUserInput = z.infer<typeof createUserSchema>;
 ```
 
-> 📌 **Zod v4 (2025)**: ~3x más rápido en parsing. Cambios de API relevantes:
-> - `z.record(keySchema, valueSchema)` ahora requiere dos argumentos explícitos
-> - Nueva `z.interface()` para tipos con métodos
-> - `z.email()`, `z.url()` etc. ahora son string refinements directos
-> - Migración desde v3: mayormente compatible, revisar `z.record()` y string validations
+**Desvío permitido:** class-validator solo en proyectos que ya lo usan.
 
-**Cuándo usar Valibot:** si el bundle size es crítico (apps públicas). En admin apps no aplica.
+**Control:** pruebas de los esquemas (casos válidos e inválidos); en monorepo, el typecheck de ambos lados rompe si el contrato cambia.
 
 ---
 
-## 14. Routing
+## 11. Autenticación
 
-| #   | Herramienta            | Adopción / Notas                                                |
-| --- | ---------------------- | --------------------------------------------------------------- |
-| 1   | **React Router v6** ⭐ | Estándar absoluto para SPAs React.                              |
-| 2   | TanStack Router        | Type-safe routing nativo. Ganando tracción rápido en 2024-2025. |
-| 3   | Wouter                 | Minimalista — 1.5kb. Sin features avanzadas.                    |
+**Problema:** saber quién es el usuario y proteger rutas, sin implementar el protocolo de sesión a mano.
 
-**Recomendación: React Router v6**
-Estándar indiscutido hoy. Con future flags `v7_startTransition` habilitados para preparar migración a v7.
+**Por defecto:** el **cliente de la librería de autenticación** que usa el backend (hoy Better Auth, ver `backend-stack.md`). La sesión viaja en una cookie `httpOnly`: el frontend **no guarda tokens** ni en `localStorage` ni en memoria.
 
-> 📌 **TanStack Router (2026): production-ready**
-> TanStack Router ya no es experimental. Ofrece type-safety nativa en params y search params
-> que React Router v6/v7 no tiene:
->
-> ```typescript
-> // Search params completamente tipados — el compilador detecta errores
-> const { page, limit, search } = Route.useSearch();
-> //      ^number  ^number  ^string — sin casteos manuales
-> ```
->
-> **Cuándo preferir TanStack Router**: Proyectos nuevos Vite SPA donde la type-safety es prioritaria.
-> **Cuándo mantener React Router**: Proyectos con Next.js (App Router reemplaza al router), o proyectos existentes donde la migración sería costosa.
-> **React Router v7**: Evolución de v6 con merge de Remix (loaders, actions, SSR). Para apps que necesitan SSR sin Next.js.
+```ts
+// src/lib/auth-client.ts
+import { createAuthClient } from 'better-auth/react';
 
-**Patrón de route guards:**
-
-```tsx
-// components/layout/AuthGuard.tsx
-<ProtectedRoute allowedRoles={[Role.ROOT]}>
-  <AdminPage />
-</ProtectedRoute>
+export const authClient = createAuthClient({ baseURL: env.VITE_API_BASE_URL });
+// authClient.signIn.email(...), authClient.signOut(), authClient.useSession()
 ```
+
+- La sesión se lee con el hook de la librería; no se copia a Zustand.
+- El **tenant activo** y los **permisos** son propios del producto: los devuelve nuestra API y se consumen con TanStack Query. El tenant activo va en la URL (`/t/:tenant/...`) o en la sesión del servidor, nunca solo en `localStorage`.
+- La interfaz oculta lo que el usuario no puede hacer, pero **el backend es quien autoriza**.
+
+**Desvío permitido:** proveedor externo (Keycloak u otro) cuando el backend lo adopta (ver el desvío en `backend-stack.md`); el frontend usa entonces el flujo OIDC que defina ese ADR.
+
+**Control:** pruebas de rutas protegidas (sin sesión redirige al login; sin permiso muestra el estado de acceso denegado); Playwright en el flujo de login.
 
 ---
 
-## 15. Testing Unitario / Integración
+## 12. Routing
 
-| #   | Herramienta   | Adopción / Notas                                                           |
-| --- | ------------- | -------------------------------------------------------------------------- |
-| 1   | **Vitest** ⭐ | **Tier S** State of JS 2024 (98% retention!). Compatible 1:1 con Jest API. |
-| 2   | Jest          | Tier B (73% retention). #1 en uso pero perdiendo aceptación.               |
-| 3   | Mocha         | Tier C. Opiniones muy negativas en 2024. Legacy.                           |
+**Problema:** navegación, rutas protegidas y estado en la URL.
 
-**Recomendación: Vitest**
-El ganador absoluto de State of JS 2024. 10x más rápido que Jest, misma API, integración nativa con Vite. Todo proyecto nuevo debería usar Vitest.
+**Por defecto:** **React Router**. Los filtros, la página y la pestaña viven en los search params (escalón 2 de §6).
 
-**Config mínima:**
+**Desvío permitido:** TanStack Router en proyectos nuevos que priorizan search params tipados, con ADR.
+
+**Control:** revisión; pruebas de los guards de ruta.
+
+---
+
+## 13. Pruebas
+
+**Problema:** cambiar código con confianza, probando como lo usa una persona.
+
+**Por defecto:**
+- **Vitest** como runner (integración nativa con Vite).
+- **Testing Library** (`@testing-library/react`, `user-event`, `jest-dom`): se prueba el comportamiento visible, no la implementación.
+- **MSW** para simular la API a nivel de red: el código no sabe que está siendo simulado.
+- **Playwright** solo en los **flujos críticos** (login, el alta principal del producto, pagos si los hay).
 
 ```ts
 // vitest.config.ts
@@ -560,133 +373,59 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.ts'],
-    coverage: {
-      provider: 'v8',
-      thresholds: { statements: 70, branches: 50, functions: 70, lines: 70 },
-    },
+    coverage: { provider: 'v8', thresholds: { statements: 70, branches: 50, functions: 70, lines: 70 } },
   },
 });
 ```
 
----
+Ver `testing-strategy.md` para la estrategia completa.
 
-## 16. Testing Library (componentes)
+**Desvío permitido:** ninguno.
 
-| #   | Herramienta                   | Adopción / Notas                                                |
-| --- | ----------------------------- | --------------------------------------------------------------- |
-| 1   | **@testing-library/react** ⭐ | **Tier S** State of JS 2024 (91% retention). Estándar absoluto. |
-| 2   | Enzyme                        | Obsoleto. No soporta React 18+.                                 |
-| 3   | React Test Renderer           | Oficial React pero verbose, menos ergonómico.                   |
-
-**Recomendación: @testing-library/react**
-Sin discusión. El ecosistema completo: `@testing-library/react` + `@testing-library/user-event` + `@testing-library/jest-dom`.
-
-**Custom render con providers:**
-
-```tsx
-// src/test/test-utils.tsx
-export function render(ui: ReactElement, options?) {
-  return rtlRender(ui, {
-    wrapper: ({ children }) => (
-      <MemoryRouter>
-        <QueryClientProvider client={testQueryClient}>{children}</QueryClientProvider>
-      </MemoryRouter>
-    ),
-    ...options,
-  });
-}
-```
+**Control:** CI corre pruebas y cobertura en cada PR; el umbral de cobertura rompe el build.
 
 ---
 
-## 17. API Mocking en Tests
+## 14. Calidad: lint, formato y hooks
 
-| #   | Herramienta        | Adopción / Notas                                                    |
-| --- | ------------------ | ------------------------------------------------------------------- |
-| 1   | **MSW v2** ⭐      | Tier A State of JS 2024 (88% retention). Intercepta a nivel de red. |
-| 2   | axios-mock-adapter | Mock a nivel de instancia. Más frágil, acoplado a Axios.            |
-| 3   | nock               | Solo Node. No funciona en browser/jsdom.                            |
+**Problema:** que las reglas de este documento se cumplan solas, sin depender de la memoria de nadie.
 
-**Recomendación: MSW v2**
-Intercepta a nivel service worker / `msw/node` — los tests son realistas porque el código no sabe que está siendo mockeado. Tier A con 88% retention.
-
----
-
-## 18. E2E Testing
-
-| #   | Herramienta       | Adopción / Notas                                                          |
-| --- | ----------------- | ------------------------------------------------------------------------- |
-| 1   | **Playwright** ⭐ | **Tier S** State of JS 2024 (94% retention). Multi-browser, de Microsoft. |
-| 2   | Cypress           | Tier B (64% retention). Fue el rey pero perdió terreno vs Playwright.     |
-| 3   | Selenium          | Tier C (25% retention). Legacy.                                           |
-
-**Recomendación: Playwright**
-El salto de Cypress a Playwright en los últimos 2 años es dramático en State of JS. Mejor soporte multi-browser, más rápido, mejor API.
-
----
-
-## 19. Linter
-
-| #   | Herramienta      | Adopción / Notas                                                         |
-| --- | ---------------- | ------------------------------------------------------------------------ |
-| 1   | **ESLint v9** ⭐ | Estándar absoluto. Flat config desde v9. Mayor ecosistema de plugins.    |
-| 2   | Biome            | Tier A (State of JS 2024). Muy rápido (Rust). Linter + formatter en uno. |
-| 3   | oxlint           | Alternativa Rust nueva. Aún no madura.                                   |
-
-**Recomendación: ESLint v9 con flat config**
-Insustituible hoy por su ecosistema de plugins (`typescript-eslint`, `eslint-plugin-react-hooks`, `eslint-plugin-simple-import-sort`).
-
-**Monitorear Biome:** muy prometedor como reemplazo unificado linter + formatter en 2026. Aún no tiene paridad de plugins.
-
-**Stack de plugins recomendado:**
+**Por defecto:**
+- **ESLint estricto** (flat config): `typescript-eslint` `strictTypeChecked`, `react-hooks`, `@tanstack/eslint-plugin-query` y orden de imports.
+- **Prettier** para el formato.
+- **Husky + lint-staged** (pre-commit) y **commitlint** con Conventional Commits (commit-msg).
 
 ```js
-// eslint.config.js
-import js from '@eslint/js';
+// eslint.config.js (extracto)
+import pluginQuery from '@tanstack/eslint-plugin-query';
 import tseslint from 'typescript-eslint';
-import reactHooks from 'eslint-plugin-react-hooks';
-import simpleImportSort from 'eslint-plugin-simple-import-sort';
-import prettierConfig from 'eslint-config-prettier';
+
+const forbiddenEverywhere = [
+  { name: 'redux', message: 'Nada de Redux: usá la escalera de estado del playbook.' },
+  { name: 'react-redux', message: 'Nada de Redux: usá la escalera de estado del playbook.' },
+  { name: '@reduxjs/toolkit', message: 'Nada de Redux: usá la escalera de estado del playbook.' },
+  { name: '@mui/material', message: 'Sin librerías cerradas: usá shadcn con los tokens de la marca.' },
+  { name: 'antd', message: 'Sin librerías cerradas: usá shadcn con los tokens de la marca.' },
+  { name: 'axios', message: 'Un solo cliente fetch tipado (src/lib/api-client); Axios solo con ADR.' },
+];
+const noServer = { name: '@/lib/api-client', message: 'Usá un hook de TanStack Query del feature.' };
+
+export default tseslint.config(
+  ...tseslint.configs.strictTypeChecked,
+  ...pluginQuery.configs['flat/recommended'],
+  { rules: { 'no-restricted-imports': ['error', { paths: forbiddenEverywhere }] } },
+  {
+    files: ['src/**/components/**/*.tsx', 'src/pages/**/*.tsx', 'src/**/stores/**/*.ts'],
+    rules: {
+      'no-restricted-imports': ['error', { paths: [...forbiddenEverywhere, noServer] }],
+      'no-restricted-globals': ['error', { name: 'fetch', message: 'Usá un hook de TanStack Query del feature.' }],
+    },
+  },
+);
 ```
 
----
-
-## 20. Formatter
-
-| #   | Herramienta     | Adopción / Notas                                       |
-| --- | --------------- | ------------------------------------------------------ |
-| 1   | **Prettier** ⭐ | Estándar de facto. Integrado con todos los IDEs y CI.  |
-| 2   | Biome format    | Más rápido (Rust), configuración limitada vs Prettier. |
-| 3   | dprint          | Rápido, plugin-based, ecosistema pequeño.              |
-
-**Recomendación: Prettier**
-Config recomendada:
-
 ```json
-{
-  "semi": true,
-  "singleQuote": false,
-  "tabWidth": 2,
-  "trailingComma": "es5",
-  "printWidth": 80,
-  "endOfLine": "lf"
-}
-```
-
----
-
-## 21. Git Hooks
-
-| #   | Herramienta                | Adopción / Notas                                       |
-| --- | -------------------------- | ------------------------------------------------------ |
-| 1   | **Husky + lint-staged** ⭐ | Estándar absoluto. Simple, integrado con cualquier CI. |
-| 2   | lefthook                   | Más rápido (Go), YAML config, menos adoptado.          |
-| 3   | simple-git-hooks           | Minimalista. Sin lint-staged integration nativa.       |
-
-**Recomendación: Husky v9 + lint-staged**
-
-```json
-// package.json — single repo
+// package.json — repo simple
 {
   "lint-staged": {
     "*.{ts,tsx}": ["eslint --fix", "prettier --write"],
@@ -695,237 +434,57 @@ Config recomendada:
 }
 ```
 
-> **Monorepo (pnpm workspaces)**: ver `infra-stack.md §13 — lint-staged configuración por tipo de repo` para el patrón con `--filter` por workspace. La separación por workspace es necesaria porque cada app tiene su propio `tsconfig` y reglas ESLint.
+En monorepo, lint-staged se configura por workspace (ver `infra-stack.md`).
+
+**Desvío permitido:** ninguno en las reglas de este documento. Otra herramienta de lint o formato (por ejemplo Biome) solo con ADR y con reglas equivalentes.
+
+**Control:** `eslint --max-warnings 0` en CI; los hooks corren en cada commit.
 
 ---
 
-## 22. Notificaciones / Toast
+## 15. Monitoreo de errores
 
-| #   | Herramienta     | Adopción / Notas                                             |
-| --- | --------------- | ------------------------------------------------------------ |
-| 1   | **sonner** ⭐   | Minimalista, del creador de shadcn/ui. Bajo bundle size.     |
-| 2   | react-hot-toast | Similar a sonner, también muy popular.                       |
-| 3   | react-toastify  | El más antiguo y usado pero más pesado y menos customizable. |
+**Problema:** enterarse de los errores de producción por una alerta, no por un usuario.
 
-**Recomendación: sonner**
-Es el componente `<Sonner>` que viene incluido en shadcn/ui por defecto. Del mismo creador que shadcn. La dirección del ecosistema apunta a sonner.
-
----
-
-## 23. Fechas
-
-| #   | Herramienta     | Adopción / Notas                                        |
-| --- | --------------- | ------------------------------------------------------- |
-| 1   | **date-fns** ⭐ | Tree-shakeable, funcional (no muta), TypeScript nativo. |
-| 2   | dayjs           | API Moment.js-compatible, muy liviano, 46k stars.       |
-| 3   | Moment.js       | Legacy. El propio equipo recomienda migrar.             |
-
-**Recomendación: date-fns**
-Tree-shakeable (solo pagas lo que importás), no muta objetos, mejor soporte TypeScript.
-
-**Cuándo usar dayjs:** si se necesita compatibilidad con Moment.js o el tamaño mínimo es crítico.
-
----
-
-## 24. Integración con el Backend NestJS
-
-El backend retorna todas las respuestas en un envelope `{ data, meta }`. El frontend **debe** configurar Axios y TanStack Query para manejar esta estructura. Ver `api-contract.md` para el contrato completo.
-
-### Axios — instancia con unwrap de envelope y manejo de errores
-
-> 📌 El interceptor completo de Axios (incluyendo refresh token rotation) está documentado en
-> [`api-contract.md §11`](./api-contract.md). No se duplica aquí para mantener una única fuente de verdad.
-
-### TanStack Query — unwrap de envelope con `select`
+**Por defecto, desde el día 1:**
+- **Sentry** (`@sentry/react`) inicializado en `main.tsx`, con alerta por error nuevo.
+- **`react-error-boundary`** alrededor de las rutas: un error en un componente muestra un fallback y se reporta, en lugar de romper toda la app.
+- El `requestId` de los errores de la API se adjunta al evento para correlacionar con los logs del backend.
 
 ```ts
-// features/items/hooks/useGetItems.ts
-import { useQuery } from '@tanstack/react-query';
-import { apiClient } from '@/lib/api-client';
-// import type { Item } from '../types/item'; // ← tipo de dominio del proyecto
-
-interface PaginatedMeta {
-  total: number;
-  page: number;
-  limit: number;
-  totalPages: number;
-  hasNextPage: boolean;
-  hasPreviousPage: boolean;
-  timestamp: string;
-  requestId?: string;
-}
-
-export function useGetItems(page = 1, limit = 10) {
-  return useQuery({
-    queryKey: ['items', { page, limit }],
-    queryFn: () =>
-      apiClient
-        .get<{ data: Item[]; meta: PaginatedMeta }>('/api/v1/items', {
-          params: { page, limit },
-        })
-        .then((res) => res.data),
-    // select: unwrap del envelope — el componente recibe { items, meta } directamente
-    select: (envelope) => ({
-      items: envelope.data,
-      meta: envelope.meta,
-    }),
-    staleTime: 5 * 60 * 1000,
-  });
-}
-
-// Uso en componente:
-// const { data, isPending } = useGetItems();
-// data.items → Item[]
-// data.meta.hasNextPage → boolean
-```
-
-### Toasts con código de error del backend
-
-```ts
-// features/items/hooks/useCreateItem.ts
-import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { toast } from 'sonner';
-// import type { CreateItemDto } from '../schemas/createItem.schema'; // ← tipo de dominio del proyecto
-
-export function useCreateItem() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (dto: CreateItemDto) =>
-      apiClient.post('/api/v1/items', dto).then((res) => res.data.data),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['items'] });
-      toast.success('Item creado exitosamente');
-    },
-    onError: (err: { code: string; message: string; requestId?: string }) => {
-      toast.error(err.message, {
-        description: err.requestId ? `ID: ${err.requestId}` : undefined,
-      });
-    },
-  });
-}
-```
-
-### X-Request-ID para correlación de logs
-
-```ts
-// Leer el requestId de errores del backend y enviarlo a Sentry
-import * as Sentry from '@sentry/react';
-
-apiClient.interceptors.response.use(undefined, (error) => {
-  const requestId = error.response?.data?.error?.requestId;
-  if (requestId) {
-    Sentry.setTag('requestId', requestId); // correlaciona error frontend ↔ log backend
-  }
-  return Promise.reject(error);
-});
-```
-
----
-
-## 25. Gaps recomendados — agregar en proyectos nuevos
-
-Estas categorías son recomendadas para un setup completo de producción.
-
----
-
-### GAP 1: Error Monitoring
-
-**Para qué sirve:** captura excepciones en producción con stack trace, contexto de usuario y breadcrumbs. Sin esto, te enterás de los bugs por los usuarios, no por alertas.
-
-| #   | Herramienta          | Adopción / Notas                                                            |
-| --- | -------------------- | --------------------------------------------------------------------------- |
-| 1   | **@sentry/react** ⭐ | 8.6k stars. Actualizado continuamente. Plan free generoso (5k errores/mes). |
-| 2   | Datadog RUM          | Enterprise, caro. Ideal si ya usás Datadog en infraestructura.              |
-| 3   | Highlight.io         | Open source, session replay incluido. Más nuevo.                            |
-
-**Recomendación: Sentry**
-Estándar de industria. Plan free alcanza para la mayoría de proyectos internos. Integración con React en 3 líneas + `ErrorBoundary` incluido.
-
-```ts
-// main.tsx
 Sentry.init({
-  dsn: import.meta.env.VITE_SENTRY_DSN,
+  dsn: env.VITE_SENTRY_DSN,
   integrations: [Sentry.browserTracingIntegration()],
   tracesSampleRate: 0.1,
 });
 ```
 
----
+**Desvío permitido:** otro servicio equivalente (con alertas y stack traces), con ADR.
 
-### GAP 2: Error Boundaries
-
-**Para qué sirve:** sin `ErrorBoundary`, un error en un componente rompe **toda la app** sin mensaje. Con boundaries podés aislar el error, mostrar un fallback y reportarlo a Sentry.
-
-| #   | Herramienta                 | Adopción / Notas                                                 |
-| --- | --------------------------- | ---------------------------------------------------------------- |
-| 1   | **react-error-boundary** ⭐ | 6k stars. Wrapper declarativo. `useErrorBoundary` hook incluido. |
-| 2   | Implementación propia       | Class component manual. Funciona pero más verbose.               |
-| 3   | Sentry ErrorBoundary        | El propio Sentry incluye uno. Válido si ya usás Sentry.          |
-
-**Recomendación: react-error-boundary**
-Librería del ecosistema de Kent C. Dodds. Pequeña, bien testeada, API limpia. Costo cero.
-
-```tsx
-// App.tsx
-<ErrorBoundary fallback={<ErrorPage />}>
-  <AppRoutes />
-</ErrorBoundary>
-```
+**Control:** revisión del setup inicial; el checklist de arranque del proyecto lo exige.
 
 ---
 
-### GAP 3: Package Manager moderno
+## 16. Dependencias
 
-**Para qué sirve:** pnpm es 3x más rápido que npm, usa hard links (no duplica `node_modules`), tiene workspace support nativo.
+**Problema:** instalar rápido, de forma reproducible, y enterarse a tiempo de las vulnerabilidades.
 
-| #   | Herramienta | Adopción / Notas                                                         |
-| --- | ----------- | ------------------------------------------------------------------------ |
-| 1   | **pnpm** ⭐ | **Tier S** State of JS 2024 (93% retention). 3x más rápido.              |
-| 2   | npm         | Default, simple, más lento. Válido para equipos sin necesidad de cambio. |
-| 3   | yarn berry  | PnP mode complejo. Adopción cayendo vs pnpm.                             |
+**Por defecto:**
+- **pnpm**, con el lockfile commiteado. La versión de cada dependencia vive en el lockfile.
+- **Alertas de dependencias desde el día 1**: Dependabot o Renovate, con alertas de seguridad activas.
+- Los parches de seguridad de la **librería de autenticación** se aplican **dentro de los 7 días** (ver `backend-stack.md`).
 
-**Recomendación: pnpm**
-Uno de los cambios con mayor ROI y costo casi cero. El único cambio es `npm install` → `pnpm install`. CI se configura en 1 línea.
+**Desvío permitido:** npm o yarn, con ADR.
 
----
-
-### GAP 4: Conventional Commits
-
-**Para qué sirve:** estandariza el formato de commits (`feat:`, `fix:`, `chore:`) y permite generar CHANGELOG automático y hacer releases semánticos.
-
-| #   | Herramienta                                         | Adopción / Notas                                                  |
-| --- | --------------------------------------------------- | ----------------------------------------------------------------- |
-| 1   | **commitlint + @commitlint/config-conventional** ⭐ | Valida commits en hook `commit-msg`.                              |
-| 2   | commitizen                                          | CLI interactivo para escribir commits. Complemento de commitlint. |
-| 3   | git-cliff / standard-version                        | Generadores de CHANGELOG. Entran después de commitlint.           |
-
-**Recomendación: commitlint**
-Si ya usás Husky, agregar commitlint es solo un hook más. El beneficio es historial de git legible y base para automatizar releases.
-
-```json
-// commitlint.config.js
-export default { extends: ['@commitlint/config-conventional'] };
-```
-
-```sh
-# .husky/commit-msg
-npx --no -- commitlint --edit $1
-```
+**Control:** CI instala con lockfile congelado (`pnpm install --frozen-lockfile`) y corre `pnpm audit`; el bot de dependencias abre los PR.
 
 ---
 
-### GAP 5: Variables de entorno tipadas y validadas
+## 17. Variables de entorno
 
-**Para qué sirve:** sin validación, si una env var falta el error aparece en runtime. Con validación al startup, el build falla temprano con mensaje claro.
+**Problema:** que una variable faltante rompa el build, no la app en producción.
 
-| #   | Herramienta             | Adopción / Notas                                                         |
-| --- | ----------------------- | ------------------------------------------------------------------------ |
-| 1   | **@t3-oss/env-core** ⭐ | Integración nativa con Vite. Usa Zod internamente.                       |
-| 2   | Zod manual en `env.ts`  | Usa Zod (ya instalado) para parsear `import.meta.env`. Cero deps nuevas. |
-| 3   | envalid                 | Más antigua, menos TypeScript-first.                                     |
-
-**Recomendación: @t3-oss/env-core**
-Si ya usás Zod, la curva de adopción es cero.
+**Por defecto:** validación con Zod al arrancar, en `src/env.ts`. `@t3-oss/env-core` es una forma cómoda de hacerlo; un `z.object(...).parse(import.meta.env)` también alcanza.
 
 ```ts
 // src/env.ts
@@ -934,7 +493,7 @@ import { z } from 'zod';
 
 export const env = createEnv({
   client: {
-    VITE_API_BASE_URL: z.string().url(),
+    VITE_API_BASE_URL: z.url(),
     VITE_SENTRY_DSN: z.string().optional(),
   },
   clientPrefix: 'VITE_',
@@ -942,32 +501,52 @@ export const env = createEnv({
 });
 ```
 
----
+**Desvío permitido:** ninguno.
 
-## Notas de compatibilidad React 19
-
-- **shadcn/ui** es compatible con React 19 — Radix UI tiene soporte completo.
-- **TanStack Query v5** es compatible con React 19.
-- **Zustand v5** es compatible con React 19.
-- **react-hook-form v7** es compatible con React 19.
-- **Zod v3** es compatible. Zod v4 (2025) mantiene la misma API.
-- **React Router v6/v7** es compatible con React 19.
-- **Vitest + @testing-library/react** son compatibles con React 19.
-- **MSW v2** es compatible con React 19.
-- **Playwright** es agnóstico al framework — siempre compatible.
-- **Tailwind v4** (2025) es compatible con shadcn/ui — revisar changelog de shadcn para migración.
+**Control:** el build falla si falta una variable; `.env.example` completo y revisado en cada PR que agrega una.
 
 ---
 
-## Fuentes
+## 18. Toasts y fechas
 
-- [State of JavaScript 2024 — Libraries](https://2024.stateofjs.com/en-US/libraries/) — verificado
-- [npm trends — UI Libraries](https://npmtrends.com/shadcn) — verificado 2026-03-19
-- [shadcn/ui docs — Introduction](https://ui.shadcn.com/docs) — verificado 2026-03-19
-- [TkDodo — Designing Design Systems](https://tkdodo.eu/blog/designing-design-systems) — dic 2025
-- [TkDodo — Tooltip Components Should Not Exist](https://tkdodo.eu/blog/tooltip-components-should-not-exist) — nov 2025
-- [TkDodo — Building Type-Safe Compound Components](https://tkdodo.eu/blog/building-type-safe-compound-components) — ene 2026
-- [npm trends — State management](https://npmtrends.com/zustand-vs-jotai-vs-redux-vs-recoil-vs-mobx)
-- [npm trends — Data fetching](https://npmtrends.com/react-query-vs-swr-vs-apollo-client)
-- [npm trends — Forms](https://npmtrends.com/react-hook-form-vs-formik)
-- [npm trends — Validation](https://npmtrends.com/zod-vs-yup-vs-valibot-vs-joi)
+**Problema:** notificaciones y manejo de fechas consistentes.
+
+**Por defecto:** **sonner** (el toast que trae shadcn) y **date-fns** (funcional, no muta, se importa por función).
+
+**Desvío permitido:** react-hot-toast; dayjs cuando hace falta compatibilidad con Moment.
+
+**Control:** revisión.
+
+---
+
+## 19. Integración con el backend
+
+El backend responde con un envelope `{ data, meta }` y errores `{ error }` (ver `api-contract.md`). El cliente HTTP (§8) ya desenvuelve los errores; los hooks devuelven al componente solo lo que usa:
+
+```ts
+// features/items/hooks/useItems.ts
+export function useItems(page = 1, limit = 10) {
+  return useQuery({
+    queryKey: itemKeys.list({ page, limit }),
+    queryFn: () => api.get<{ data: Item[]; meta: PaginatedMeta }>(`/api/v1/items?page=${page}&limit=${limit}`),
+    select: (envelope) => ({ items: envelope.data, meta: envelope.meta }),
+  });
+}
+
+// features/items/hooks/useCreateItem.ts
+export function useCreateItem() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: CreateItemInput) => api.post<{ data: Item }>('/api/v1/items', input),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: itemKeys.all });
+      toast.success('Item creado');
+    },
+    onError: (err) => {
+      if (err instanceof ApiError) {
+        toast.error(err.message, { description: err.requestId ? `ID: ${err.requestId}` : undefined });
+      }
+    },
+  });
+}
+```

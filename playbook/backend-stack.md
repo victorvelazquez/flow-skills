@@ -1,48 +1,197 @@
-# NestJS Backend Stack Reference
+# NestJS Backend Stack — Principios y elecciones por defecto
 
-> Documento de referencia para implementar el stack recomendado en proyectos NestJS backend.
-> **Audiencia**: IA y desarrolladores que inician un nuevo proyecto desde cero.
-> Ver `backend-patterns.md` para implementaciones de código de cada patrón.
-> Ver `api-contract.md` para el contrato de integración con el frontend.
-> Ver `infra-stack.md` para Docker, CI/CD, Kubernetes y observabilidad.
-> Última actualización: 2026-03-19
+> Documento de referencia para proyectos NestJS backend.
+> **Audiencia**: IA y desarrolladores que inician un proyecto nuevo.
+> Cada capa dice cuatro cosas: **problema**, **por defecto**, **desvío permitido** y **control**.
+> Sin versiones: se instala la última estable al iniciar y la versión vive en el lockfile.
+> Un proyecto que se aparta de una capa lo deja escrito en un ADR propio; sin ADR, vale este documento
+> (ver `.agent/rules/playbook.md`).
+> Ver `backend-patterns.md` para el código de cada patrón, `api-contract.md` para el contrato con el
+> frontend e `infra-stack.md` para Docker, CI/CD y despliegue.
 
 ---
 
-## Stack Recomendado
+## Resumen
 
-| Categoría            | Tecnología                                            | Versión         | Tier mínimo |
-| -------------------- | ----------------------------------------------------- | --------------- | ----------- |
-| Runtime              | Node.js LTS Alpine                                    | 22              | Base        |
-| Framework            | NestJS + TypeScript strict                            | 11.x + 5.7      | Base        |
-| HTTP Adapter         | `@nestjs/platform-fastify`                            | —               | Base        |
-| Decoradores TS       | TC39 Stage 3 (sin `experimentalDecorators`)           | TS 5.x          | Base        |
-| Module system        | ESM `nodenext`                                        | —               | Base        |
-| ORM                  | Prisma + `@prisma/adapter-pg`                         | 7.x             | Base        |
-| Base de datos        | PostgreSQL                                            | 17              | Base        |
-| Validación           | `class-validator` + `class-transformer`               | 0.14 + 0.5      | Base        |
-| Documentación API    | `@nestjs/swagger` v11                                 | 11.x            | Base        |
-| Seguridad HTTP       | Helmet 8 + CORS + `@nestjs/throttler`                 | —               | Base        |
-| Linting              | ESLint 9 flat config + `typescript-eslint` + Prettier | 9.x + 8.x + 3.x | Base        |
-| Git hooks            | Husky + `lint-staged` + `commitlint`                  | 9.x + 15.x      | Base        |
-| Config/Env           | `@nestjs/config` + Joi                                | 4.x + 17.x      | Base        |
-| Containerización     | Docker multi-stage                                    | —               | Base        |
-| Resiliencia básica   | `AllExceptionsFilter` + `DomainException`             | —               | Base        |
-| Health checks        | `@nestjs/terminus`                                    | —               | Base        |
-| Testing unit         | Jest 30 + `ts-jest` + `jest-mock-extended`            | 30.x            | Base        |
-| Logging              | Pino + `pino-http` + AsyncLocalStorage                | 9.x             | Base        |
-| Testing E2E básico   | `supertest` (sin Testcontainers)                      | 7.x             | Tier 1      |
-| Autenticación        | `@nestjs/jwt` + `passport-jwt` + bcrypt               | —               | Base        |
-| Caché                | Redis (DB1) + ioredis + `@nestjs/cache-manager`       | 7.x + 5.x       | Tier 2      |
-| Colas                | BullMQ + `@nestjs/bullmq` (Redis DB0)                 | 5.x + 11.x      | Tier 2      |
-| Error tracking       | `@sentry/nestjs`                                      | 8.x             | Tier 2      |
-| Testing E2E completo | `supertest` + Testcontainers (PostgreSQL/Redis)       | 7.x             | Tier 2      |
-| CI/CD                | GitHub Actions                                        | —               | Tier 2      |
-| Versionado           | Semantic Release desde Conventional Commits           | —               | Tier 2      |
-| Métricas             | `@willsoto/nestjs-prometheus` + `prom-client`         | 6.x             | Tier 3      |
-| Tracing              | OpenTelemetry SDK → OTLP → Grafana Tempo              | —               | Tier 3      |
-| Compresión           | Nginx gzip                                            | —               | Tier 3      |
-| Circuit breaker      | Opossum                                               | 8.x             | Tier 3      |
+| Capa | Por defecto | Desvío permitido | Control | Tier mínimo |
+| --- | --- | --- | --- | --- |
+| Runtime | Node.js LTS vigente al iniciar | — | `.nvmrc` + `engines` | Base |
+| Framework | NestJS + Fastify + TypeScript `strict` | — | Revisión | Base |
+| ORM / base de datos | Prisma + PostgreSQL | Otro ORM (ADR) | Migraciones versionadas en CI | Base |
+| Validación | Zod (`nestjs-zod`), compartido con el frontend | class-validator solo en proyectos que ya lo usan | Pruebas de esquemas + pipe global | Base |
+| Autenticación | Librería madura (hoy Better Auth), nunca escrita a mano | Keycloak u otro proveedor: varios productos con un login común, o clientes corporativos | Pruebas del guard + parches en 7 días | Base |
+| Multi-tenant y permisos | Propios del producto | — | Pruebas de aislamiento entre tenants | Base |
+| Config / env | `@nestjs/config` validado con Zod | — | La app no arranca si falta una variable | Base |
+| Errores | `AllExceptionsFilter` + `DomainException` + `error-catalog.md` | — | Pruebas del filtro | Base |
+| Documentación API | `@nestjs/swagger` (OpenAPI) | — | Spec generada en CI | Base |
+| Seguridad HTTP | Helmet + CORS con lista blanca + throttler | — | Pruebas e2e de headers | Base |
+| Pruebas | Vitest (con SWC) + `supertest`; Testcontainers en Tier 2 | — | CI | Base |
+| Calidad | ESLint estricto + Prettier + Husky/lint-staged + commitlint | — | CI + hooks | Base |
+| Monitoreo de errores | Sentry (`@sentry/nestjs`), desde el día 1 | Otro servicio equivalente (ADR) | Revisión del setup | Base |
+| Dependencias | pnpm + alertas (Dependabot o Renovate) desde el día 1 | npm o yarn (ADR) | Bot activo + `pnpm audit` en CI | Base |
+| Logging | Pino + `pino-http` + AsyncLocalStorage | — | Revisión | Tier 1 |
+| Caché y colas | Redis + BullMQ | — | Pruebas con Testcontainers | Tier 2 |
+| Observabilidad | OpenTelemetry + Prometheus | — | Dashboards y alertas de SLO | Tier 3 |
+| Resiliencia | Circuit breaker (Opossum) en integraciones externas | — | Pruebas de falla de la dependencia | Tier 3 |
+
+---
+
+## Capas
+
+### Runtime y framework
+
+**Problema:** una base estructurada para APIs, con inyección de dependencias y módulos.
+
+**Por defecto:** NestJS sobre **Fastify** (`@nestjs/platform-fastify`), TypeScript `strict`, ESM con `module: NodeNext`. Node.js en la LTS vigente al iniciar el proyecto, fijada en `.nvmrc` y en `engines`.
+
+> **Decoradores:** NestJS usa los decoradores **legacy** de TypeScript. `experimentalDecorators` y
+> `emitDecoratorMetadata` van en `true`; sin `emitDecoratorMetadata` la inyección de dependencias
+> por tipo deja de funcionar.
+
+**Desvío permitido:** Express como adapter solo si una dependencia indispensable no soporta Fastify, con ADR.
+
+**Control:** revisión al crear el proyecto; `tsc --noEmit` en CI.
+
+### ORM y base de datos
+
+**Problema:** acceso tipado a datos y un historial de cambios de esquema reproducible.
+
+**Por defecto:** **Prisma** con el adapter de PostgreSQL (`@prisma/adapter-pg`) y **PostgreSQL**. Migraciones versionadas desde el primer commit; en CI y producción solo `prisma migrate deploy` (ver `infra-stack.md`).
+
+**Desvío permitido:** otro ORM o query builder, con ADR que explique qué no resuelve Prisma.
+
+**Control:** CI aplica las migraciones sobre una base limpia; `prisma db push` nunca fuera de desarrollo.
+
+### Validación
+
+**Problema:** rechazar en el borde todo lo que no cumple el contrato, con una sola definición de cada forma.
+
+**Por defecto:** **Zod**, con `nestjs-zod`:
+- **Monorepo:** los esquemas viven en un paquete compartido (`packages/schemas`) que usan frontend y backend.
+- **Repos distintos:** se comparte un **contrato** (paquete versionado o la spec OpenAPI) y **cada lado valida lo que recibe**.
+- Los DTO se crean con `createZodDto(schema)`; un `ZodValidationPipe` global valida cada request y traduce el error a `VAL_001` (ver `error-catalog.md`).
+- Las respuestas se arman con forma explícita (`select` de Prisma o un esquema de salida con `ZodSerializerInterceptor`); nunca se devuelve la entidad completa de la base.
+
+```typescript
+import { createZodDto } from 'nestjs-zod';
+import { createItemSchema } from '@repo/schemas';
+
+export class CreateItemDto extends createZodDto(createItemSchema) {}
+```
+
+**Desvío permitido:** class-validator + class-transformer solo en proyectos que ya lo usan.
+
+**Control:** pruebas de los esquemas (casos válidos e inválidos); prueba e2e de que un cuerpo inválido devuelve `422` con `VAL_001`.
+
+### Autenticación
+
+**Problema:** registro, login, sesiones, recuperación de contraseña y verificación de email, sin errores de seguridad propios.
+
+**Por defecto:** una **librería madura**, hoy **Better Auth**. **Nunca** se escribe la autenticación a mano desde cero (ni hashing propio, ni emisión de tokens propia, ni flujos de recuperación propios).
+- La librería guarda sus tablas en nuestra base con su adapter de Prisma y maneja el hashing de contraseñas.
+- La sesión viaja en una cookie `httpOnly` + `Secure` + `SameSite`; el frontend no maneja tokens (ver `api-contract.md`).
+- Su handler se monta en `/api/auth/*`; el resto de la API se protege con un **guard global propio** que pide la sesión a la librería (ver `backend-patterns.md`).
+
+**Desvío permitido:** un proveedor de identidad externo (Keycloak u otro) **solo** si:
+- varios productos comparten el mismo login, o
+- hay clientes corporativos que exigen su propio proveedor (SSO con SAML u OIDC).
+
+**Control:**
+- Pruebas del guard: sin sesión → `401`; ruta `@Public()` → pasa.
+- **Parches de seguridad de la librería de autenticación dentro de los 7 días**: el bot de dependencias tiene una regla propia para ese paquete y el PR de seguridad se revisa con prioridad.
+
+### Multi-tenant y permisos
+
+**Problema:** que cada cliente del producto vea solo sus datos y que cada usuario haga solo lo que su rol permite.
+
+**Por defecto:** **propios del producto**, no de la librería de auth:
+- Una tabla de pertenencia (usuario, tenant, rol) y el tenant activo resuelto en cada request.
+- Permisos como strings (`items:write`) asignados a roles en código; un guard `@RequirePermission()` los verifica.
+- Toda consulta filtra por tenant (ver `backend-patterns.md` §18 y §26).
+
+**Desvío permitido:** ninguno; si el proyecto adopta un proveedor externo, los roles del producto siguen siendo propios.
+
+**Control:** pruebas de aislamiento (un usuario del tenant A no lee ni escribe datos del tenant B) y de permisos por rol.
+
+### Configuración y variables de entorno
+
+**Problema:** que una variable faltante o mal escrita frene el arranque, no un request en producción.
+
+**Por defecto:** `@nestjs/config` con un esquema Zod en `validate` (ver [Validación de Variables de Entorno](#validación-de-variables-de-entorno)).
+
+**Desvío permitido:** ninguno.
+
+**Control:** la app no arranca si la validación falla; `.env.example` completo.
+
+### Errores
+
+**Problema:** respuestas de error con la misma forma siempre, sin filtrar detalles internos.
+
+**Por defecto:** `DomainException` con código del catálogo + `AllExceptionsFilter` global + `X-Request-ID` (ver `error-catalog.md`).
+
+**Desvío permitido:** ninguno.
+
+**Control:** pruebas del filtro (error de dominio, `HttpException`, error inesperado → `500` sin stack).
+
+### Documentación API
+
+**Problema:** que el contrato esté publicado y no se desvíe del código.
+
+**Por defecto:** `@nestjs/swagger` desde el primer endpoint; con `nestjs-zod`, los DTO se documentan desde los esquemas. Swagger UI desactivado en producción.
+
+**Desvío permitido:** ninguno.
+
+**Control:** CI genera la spec OpenAPI; entre repos distintos, la spec es el contrato publicado.
+
+### Seguridad HTTP
+
+**Problema:** las protecciones HTTP básicas que todo servicio expuesto necesita.
+
+**Por defecto:** `@fastify/helmet`, CORS con lista blanca desde env y `@nestjs/throttler` (ver [Estándares de Proyecto por Tier](#estándares-de-proyecto-por-tier)).
+
+**Desvío permitido:** ninguno.
+
+**Control:** prueba e2e de headers de seguridad y de CORS; revisión de los límites por endpoint.
+
+### Pruebas
+
+**Problema:** cambiar código con confianza, desde la unidad hasta el endpoint.
+
+**Por defecto:**
+- **Vitest** con el plugin de SWC (`unplugin-swc`): esbuild no emite la metadata de decoradores que necesita NestJS, SWC sí.
+- `vitest-mock-extended` para dobles tipados (por ejemplo, de `PrismaService`).
+- `supertest` para e2e; **Testcontainers** (PostgreSQL y Redis reales) desde Tier 2.
+
+```typescript
+// vitest.config.ts
+import swc from 'unplugin-swc';
+import { defineConfig } from 'vitest/config';
+
+export default defineConfig({
+  plugins: [swc.vite({ module: { type: 'es6' } })],
+  test: { globals: true, root: './', coverage: { provider: 'v8' } },
+});
+```
+
+Ver `testing-strategy.md` para la estrategia completa.
+
+**Desvío permitido:** ninguno.
+
+**Control:** CI corre pruebas y cobertura en cada PR.
+
+### Calidad, monitoreo y dependencias
+
+**Problema:** que las reglas se cumplan solas y que los errores y vulnerabilidades se vean el mismo día.
+
+**Por defecto, desde el día 1:**
+- **ESLint estricto** (`typescript-eslint` `strictTypeChecked`) + Prettier + Husky/lint-staged + commitlint.
+- **Sentry** (`@sentry/nestjs`) con alerta por error nuevo.
+- **Alertas de dependencias** (Dependabot o Renovate) y `pnpm audit` en CI.
+- **Parches de seguridad de la librería de autenticación dentro de los 7 días.**
+
+**Desvío permitido:** otro servicio de monitoreo equivalente, con ADR.
+
+**Control:** `eslint --max-warnings 0` en CI; bot de dependencias activo; checklist de setup.
 
 ---
 
@@ -57,81 +206,24 @@ Elegí el tier según la naturaleza del proyecto. Cada tier incluye todo lo del 
 **Cuándo**: Cualquier proyecto NestJS, desde un script hasta un enterprise.
 **Criterio**: Costo de setup mínimo, valor máximo desde el día 1. Omitir cualquiera de estas genera deuda técnica inmediata.
 
-- NestJS + Fastify + TypeScript strict + ESM + TC39 decorators
-- Prisma + PostgreSQL
-- `class-validator` + `class-transformer` + `ValidationPipe` global
-
-> 📌 **Alternativa moderna: `nestjs-zod`**
-> Si el proyecto usa monorepo o quiere compartir schemas de validación entre backend y frontend,
-> considerá `nestjs-zod` en lugar de `class-validator`. Permite usar Zod directamente en DTOs de NestJS
-> con integración Swagger automática. Elimina la duplicación de schemas — el mismo `z.object()` 
-> sirve para validar en backend y frontend.
->
-> ```typescript
-> import { createZodDto } from 'nestjs-zod';
-> import { z } from 'zod';
->
-> const CreateItemSchema = z.object({
->   name: z.string().min(1).max(100),
->   price: z.number().positive(),
-> });
->
-> export class CreateItemDto extends createZodDto(CreateItemSchema) {}
-> // Funciona con @Body() CreateItemDto igual que class-validator
-> ```
->
-> **Cuándo usar nestjs-zod**: Monorepo con frontend que ya usa Zod, o proyectos nuevos donde se quiere un solo sistema de validación.
-> **Cuándo mantener class-validator**: Proyectos existentes grandes donde la migración sería costosa.
-- `ClassSerializerInterceptor` global (`@Exclude()` automático)
-- `@nestjs/config` + Joi (fail-fast en startup si falta una variable)
+- NestJS + Fastify + TypeScript strict + ESM, con decoradores legacy
+- Prisma + PostgreSQL, migraciones versionadas
+- Zod (`nestjs-zod`) con `ZodValidationPipe` global
+- Autenticación con librería madura (hoy Better Auth) + guard global propio
+- Multi-tenant y permisos propios (si el producto tiene más de un cliente)
+- `@nestjs/config` validado con Zod (fail-fast en el arranque)
 - `AllExceptionsFilter` + `DomainException` + X-Request-ID
 - Helmet + CORS + `ThrottlerModule` (seguridad HTTP mínima)
 
-> ⚠️ **Multi-pod / K8s**: El throttler por defecto usa almacenamiento en memoria — cada pod tiene su propio
-> contador, lo que hace que el rate limiting no funcione correctamente con múltiples instancias.
-> Para deployments con más de 1 pod, usá `ThrottlerStorageRedisService`:
->
-> ```typescript
-> import { ThrottlerStorageRedisService } from '@nest-lab/throttler-storage-redis';
->
-> ThrottlerModule.forRootAsync({
->   inject: [ConfigService],
->   useFactory: (config: ConfigService) => ({
->     throttlers: [{ ttl: 60_000, limit: 10 }],
->     storage: new ThrottlerStorageRedisService(
->       new Redis({
->         host: config.get('app.redis.host'),
->         port: config.get('app.redis.port'),
->         db: 2, // DB separada para throttling
->       }),
->     ),
->   }),
-> }),
-> ```
->
-> Package requerido: `@nest-lab/throttler-storage-redis`
+> ⚠️ **Multi-pod / K8s**: El throttler por defecto usa almacenamiento en memoria — cada pod tiene su
+> propio contador. Con más de 1 pod, usá un storage en Redis (`@nest-lab/throttler-storage-redis`).
+
 - `@nestjs/swagger` (documentar desde el inicio cuesta poco; retro-documentar cuesta mucho)
 - `@nestjs/terminus` en `GET /health`
-- API URI versioning (`/v1/`)
-- `@nestjs/jwt` + `passport-jwt` + bcrypt — auth estándar del ecosistema NestJS
-
-> 📌 **Alternativa más segura: argon2**
-> `argon2` es el ganador del Password Hashing Competition y la recomendación actual de OWASP (2023+).
-> Para proyectos nuevos, preferir `argon2` sobre `bcrypt`.
->
-> ```typescript
-> import * as argon2 from 'argon2';
->
-> // Hash
-> const hash = await argon2.hash(password);
->
-> // Verify
-> const valid = await argon2.verify(hash, password);
-> ```
->
-> `bcrypt` sigue siendo válido en proyectos existentes — no es urgente migrar.
-- Jest 30 unit + `jest-mock-extended`
-- ESLint 9 + Prettier + Husky + `lint-staged` + `commitlint`
+- Versionado de API en el path (`/v1/`)
+- Vitest unit + `vitest-mock-extended`
+- ESLint estricto + Prettier + Husky + `lint-staged` + `commitlint`
+- Sentry + alertas de dependencias (Dependabot o Renovate)
 - Docker multi-stage (imagen sin devDependencies, non-root user)
 - `app.enableShutdownHooks()`
 
@@ -144,79 +236,65 @@ Elegí el tier según la naturaleza del proyecto. Cada tier incluye todo lo del 
 
 Agregar sobre Base:
 
-- **Pino + `pino-http` + AsyncLocalStorage** — JSON estructurado desde el día 1, casi zero-config
-- **`supertest`** para E2E (sin Testcontainers — fixtures o DB en memoria son suficientes en este tier)
+- **Pino + `pino-http` + AsyncLocalStorage** — JSON estructurado, casi zero-config
+- **`supertest`** para E2E (sin Testcontainers — fixtures o una base local alcanzan en este tier)
 
-❌ **No incluir en Tier 1**: Redis, BullMQ, Sentry, OpenTelemetry, Prometheus, Testcontainers, CI/CD complejo, Opossum.
+❌ **No incluir en Tier 1**: Redis, BullMQ, OpenTelemetry, Prometheus, Testcontainers, Opossum.
 
 ---
 
 ### 🟠 Tier 2 — Producto en Crecimiento / Early SaaS
 
 **Cuándo**: Equipo 3-10 personas. Usuarios reales con expectativas de disponibilidad. Jobs background necesarios. Primer on-call informal.
-**Criterio**: La infraestructura extra (Redis, queues) ya se justifica porque los casos de uso lo demandan.
+**Criterio**: La infraestructura extra (Redis, colas) ya se justifica porque los casos de uso lo demandan.
 
 Agregar sobre Tier 1:
 
-- **Redis** (DB0 queues + DB1 cache) — introducir cuando el primer caso de uso lo demande; una vez que pagás por Redis, usalo para ambos
-- **BullMQ + `@nestjs/bullmq`** — emails, webhooks, procesos async aparecen naturalmente en este tier
-- **`@sentry/nestjs`** — el primer usuario externo que reporta un error irreproducible justifica Sentry
-- **Testcontainers** (E2E contra PostgreSQL/Redis real) — cuando el schema se complejiza, los mocks son frágiles
+- **Redis** (DB0 colas + DB1 caché) — introducir cuando el primer caso de uso lo demande
+- **BullMQ + `@nestjs/bullmq`** — emails, webhooks, procesos async
+- **Testcontainers** (E2E contra PostgreSQL/Redis reales)
 - **Semantic Release** — con equipo > 3, el versionado manual se rompe
-- **GitHub Actions** pipeline: `lint → test:cov → audit → build → deploy`
+- **GitHub Actions**: `lint → test:cov → audit → build → deploy`
+- **Email transaccional** — ver `backend-patterns.md §24`
 
-### Email Transaccional [Tier 2]
-
-| Package | Descripción |
-|---------|-------------|
-| `@nestjs-modules/mailer` | Módulo NestJS para envío de emails con templates |
-| `nodemailer` | Transport SMTP — peer dependency de @nestjs-modules/mailer |
-| `resend` | SDK de Resend (alternativa: usar SMTP directo) |
-| `@react-email/render` | Render de templates React Email a HTML (opcional) |
-
-Ver patrón completo en `backend-patterns.md §24` (sección Email Transaccional).
-
-❌ **No incluir en Tier 2**: OpenTelemetry/Tempo, Prometheus/Grafana, Nginx gzip propio, Opossum (salvo integraciones externas críticas).
+❌ **No incluir en Tier 2**: OpenTelemetry/Tempo, Prometheus/Grafana, Nginx propio, Opossum (salvo integraciones externas críticas).
 
 ---
 
 ### 🔴 Tier 3 — SaaS Enterprise / Alta Disponibilidad
 
-**Cuándo**: Equipo 10+ personas. SLA formal (99.9%+). Múltiples servicios o microservicios. Equipo de plataforma/SRE.
+**Cuándo**: Equipo 10+ personas. SLA formal (99.9%+). Múltiples servicios. Equipo de plataforma/SRE.
 **Criterio**: Observabilidad completa, resiliencia ante fallas de dependencias, infraestructura propia controlada.
 
 Agregar sobre Tier 2:
 
-- **OpenTelemetry SDK → OTLP → Grafana Tempo** — distributed tracing es imprescindible con múltiples servicios o queues; en un monolito, Sentry cubre el 80%
-- **`@willsoto/nestjs-prometheus` + `/metrics`** — SLOs requieren métricas propias, no solo logs
-- **Nginx gzip** — en tiers menores lo absorbe el CDN/proxy del cloud; aquí se controla la infra
-- **Opossum circuit breaker** — cuando hay múltiples dependencias externas con SLA distinto al propio
+- **OpenTelemetry → OTLP → Grafana Tempo** — tracing distribuido con varios servicios o colas
+- **`@willsoto/nestjs-prometheus` + `/metrics`** — los SLO requieren métricas propias
+- **Opossum circuit breaker** — integraciones externas con SLA distinto al propio
 - **AWS Secrets Manager / HashiCorp Vault** — rotación automática, sin secretos en disco
 - **Unleash (self-hosted)** — feature flags sin redeploy
-- **Kubernetes** — HPA, rolling deploys, liveness/readiness probes, Init Containers para migraciones
-- **Pact.io** — contract testing con clientes frontend/mobile
-- **Spectral CLI** — linting OpenAPI spec contra OWASP en CI
-- **Cursor-based pagination** — cuando las tablas superen 100k registros
+- **Kubernetes** — HPA, rolling deploys, probes, Init Containers para migraciones
+- **Pact** — contract testing con clientes frontend/mobile
+- **Spectral** — lint de la spec OpenAPI contra OWASP en CI
+- **Paginación por cursor** — cuando las tablas superen 100k registros
 
 ---
 
 ### Resumen visual
 
 ```
-BASE         NestJS · Prisma · PG · Validación · Config · Seguridad HTTP
-             Docker · Swagger · JWT · Jest unit · Error handling · Health checks
-             ESLint · Prettier · Husky · commitlint
+BASE         NestJS · Prisma · PG · Zod · Auth (librería) · Tenants y permisos propios
+             Config · Seguridad HTTP · Swagger · Vitest · Errores · Health checks
+             ESLint · Prettier · Husky · commitlint · Sentry · Alertas de dependencias
 
 TIER 1       + Pino logging
 (MVP)        + supertest E2E básico
-             ─ Redis · BullMQ · Sentry · OTel · Prometheus
 
-TIER 2       + Redis (queues + cache) · BullMQ
-(SaaS)       + Sentry · Testcontainers · Semantic Release · GitHub Actions
-             ─ OTel/Tempo · Prometheus · Nginx propio · Opossum
+TIER 2       + Redis (colas + caché) · BullMQ
+(SaaS)       + Testcontainers · Semantic Release · GitHub Actions
 
-TIER 3       + OpenTelemetry/Tempo · Prometheus/Grafana · Nginx gzip
-(Enterprise) + Opossum · Secrets Manager · Unleash · Kubernetes · Pact.io
+TIER 3       + OpenTelemetry/Tempo · Prometheus/Grafana
+(Enterprise) + Opossum · Secrets Manager · Unleash · Kubernetes · Pact
 ```
 
 ---
@@ -224,94 +302,50 @@ TIER 3       + OpenTelemetry/Tempo · Prometheus/Grafana · Nginx gzip
 ## Configuración Base (`main.ts`)
 
 ```typescript
-// instrumentation.ts — DEBE importarse ANTES que cualquier módulo NestJS
-import { NodeSDK } from '@opentelemetry/sdk-node';
-import { getNodeAutoInstrumentations } from '@opentelemetry/auto-instrumentations-node';
-const sdk = new NodeSDK({ instrumentations: [getNodeAutoInstrumentations()] });
-sdk.start();
-```
-
-```typescript
 // main.ts
-import './instrumentation'; // OTel primero
+import './instrumentation'; // Sentry (y OTel en Tier 3) antes que cualquier módulo
 
 async function bootstrap() {
-  // Cargar secretos externos antes de NestJS (AWS Secrets Manager / Vault)
-  if (process.env.AWS_SECRETS_MANAGER_ENABLED === 'true') {
-    await loadSecretsFromAWS();
-  }
-
   const app = await NestFactory.create<NestFastifyApplication>(
     AppModule,
-    new FastifyAdapter({ logger: false }), // Pino maneja el logging — evita logs duplicados
+    new FastifyAdapter({ logger: false }), // Pino maneja el logging
   );
 
-  // Seguridad — usar @fastify/helmet (no el package 'helmet' de Express)
-  await app.register(import('@fastify/helmet'), {
-    contentSecurityPolicy: {
-      directives: {
-        defaultSrc: ["'self'"],
-        styleSrc: ["'self'", "'unsafe-inline'"],
-        scriptSrc: ["'self'", "'unsafe-inline'"],
-        imgSrc: ["'self'", 'data:', 'https:'],
-      },
-    },
-    crossOriginEmbedderPolicy: false,
-  });
-  app.enableCors({
-    origin: process.env.CORS_ORIGINS?.split(',') ?? ['http://localhost:3000'],
-    methods: 'GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS',
-    credentials: true,
-  });
+  await app.register(helmet, { /* ver Seguridad HTTP — Headers Estándar */ });
+  app.enableCors({ /* ver CORS — Política por Defecto */ });
 
-  // Prefijo global de API (excluye raíz para health checks)
   app.setGlobalPrefix('api', { exclude: ['/'] });
 
-  // Validación global
-  app.useGlobalPipes(
-    new ValidationPipe({
-      whitelist: true,
-      forbidNonWhitelisted: true,
-      transform: true,
-      transformOptions: { enableImplicitConversion: true },
-      disableErrorMessages: process.env.NODE_ENV === 'production',
-      exceptionFactory: (errors) => {
-        const messages = errors.flatMap((e) => Object.values(e.constraints ?? {}));
-        throw new DomainException('VAL_001', messages.join('; '), HttpStatus.UNPROCESSABLE_ENTITY, {
-          fields: errors.map((e) => e.property),
-        });
-      },
-    }),
-  );
-
-  // Serialización: @Exclude() automático en respuestas (campos sensibles como password)
-  app.useGlobalInterceptors(new ClassSerializerInterceptor(app.get(Reflector)));
-
-  // Errores globales — HttpAdapterHost requerido para compatibilidad con Fastify
-  const { httpAdapterHost } = app.get(HttpAdapterHost);
+  // Errores globales — HttpAdapterHost requerido con Fastify
+  const httpAdapterHost = app.get(HttpAdapterHost);
   app.useGlobalFilters(new AllExceptionsFilter(httpAdapterHost));
 
-  // Versioning: /v1/ en el path del controller (no global URI versioning)
-  // Permite versiones mixtas por módulo. Ver backend-patterns.md §1.
-
-  // Graceful shutdown
   app.enableShutdownHooks();
 
-  // Swagger (solo fuera de producción)
   if (process.env.NODE_ENV !== 'production') {
     const document = SwaggerModule.createDocument(app, swaggerConfig);
     SwaggerModule.setup('api/docs', app, document);
   }
 
-  const port = parseInt(process.env.PORT ?? '3000', 10);
+  const port = Number(process.env.PORT ?? 3000);
   await app.listen(port, '0.0.0.0');
-  new Logger('Bootstrap').log(`Application started on port ${port} [${process.env.NODE_ENV}]`);
 }
-bootstrap().catch((err: unknown) => {
-  new Logger('Bootstrap').error(err instanceof Error ? err.message : String(err));
-  process.exit(1);
-});
+void bootstrap();
 ```
+
+```typescript
+// app.module.ts — pipes, serialización y guards globales
+providers: [
+  { provide: APP_PIPE, useClass: AppValidationPipe },          // ZodValidationPipe → VAL_001
+  { provide: APP_INTERCEPTOR, useClass: ZodSerializerInterceptor },
+  { provide: APP_GUARD, useClass: SessionGuard },               // sesión de la librería de auth
+  { provide: APP_GUARD, useClass: TenantGuard },                // tenant activo (propio)
+  { provide: APP_GUARD, useClass: PermissionsGuard },           // @RequirePermission (propio)
+  { provide: APP_GUARD, useClass: ThrottlerGuard },
+],
+```
+
+El handler de la librería de autenticación se monta en `/api/auth/*` y queda fuera del `SessionGuard`. El código de los guards está en `backend-patterns.md` §6.
 
 ---
 
@@ -324,6 +358,8 @@ bootstrap().catch((err: unknown) => {
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
     "strict": true,
+    "experimentalDecorators": true,
+    "emitDecoratorMetadata": true,
     "paths": {
       "@core/*": ["src/core/*"],
       "@modules/*": ["src/modules/*"],
@@ -333,28 +369,25 @@ bootstrap().catch((err: unknown) => {
 }
 ```
 
-> **Nota**: TC39 Stage 3 decorators — **no** usar `experimentalDecorators: true` en proyectos nuevos con NestJS 11 + TS 5.x.
-
 ---
 
 ## Validación de Variables de Entorno
 
 ```typescript
-// app.module.ts
-ConfigModule.forRoot({
-  isGlobal: true,
-  validationSchema: Joi.object({
-    NODE_ENV: Joi.string().valid('development', 'production', 'test').required(),
-    DATABASE_URL: Joi.string().required(),
-    REDIS_HOST: Joi.string().required(),
-    REDIS_PORT: Joi.number().default(6379),
-    JWT_PUBLIC_KEY: Joi.string().required(),
-    CORS_ORIGINS: Joi.string().required(),
-    LOG_LEVEL: Joi.string().valid('error', 'warn', 'info', 'debug').default('info'),
-    SENTRY_DSN: Joi.string().optional(),
-  }),
-  validationOptions: { abortEarly: true },
+// config/env.schema.ts
+export const envSchema = z.object({
+  NODE_ENV: z.enum(['development', 'production', 'test']),
+  DATABASE_URL: z.url(),
+  REDIS_URL: z.url().optional(),
+  AUTH_SECRET: z.string().min(32),
+  AUTH_BASE_URL: z.url(),
+  CORS_ORIGINS: z.string().min(1),
+  LOG_LEVEL: z.enum(['error', 'warn', 'info', 'debug']).default('info'),
+  SENTRY_DSN: z.string().optional(),
 });
+
+// app.module.ts
+ConfigModule.forRoot({ isGlobal: true, validate: (config) => envSchema.parse(config) });
 ```
 
 ---
@@ -364,34 +397,41 @@ ConfigModule.forRoot({
 ### Autenticación y Autorización
 
 ```typescript
-// Guards: global por defecto, @Public() para rutas abiertas, @Roles() para RBAC
+// Guard global: pide la sesión a la librería; @Public() lo saltea
 @Injectable()
-export class JwtAuthGuard extends AuthGuard('jwt') {}
+export class SessionGuard implements CanActivate {
+  constructor(private readonly reflector: Reflector, @Inject(AUTH) private readonly auth: Auth) {}
 
-export const Public = () => SetMetadata('isPublic', true);
-export const Roles = (...roles: Role[]) => SetMetadata('roles', roles);
+  async canActivate(ctx: ExecutionContext): Promise<boolean> {
+    const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC, [ctx.getHandler(), ctx.getClass()]);
+    if (isPublic) return true;
+    const req = ctx.switchToHttp().getRequest<FastifyRequest>();
+    const session = await this.auth.api.getSession({ headers: fromNodeHeaders(req.headers) });
+    if (!session) throw new DomainException('AUTH_001', 'Not authenticated', HttpStatus.UNAUTHORIZED);
+    req.user = session.user;
+    return true;
+  }
+}
+
+export const Public = () => SetMetadata(IS_PUBLIC, true);
+export const RequirePermission = (...permissions: Permission[]) => SetMetadata(PERMISSIONS, permissions);
 ```
 
-JWT RS256 con `@nestjs/jwt` — el backend firma con clave privada y verifica con clave pública. Ver `api-contract.md §6` para el payload y TTL.
-RBAC jerárquico: `SUPERADMIN > ADMIN > USER` suficiente para SaaS. ABAC (Casbin) cuando se necesitan permisos por recurso.
+La librería resuelve **quién es** el usuario; el producto resuelve **en qué tenant está** y **qué puede hacer** (tabla de pertenencia + roles + permisos propios). ABAC (por ejemplo Casbin) solo cuando hacen falta permisos por recurso, con ADR.
 
 ---
 
 ### DomainException + AllExceptionsFilter
 
 ```typescript
-// Excepción tipada por dominio
 export class DomainException extends HttpException {
   constructor(
+    readonly code: string,
     message: string,
-    code: string,
-    statusCode: number = 400,
-    details?: Record<string, unknown>,
+    readonly statusCode: number = HttpStatus.BAD_REQUEST,
+    readonly details?: Record<string, unknown>,
   ) {
-    super(message);
-    this.code = code;
-    this.statusCode = statusCode;
-    this.details = details;
+    super(message, statusCode);
   }
 }
 
@@ -411,12 +451,11 @@ export class AllExceptionsFilter implements ExceptionFilter {
 ### Request Context (X-Request-ID)
 
 ```typescript
-// request-context.service.ts
 const asyncLocalStorage = new AsyncLocalStorage<{ requestId: string }>();
 
-// Middleware: genera UUID v4 y lo almacena en AsyncLocalStorage
+// Middleware: genera un UUID y lo guarda en AsyncLocalStorage
 // AllExceptionsFilter y LoggingInterceptor lo leen para correlación
-// X-Request-ID se propaga en response headers para correlación client↔logs
+// X-Request-ID se devuelve en los headers de respuesta
 ```
 
 ---
@@ -424,20 +463,12 @@ const asyncLocalStorage = new AsyncLocalStorage<{ requestId: string }>();
 ### Redis: separar DBs por uso
 
 ```typescript
-// BullMQ usa Redis DB 0 (queues) — fuente de verdad: Stack
+// BullMQ usa Redis DB 0 (colas)
 BullModule.forRoot({ connection: { host, port, db: 0 } });
 
-// Cache usa Redis DB 1 (evita colisiones de keys con queues)
-CacheModule.registerAsync({
-  useFactory: () => ({
-    store: redisStore,
-    host,
-    port,
-    db: 1,
-    ttl: 60 * 5,
-  }),
-});
-// IMPORTANTE: mantener esta asignación consistente con backend-patterns.md §19
+// Caché usa Redis DB 1 (evita colisiones de keys con las colas)
+CacheModule.registerAsync({ useFactory: () => ({ store: redisStore, host, port, db: 1, ttl: 60 * 5 }) });
+// Mantener esta asignación consistente con backend-patterns.md §19
 ```
 
 ---
@@ -445,15 +476,6 @@ CacheModule.registerAsync({
 ### BullMQ: retry con exponential backoff
 
 ```typescript
-@Processor('notifications')
-export class NotificationsProcessor {
-  @Process()
-  async handle(job: Job) {
-    /* ... */
-  }
-}
-
-// Al encolar
 await queue.add('send-email', payload, {
   attempts: 5,
   backoff: { type: 'exponential', delay: 1000 },
@@ -468,110 +490,54 @@ await queue.add('send-email', payload, {
 
 ### 🟢 Base — Todo proyecto
 
-- [ ] Node.js 22 LTS + `.nvmrc` + `engines` en `package.json`
+- [ ] Node.js LTS vigente + `.nvmrc` + `engines` en `package.json`; lockfile commiteado
 - [ ] `nest new` con `@nestjs/platform-fastify`
-- [ ] TypeScript strict + ESM `nodenext` + path aliases (`@core/*`, `@modules/*`, `@common/*`)
-- [ ] ESLint 9 flat config + `typescript-eslint recommendedTypeChecked` + Prettier 3
-- [ ] Husky + `lint-staged` (pre-commit) + `commitlint` (commit-msg) — ver `infra-stack.md §13` para snippets de config por tipo de repo (single repo vs monorepo)
-- [ ] `@nestjs/config` + Joi — validación fail-fast de env vars en startup
-- [ ] `ValidationPipe` global + `ClassSerializerInterceptor` global
+- [ ] TypeScript strict + ESM `NodeNext` + decoradores legacy + path aliases
+- [ ] ESLint estricto (`strictTypeChecked`) + Prettier
+- [ ] Husky + `lint-staged` + `commitlint` — ver `infra-stack.md` para repo simple vs monorepo
+- [ ] `@nestjs/config` con esquema Zod — fail-fast en el arranque
+- [ ] `ZodValidationPipe` global (error → `VAL_001`) + `ZodSerializerInterceptor`
+- [ ] Librería de autenticación montada en `/api/auth/*` + `SessionGuard` global + `@Public()`
+- [ ] Tabla de pertenencia (usuario, tenant, rol) + `TenantGuard` + `PermissionsGuard`
 - [ ] `AllExceptionsFilter` global + `DomainException` + X-Request-ID
-- [ ] Helmet + CORS whitelist desde env var + `ThrottlerModule` global
+- [ ] Helmet + CORS con lista blanca desde env + `ThrottlerModule` global
 - [ ] `@Throttle()` en endpoints sensibles (login, OTP, reset)
-- [ ] `@nestjs/swagger` v11 con BearerAuth + versión dinámica desde `package.json`
-- [ ] `@nestjs/terminus` en `GET /health` (público, sin auth)
-- [ ] Versioning `/v1/` en el path del controller — NO `enableVersioning` global (permite versiones mixtas)
-- [ ] `app.setGlobalPrefix('api', { exclude: ['/'] })`
-- [ ] `app.enableShutdownHooks()`
-- [ ] Prisma 7 + `@prisma/adapter-pg` + migraciones versionadas desde el primer commit
-- [ ] Jest 30 unit + `jest-mock-extended`
-- [ ] Docker multi-stage (non-root user) + Docker Compose local con PostgreSQL 17
+- [ ] `@nestjs/swagger` + `@nestjs/terminus` en `GET /health` (público)
+- [ ] Versionado `/v1/` en el path del controller — NO `enableVersioning` global
+- [ ] `app.setGlobalPrefix('api', { exclude: ['/'] })` + `app.enableShutdownHooks()`
+- [ ] Prisma + `@prisma/adapter-pg` + migraciones versionadas desde el primer commit
+- [ ] Vitest (con `unplugin-swc`) + `vitest-mock-extended`
+- [ ] Sentry + Dependabot o Renovate (con regla de prioridad para la librería de auth)
+- [ ] Docker multi-stage (non-root user) + Docker Compose local con PostgreSQL
 
 ### 🟡 Tier 1 — MVP / Side Project
 
 - [ ] Pino + `pino-http` + AsyncLocalStorage para X-Request-ID en logs
 - [ ] `supertest` E2E básico (sin Testcontainers)
-- [ ] Auth: `@nestjs/jwt` + tabla de usuarios propia si no se necesita SSO/multi-tenant
 
 ### 🟠 Tier 2 — Early SaaS / Producto en crecimiento
 
-- [ ] Redis DB0 (queues) + DB1 (cache) en Docker Compose
+- [ ] Redis DB0 (colas) + DB1 (caché) en Docker Compose
 - [ ] BullMQ + `@nestjs/bullmq` + exponential backoff + DLQ
 - [ ] Bull Board en ruta protegida (`/admin/queues`)
 - [ ] `@nestjs/schedule` para cron jobs
-- [ ] Guards `@Public()`, `@Roles()`, `@Auth()` en `common/guards/` y `common/decorators/`
-- [ ] `@sentry/nestjs` + alertas por umbral de error rate
-- [ ] Testcontainers (PostgreSQL + Redis real en E2E)
+- [ ] Alertas de Sentry por umbral de error rate
+- [ ] Testcontainers (PostgreSQL + Redis reales en E2E)
 - [ ] Semantic Release + CHANGELOG automático
 - [ ] GitHub Actions: `lint → test:cov → audit → build → deploy`
 
 ### 🔴 Tier 3 — Enterprise / Alta disponibilidad
 
-- [ ] OpenTelemetry SDK inicializado ANTES de cualquier import NestJS (`instrumentation.ts`)
-- [ ] `auto-instrumentations-node` — HTTP, Prisma, Redis, BullMQ sin código extra
-- [ ] `@willsoto/nestjs-prometheus` + `/metrics` endpoint
-- [ ] Nginx con gzip habilitado como reverse proxy
+- [ ] OpenTelemetry inicializado ANTES de cualquier import NestJS (`instrumentation.ts`)
+- [ ] `@willsoto/nestjs-prometheus` + endpoint `/metrics`
 - [ ] Opossum circuit breaker en todas las integraciones con APIs externas
-- [ ] AWS Secrets Manager / HashiCorp Vault (cargar en `main.ts` antes de `NestFactory.create()`)
-- [ ] Unleash (self-hosted) para feature flags sin redeploy
+- [ ] AWS Secrets Manager / HashiCorp Vault (cargar antes de `NestFactory.create()`)
+- [ ] Unleash (self-hosted) para feature flags
 - [ ] Kubernetes: HPA + liveness/readiness probes + Init Container para migraciones
-- [ ] Spectral CLI en CI para linting OpenAPI spec contra OWASP
-- [ ] Pact.io para contract testing con clientes frontend/mobile
-- [ ] Cursor-based pagination cuando las tablas superen 100k registros
+- [ ] Spectral en CI para la spec OpenAPI + Pact para contract testing
+- [ ] Paginación por cursor cuando las tablas superen 100k registros
 
----
-
-## Dockerfile Multi-Stage
-
-```dockerfile
-FROM node:22-alpine AS deps
-WORKDIR /app
-COPY package*.json ./
-RUN npm ci
-
-FROM node:22-alpine AS builder
-WORKDIR /app
-COPY --from=deps /app/node_modules ./node_modules
-COPY . .
-RUN npm run build
-RUN npx prisma generate
-
-FROM node:22-alpine AS pruner
-WORKDIR /app
-COPY --from=builder /app/dist ./dist
-COPY package*.json ./
-RUN npm ci --omit=dev
-
-FROM node:22-alpine AS runtime
-WORKDIR /app
-RUN addgroup -S appgroup && adduser -S appuser -G appgroup
-COPY --from=pruner --chown=appuser:appgroup /app/dist ./dist
-COPY --from=pruner --chown=appuser:appgroup /app/node_modules ./node_modules
-COPY --from=builder /app/prisma ./prisma
-USER appuser
-CMD ["node", "dist/main"]
-```
-
----
-
-## GitHub Actions Pipeline
-
-```yaml
-jobs:
-  ci:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: '22', cache: 'npm' }
-      - run: npm ci
-      - run: npm run lint
-      - run: npm run test:cov # tests obligatorios antes del build
-      - run: npm audit --audit-level=high
-      - run: npm run build
-      - name: Build & push Docker image
-        # build y push al registry
-```
+El Dockerfile multi-stage y el pipeline de CI están en `infra-stack.md`.
 
 ---
 
@@ -579,16 +545,15 @@ jobs:
 
 ### ❌ 1. Pool DB con conexión única para multi-tenant
 
-Con schema-per-tenant (`SET search_path = tenant_X`), usar una sola conexión "dedicada" por tenant destruye el throughput (~30 req/s máximo).
+Con schema-per-tenant (`SET search_path = tenant_X`), usar una sola conexión "dedicada" por tenant destruye el throughput.
 
-**Solución con Prisma**: `$executeRawUnsafe` por request dentro del interceptor de tenant — establece `search_path`, opera y la conexión vuelve al pool.
+**Solución con Prisma**: fijar el `search_path` por request dentro del interceptor de tenant, validando antes el identificador:
 
 ```typescript
 // TenantService — ver backend-patterns.md §18
 async setSearchPath(tenantId: string): Promise<void> {
-  // Validar UUID para prevenir SQL injection ANTES de ejecutar raw SQL
-  const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-  if (!uuidRegex.test(tenantId)) throw new Error(`Invalid tenant ID: ${tenantId}`);
+  // Validar el formato ANTES de ejecutar SQL crudo (previene SQL injection)
+  if (!UUID_REGEX.test(tenantId)) throw new Error(`Invalid tenant ID: ${tenantId}`);
   const schema = `tenant_${tenantId.replace(/-/g, '_')}`;
   await this.prisma.$executeRawUnsafe(`SET search_path TO "${schema}", public`);
 }
@@ -596,7 +561,13 @@ async setSearchPath(tenantId: string): Promise<void> {
 
 ---
 
-### ❌ 2. Validar seguridad sin bloquear
+### ❌ 2. Autenticación escrita a mano
+
+Hashing propio, emisión y rotación de tokens propias, flujos de recuperación propios: cada uno es un lugar donde equivocarse en seguridad. Se usa la librería de autenticación; lo propio es el multi-tenant y los permisos.
+
+---
+
+### ❌ 3. Validar seguridad sin bloquear
 
 ```typescript
 // ❌ Loguea pero no protege — bug activo, no deuda técnica
@@ -615,44 +586,23 @@ if (!hasMfa) {
 
 ---
 
-### ❌ 3. Correr migraciones dentro de `onModuleInit` o al arrancar la app
+### ❌ 4. Correr migraciones dentro de `onModuleInit` o al arrancar la app
 
-Con Prisma, ejecutar `prisma migrate deploy` dentro del lifecycle de NestJS genera race conditions en K8s rolling updates — múltiples pods intentan migrar simultáneamente.
-
-```typescript
-// ❌ Nunca dentro del bootstrap o onModuleInit
-async onModuleInit() {
-  await exec('npx prisma migrate deploy'); // race condition en multi-pod
-}
-
-// ✅ Step separado antes del deploy (Init Container en K8s o step en CI)
-// Ver infra-stack.md para el patrón completo con Init Container
-```
+Con varios pods, cada uno intenta migrar a la vez. Las migraciones son un paso separado antes del deploy (Init Container en K8s o paso de CI); ver `infra-stack.md`.
 
 ---
 
-### ❌ 4. Secrets en variables de entorno planas en producción
+### ❌ 5. Secrets en variables de entorno planas en producción
 
-Variables de entorno son accesibles por cualquier proceso hijo. En caso de RCE, todos los secretos quedan expuestos sin posibilidad de auditoría ni rotación.
+Variables de entorno son accesibles por cualquier proceso hijo. En caso de RCE, todos los secretos quedan expuestos sin auditoría ni rotación.
 
-**Solución**: AWS Secrets Manager o HashiCorp Vault, cargados en `main.ts` **antes** de `NestFactory.create()`.
-
----
-
-### ❌ 5. Swagger UI público en producción
-
-Expone toda la superficie de ataque (endpoints, modelos, auth schemes, error codes).
-
-```typescript
-// ✅ Desactivar en producción o proteger con Basic Auth
-if (process.env.NODE_ENV !== 'production') {
-  SwaggerModule.setup('api/docs', app, document);
-}
-```
+**Solución**: AWS Secrets Manager o HashiCorp Vault, cargados **antes** de `NestFactory.create()` (Tier 3); Kubernetes Secrets como mínimo en Tier 2.
 
 ---
 
-_Actualizar este documento al adoptar nuevas tecnologías o identificar nuevos anti-patterns._
+### ❌ 6. Swagger UI público en producción
+
+Expone toda la superficie de ataque (endpoints, modelos, esquemas de auth, códigos de error). Se desactiva en producción o se protege.
 
 ---
 
@@ -661,49 +611,38 @@ _Actualizar este documento al adoptar nuevas tecnologías o identificar nuevos a
 > Esta sección define los valores por defecto que aplica `/flow-build` al usar el playbook.
 > No necesitás tomar estas decisiones en cada proyecto — ya están tomadas.
 
-### JWT — Algoritmo y TTL por Defecto
+### Sesión — Valores por Defecto
 
-> Fuente de verdad completa: `api-contract.md §6` (access token) y `§7` (refresh token).
+> El contrato que ve el frontend está en `api-contract.md`.
 
 | Aspecto | Valor por defecto |
 |---------|-------------------|
-| Algoritmo | **RS256** — clave privada para firmar, clave pública para verificar |
-| Access token TTL | **15 minutos** — en body JSON de la respuesta |
-| Refresh token TTL | **7 días** — en cookie httpOnly + SameSite=Strict |
-| Variables de entorno | `JWT_PRIVATE_KEY` + `JWT_PUBLIC_KEY` (no `JWT_SECRET` — eso es HS256) |
-| Rotación de refresh | En cada uso — el token viejo se invalida al emitir uno nuevo |
+| Mecanismo | Sesión de la librería de autenticación, guardada en la base |
+| Transporte | Cookie `httpOnly` + `Secure` + `SameSite=Lax` (`Strict` si el frontend comparte dominio) |
+| Duración | 7 días, renovada con el uso; las acciones sensibles piden sesión reciente |
+| Secreto | `AUTH_SECRET` desde el gestor de secretos, nunca en el repo |
+| Cierre | Cerrar sesión invalida la sesión en la base; cambiar la contraseña cierra las demás |
 
-```typescript
-// Ejemplo de configuración RS256 en NestJS
-JwtModule.registerAsync({
-  inject: [ConfigService],
-  useFactory: (config: ConfigService) => ({
-    privateKey: config.get('JWT_PRIVATE_KEY'),
-    publicKey: config.get('JWT_PUBLIC_KEY'),
-    signOptions: { algorithm: 'RS256', expiresIn: '15m' },
-  }),
-}),
-```
-
-> ⚠️ Nunca usar `JWT_SECRET` (HS256 simétrico) en producción — si el secret se filtra, cualquiera puede firmar tokens válidos. RS256 separa la capacidad de firmar (privada, solo el backend) de la capacidad de verificar (pública, puede compartirse).
+> ⚠️ Nunca guardar tokens en `localStorage`: cualquier XSS los lee.
 
 ---
 
 ### Política de Contraseñas
 
-| Tier | Mínimo | Complejidad | Hashing | Rounds |
-|------|--------|-------------|---------|--------|
-| Base | 8 chars | 1 mayúscula + 1 número | bcrypt | 10 |
-| Tier 2 (Producto) | 10 chars | mayúscula + número + especial | argon2 (recomendado) / bcrypt 12 | 12 |
-| Tier 3 (Enterprise) | 12 chars | mayúscula + número + especial, sin reutilizar últimas 5 | argon2 | — |
+| Tier | Mínimo | Reglas extra |
+|------|--------|--------------|
+| Base | 8 chars | Rechazar contraseñas filtradas conocidas si la librería lo soporta |
+| Tier 2 (Producto) | 10 chars | Ídem + MFA opcional |
+| Tier 3 (Enterprise) | 12 chars | Ídem + MFA obligatorio para roles administrativos |
 
-> Nunca fijar un máximo de caracteres. Nunca truncar passwords antes de hashear.
+> El hashing lo hace la librería de autenticación con su algoritmo por defecto; no se reemplaza ni se reimplementa.
+> Nunca fijar un máximo bajo de caracteres. Nunca truncar contraseñas.
 
 ---
 
 ### Rate Limiting por Tipo de Endpoint
 
-Configuración base con `@nestjs/throttler`. Ajustar según tráfico real.
+Configuración base con `@nestjs/throttler` (y los límites propios de la librería de auth en `/api/auth/*`). Ajustar según tráfico real.
 
 | Endpoint | Límite | Ventana | Notas |
 |----------|--------|---------|-------|
@@ -713,60 +652,47 @@ Configuración base con `@nestjs/throttler`. Ajustar según tráfico real.
 | Endpoints admin | 200 req | 1 min | Usuarios internos, más permisivo |
 | Webhooks entrantes | 50 req | 1 min | Por IP de origen |
 
-> Multi-pod: usar `ThrottlerStorageRedisService` (ver nota en §Base). Sin Redis, el límite es por instancia.
+> Multi-pod: storage del throttler en Redis (ver nota en §Base). Sin Redis, el límite es por instancia.
 
 ---
 
 ### CORS — Política por Defecto
 
 ```typescript
-// main.ts
 app.enableCors({
   origin: process.env.CORS_ORIGINS?.split(',') ?? [],  // Lista blanca explícita
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-ID'],
-  credentials: true,   // Necesario para cookies httpOnly (refresh token)
-  maxAge: 86400,       // 24h — cachea preflight en el browser
+  allowedHeaders: ['Content-Type', 'X-Request-ID'],
+  credentials: true,   // Necesario para la cookie de sesión
+  maxAge: 86400,       // 24h — cachea el preflight
 });
 ```
 
-> Nunca usar `origin: '*'` en producción con `credentials: true` — el browser lo rechaza y es un riesgo de seguridad.
+> Nunca usar `origin: '*'` con `credentials: true`. La lista de orígenes de CORS y la de orígenes confiables de la librería de auth son la misma.
 
 ---
 
 ### Graceful Shutdown
 
-Estándar en todos los proyectos desde Base. Ya incluido en el scaffold:
-
 ```typescript
-// main.ts
 app.enableShutdownHooks(); // Maneja SIGTERM/SIGINT
-
-// Sequencia automática de NestJS:
 // 1. onApplicationShutdown() en cada módulo
 // 2. Cierre de conexiones DB y Redis
 // 3. Exit del proceso
-
-// Timeout recomendado en K8s:
-// terminationGracePeriodSeconds: 30
 ```
 
-> En K8s, configurar `preStop: sleep 5` para dar tiempo al load balancer de drenar conexiones antes de SIGTERM.
+> En K8s: `terminationGracePeriodSeconds: 30` y `preStop: sleep 5` para drenar conexiones antes de SIGTERM.
 
 ---
 
 ### Seguridad HTTP — Headers Estándar
 
-Helmet con configuración mínima segura (ya incluido en Base):
-
 ```typescript
-// main.ts — adaptador Fastify
 await app.register(helmet, {
-  contentSecurityPolicy: false,  // Desactivar si el frontend no está en el mismo origen
+  contentSecurityPolicy: false,  // La API no sirve HTML; el CSP va en el frontend
   hsts: { maxAge: 31536000, includeSubDomains: true },
   frameguard: { action: 'deny' },
   noSniff: true,
-  xssFilter: true,
 });
 ```
 
@@ -778,12 +704,12 @@ await app.register(helmet, {
 
 | Aspecto | Estándar |
 |---------|----------|
-| TLS en tránsito | TLS 1.2+ obligatorio. Nunca HTTP en producción. cert-manager + Let's Encrypt en K8s. |
-| Campos sensibles en DB | Encriptar a nivel aplicación con AES-256-GCM: tokens de terceros, secrets de integración, datos PII críticos. |
-| Variables de entorno | Nunca commitear `.env`. Usar Secrets Manager en producción (AWS SSM / K8s Secrets / Vault). |
-| Tokens en respuestas | Access token en body JSON. Refresh token en cookie httpOnly + SameSite=Strict. |
+| TLS en tránsito | TLS 1.2+ obligatorio. Nunca HTTP en producción. |
+| Campos sensibles en DB | Encriptar a nivel aplicación con AES-256-GCM: tokens de terceros, secretos de integraciones, datos personales críticos. |
+| Variables de entorno | Nunca commitear `.env`. Gestor de secretos en producción. |
+| Sesión | Cookie `httpOnly` + `Secure`; nunca tokens en el body ni en `localStorage`. |
 
-> La encriptación de campos específicos del dominio (ej: DNI, número de tarjeta) es decisión del proyecto, no del playbook.
+> Qué campos del dominio se encriptan es decisión de cada proyecto.
 
 ---
 
@@ -791,12 +717,12 @@ await app.register(helmet, {
 
 | Decisión | Documento fuente |
 |----------|-----------------|
-| Stack completo (framework, ORM, libs) | `backend-stack.md` tiers Base/Tier1/Tier2/Tier3 |
-| JWT algoritmo, TTL, variables | `backend-stack.md §JWT` + `api-contract.md §6-7` |
-| Contraseñas (hashing, complejidad) | `backend-stack.md §Política de Contraseñas` |
-| Rate limiting por endpoint | `backend-stack.md §Rate Limiting` |
-| CORS, headers, Helmet | `backend-stack.md §CORS` + `§Seguridad HTTP` |
+| Capas del stack (por defecto, desvío, control) | `backend-stack.md` §Capas y tiers Base/Tier 1/Tier 2/Tier 3 |
+| Sesión y contraseñas | `backend-stack.md` §Sesión y §Política de Contraseñas + `api-contract.md` |
+| Rate limiting por endpoint | `backend-stack.md` §Rate Limiting |
+| CORS, headers, Helmet | `backend-stack.md` §CORS + §Seguridad HTTP |
 | Patrones de código (repos, guards, etc.) | `backend-patterns.md` |
 | Contrato API (envelope, errores, paginación) | `api-contract.md` |
-| Testing (cobertura targets, frameworks) | `testing-strategy.md §13-14` |
-| CI/CD, Docker, K8s, environments | `infra-stack.md §16` |
+| Testing (cobertura, frameworks) | `testing-strategy.md` |
+| CI/CD, Docker, K8s, environments | `infra-stack.md` |
+| Desvíos del proyecto | ADR propios (ver `.agent/rules/playbook.md`) |
