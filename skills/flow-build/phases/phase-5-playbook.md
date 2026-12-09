@@ -5,11 +5,12 @@
 > Esta fase captura solo lo que es ESPECÍFICO de este proyecto.
 
 > **Asumido por defecto del playbook:**
-> - Formatting: Prettier + ESLint 9 flat config + TypeScript strict
+> - Formatting: Prettier + ESLint estricto (flat config, `typescript-eslint` `strictTypeChecked`) + TypeScript strict
 > - Naming: kebab-case files, PascalCase classes, camelCase functions/variables, UPPER_SNAKE_CASE constants
 > - Git: Conventional Commits + Husky + lint-staged + commitlint
 > - Logging: Pino + structured JSON + AsyncLocalStorage
 > - Error handling: AllExceptionsFilter + DomainException + X-Request-ID
+> - Monitoreo y dependencias: Sentry + alertas de dependencias (Dependabot o Renovate) desde Base
 > - Coverage: ver `testing-strategy.md §13` según tier del proyecto
 
 ---
@@ -89,8 +90,9 @@ Asumido del playbook:
 ✅ Code style: Prettier + ESLint + TypeScript strict
 ✅ Git: Conventional Commits + Husky + lint-staged
 ✅ Logging: Pino structured JSON + AsyncLocalStorage (ver `backend-stack.md §Tier 1` + `backend-patterns.md §12`)
-✅ Error handling: AllExceptionsFilter + DomainException (ver `backend-patterns.md §1`)
-✅ Coverage target: [según tier del proyecto] — ver `testing-strategy.md §13` para targets + `testing-strategy.md §14` para config jest.config/vitest.config
+✅ Error handling: AllExceptionsFilter + DomainException (ver `backend-patterns.md §5`)
+✅ Monitoreo y dependencias: Sentry + Dependabot o Renovate (ver `backend-stack.md §Calidad, monitoreo y dependencias`)
+✅ Coverage target: [según tier del proyecto] — ver `testing-strategy.md §13` para targets + `testing-strategy.md §14` para config de vitest.config
 ```
 
 **Actualizar automáticamente:**

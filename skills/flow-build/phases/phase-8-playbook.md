@@ -86,7 +86,7 @@ Igual que la phase-8 standalone — seguir el mismo proceso.
 2. Instalar dependencias: `pnpm install`
 3. Copiar `.env.example` a `.env` y configurar variables
 4. Levantar servicios locales: `docker compose up -d`
-5. Correr migraciones: `npx prisma migrate dev`
+5. Correr migraciones: `pnpm prisma migrate dev`
 6. Iniciar servidor de desarrollo: `pnpm dev`
 
 ## Estándares de Código
@@ -105,12 +105,12 @@ Seguimos **Conventional Commits**:
 - `docs(scope): descripción` — documentación
 - `refactor(scope): descripción` — refactoring sin cambio de comportamiento
 
-Ver `playbook/backend-stack.md §Base` para el setup completo de Husky + commitlint.
+Ver `playbook/backend-stack.md §Base` para el setup de Husky + commitlint y `playbook/infra-stack.md §13` para lint-staged según el tipo de repo.
 
 ## Testing
 
 Ver `playbook/testing-strategy.md §13` para los targets de cobertura según el tier del proyecto.
-Ver `playbook/testing-strategy.md §14` para la configuración de Jest/Vitest.
+Ver `playbook/testing-strategy.md §14` para la configuración de coverage en Vitest.
 
 ## Excepciones al Playbook
 

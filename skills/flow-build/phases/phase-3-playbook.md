@@ -5,8 +5,8 @@
 > que el playbook no puede asumir por adelantado.
 
 > **Stack asumido por defecto según PROJECT_TYPE:**
-> - `backend` / `fullstack` → NestJS 11 + Fastify + Prisma + PostgreSQL + TypeScript strict (ver `backend-stack.md`)
-> - `frontend` → React 19 + Vite + TypeScript strict + Zustand + TanStack Query (ver `frontend-stack.md`)
+> - `backend` / `fullstack` → NestJS + Fastify + Prisma + PostgreSQL + TypeScript strict (ver `backend-stack.md`)
+> - `frontend` → React + Vite + TypeScript strict + Zustand + TanStack Query (ver `frontend-stack.md`)
 
 > ⚠️ **Proyectos mobile**: El playbook no tiene un `mobile-stack.md` todavía. Si el proyecto es mobile, usá **Modo Standalone** para que puedas definir el stack completo (React Native, Flutter, etc.) sin restricciones.
 
@@ -20,12 +20,14 @@
 Stack detectado para este proyecto: [PROJECT_TYPE]
 
 El playbook define:
-✅ Framework: [NestJS/React/React Native según PROJECT_TYPE]
-✅ Base de datos: PostgreSQL 17
-✅ ORM: Prisma 7
-✅ Autenticación: JWT Bearer + Refresh Token httpOnly
+✅ Framework: [NestJS + Fastify / React + Vite según PROJECT_TYPE]
+✅ Base de datos: PostgreSQL
+✅ ORM: Prisma
+✅ Autenticación: librería madura (hoy Better Auth) — sesión en cookie httpOnly, sin JWT
 ✅ API: REST + envelope { data, meta } + versionado /v1/
-✅ Testing: Jest (backend) / Vitest + RTL (frontend) / Playwright (E2E)
+✅ Testing: Vitest + supertest (backend) / Vitest + RTL + MSW (frontend) / Playwright (E2E)
+✅ Paquetes: pnpm + alertas de dependencias (Dependabot o Renovate)
+✅ Monitoreo de errores: Sentry
 ✅ CI/CD: GitHub Actions
 ✅ Contenedorización: Docker multi-stage
 

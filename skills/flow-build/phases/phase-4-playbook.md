@@ -1,16 +1,16 @@
 ## PHASE 4 (Playbook Mode): Security Decisions (5-8 min)
 
 > **Modo**: Playbook activo — las políticas de seguridad técnicas ya están definidas.
-> El playbook cubre: JWT + refresh token, bcrypt/argon2, Helmet, CORS, ThrottlerModule, rate limits por defecto.
+> El playbook cubre: sesión de la librería de autenticación (cookie httpOnly), hashing de la librería, Helmet, CORS, ThrottlerModule, rate limits por defecto.
 > Esta fase captura solo las decisiones de seguridad que dependen del NEGOCIO y el DOMINIO.
 
 > **Asumido por defecto del playbook:**
-> - Autenticación: JWT **RS256** — access token 15min (body JSON) + refresh token 7 días (httpOnly cookie) → `api-contract.md §6-7` + `backend-stack.md §JWT`
-> - Hashing: argon2 (Tier 2+) / bcrypt 10 rounds (Base/Tier 1) → `backend-stack.md §Política de Contraseñas`
+> - Autenticación: librería madura (hoy Better Auth) — cookie de sesión `httpOnly` + `Secure` + `SameSite`, sin JWT ni endpoint de refresh; rutas `/api/auth/*` de la librería; `SessionGuard` (AUTH_001) + `PermissionsGuard` (AUTHZ_001) + `GET /api/v1/me` propios → `api-contract.md §6-7` + `backend-stack.md §Autenticación` y `§Sesión — Valores por Defecto` + `backend-patterns.md §6`
+> - Contraseñas: el hashing lo hace la librería con su algoritmo por defecto (no se reemplaza); largo mínimo según tier → `backend-stack.md §Política de Contraseñas`
 > - Rate limiting: 5/15min auth, 100/min público, 30/min writes → `backend-stack.md §Rate Limiting por Tipo de Endpoint`
 > - CORS: lista blanca explícita, credentials: true → `backend-stack.md §CORS — Política por Defecto`
 > - Headers: Helmet con HSTS, frameguard: deny, noSniff → `backend-stack.md §Seguridad HTTP — Headers Estándar`
-> - TLS: obligatorio en producción con cert-manager → `infra-stack.md §Tier 2`
+> - TLS: obligatorio en producción con cert-manager → `infra-stack.md §2 (Tier 2)` + `§11 (HTTPS / TLS)`
 
 ---
 
@@ -72,7 +72,7 @@ Ej: "GDPR → endpoint DELETE /me que borra todos los datos del usuario"
 
 ```
 ¿Este proyecto almacena campos que requieren encriptación a nivel aplicación?
-(Más allá de passwords que ya maneja bcrypt/argon2)
+(Más allá de passwords, que ya hashea la librería de autenticación)
 
 Ejemplos comunes:
 - DNI / número de documento de identidad
@@ -116,8 +116,8 @@ Campos encriptados: [lista / ninguno]
 Reglas especiales: [lista / ninguna]
 
 Asumido del playbook:
-✅ JWT RS256 — access 15min + refresh 7 días httpOnly (ver api-contract.md §6-7 + backend-stack.md §JWT)
-✅ Password hashing: [bcrypt/argon2 según tier] (ver backend-stack.md §Política de Contraseñas)
+✅ Sesión: cookie httpOnly de la librería de autenticación, sin JWT (ver api-contract.md §6-7 + backend-stack.md §Sesión — Valores por Defecto)
+✅ Contraseñas: hashing de la librería + largo mínimo según tier (ver backend-stack.md §Política de Contraseñas)
 ✅ Rate limiting (ver backend-stack.md §Rate Limiting por Tipo de Endpoint)
 ✅ CORS + Helmet (ver backend-stack.md §CORS — Política por Defecto + §Seguridad HTTP — Headers Estándar)
 ```
