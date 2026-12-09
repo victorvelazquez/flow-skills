@@ -3,8 +3,9 @@
 > **Propósito:** Referencia única de patrones arquitectónicos para proyectos NestJS profesionales.
 > Agnóstica al dominio — los ejemplos usan `Item`/`Entity` como placeholder.
 > Cada patrón incluye implementación lista para copiar, justificación y gotchas.
-> Stack decidido: Fastify · Prisma · Pino · `@nestjs/jwt` + `passport-jwt` · bcrypt.
-> Ver `backend-stack.md` para el stack completo con tiers.
+> Stack por defecto: Fastify · Prisma · Pino · Zod (`nestjs-zod`) · librería de autenticación madura (hoy Better Auth)
+> con tenant y permisos propios · Vitest. Sin versiones: viven en el lockfile.
+> Ver `backend-stack.md` para el stack completo con tiers; si este documento lo contradice, gana `backend-stack.md`.
 > Ver `api-contract.md` para el contrato de API entre frontend y backend.
 
 ---
@@ -35,7 +36,7 @@
 22. [OpenAPI / Swagger](#22-openapi--swagger)
 23. [Checklist de Setup Inicial](#23-checklist-de-setup-inicial)
 24. [Email Transaccional](#24-email-transaccional)
-25. [WebSockets y Server-Sent Events (SSE)](#25-websockets-y-server-sent-events-sse)
+25. [WebSockets y Server-Sent Events (SSE)](#25-websockets-y-server-sent-events-sse-tier-2)
 26. [RBAC Granular: Autorización a nivel de recurso](#26-rbac-granular-autorización-a-nivel-de-recurso-tier-2)
 27. [Database Seeding](#27--database-seeding-base)
 28. [Optimistic Locking con Prisma](#28--optimistic-locking-tier-2)
@@ -52,18 +53,20 @@
 ```
 src/
 ├── common/
-│   ├── constants/         # error-codes.ts, roles.enum.ts
-│   ├── decorators/        # @Public, @Roles, @CurrentUser, @Auth, @AuditAction, @SkipResponseTransform
+│   ├── constants/         # error-codes.ts, permissions.ts
+│   ├── decorators/        # @Public, @RequirePermission, @CurrentUser, @Auth, @AuditAction, @SkipResponseTransform
 │   ├── dto/               # pagination.dto.ts, api-response.dto.ts
 │   ├── exceptions/        # domain.exception.ts
 │   ├── filters/           # all-exceptions.filter.ts
-│   ├── guards/            # jwt-auth.guard.ts, roles.guard.ts, throttler.guard.ts
+│   ├── guards/            # session.guard.ts, permissions.guard.ts, throttler.guard.ts
 │   ├── interceptors/      # response.interceptor.ts, request-logging.interceptor.ts, audit-log.interceptor.ts
 │   ├── middleware/        # request-id.middleware.ts
-│   ├── pipes/             # parse-boolean.pipe.ts
+│   ├── pipes/             # app-validation.pipe.ts
 │   ├── services/          # pino-logger.service.ts, request-context.service.ts
 │   └── utils/             # sanitize.utils.ts, security.utils.ts
-├── config/                # app.config.ts, env.validation.ts
+├── auth/                  # auth.ts (instancia de la librería), auth.module.ts, me.controller.ts
+├── tenant/                # tenant.guard.ts, memberships.service.ts
+├── config/                # app.config.ts, env.schema.ts
 ├── health/                # health.controller.ts, prisma-health.indicator.ts
 ├── prisma/                # prisma.service.ts, prisma.module.ts
 └── modules/
@@ -71,7 +74,7 @@ src/
         ├── __tests__/
         │   ├── items.controller.spec.ts
         │   └── items.service.spec.ts
-        ├── dto/
+        ├── dto/           # createZodDto(...) sobre los esquemas compartidos
         │   ├── create-item.dto.ts
         │   ├── update-item.dto.ts
         │   ├── item-filters.dto.ts
@@ -142,7 +145,6 @@ import { UpdateItemDto } from './dto/update-item.dto';
 import { ItemFiltersDto } from './dto/item-filters.dto';
 import { Auth } from '@/common/decorators/auth.decorator';
 import { AuditAction } from '@/common/decorators/audit-action.decorator';
-import { Role } from '@/common/constants/roles.enum';
 
 @ApiTags('Items')
 @Controller('v1/items')
@@ -150,7 +152,7 @@ export class ItemsController {
   constructor(private readonly itemsService: ItemsService) {}
 
   @Post()
-  @Auth(Role.ADMIN)
+  @Auth('items:write')
   @AuditAction('ITEM_CREATE')
   @ApiOperation({ summary: 'Create a new item' })
   async create(@Body() dto: CreateItemDto) {
@@ -158,21 +160,21 @@ export class ItemsController {
   }
 
   @Get()
-  @Auth(Role.ADMIN)
+  @Auth('items:read')
   @ApiOperation({ summary: 'List items with pagination' })
   async findAll(@Query() filters: ItemFiltersDto) {
     return this.itemsService.findAll(filters);
   }
 
   @Get(':id')
-  @Auth(Role.ADMIN)
+  @Auth('items:read')
   @ApiOperation({ summary: 'Get item by ID' })
   async findOne(@Param('id', ParseUUIDPipe) id: string) {
     return this.itemsService.findById(id);
   }
 
   @Patch(':id')
-  @Auth(Role.ADMIN)
+  @Auth('items:write')
   @AuditAction('ITEM_UPDATE')
   @ApiOperation({ summary: 'Update item' })
   async update(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateItemDto) {
@@ -180,7 +182,7 @@ export class ItemsController {
   }
 
   @Delete(':id')
-  @Auth(Role.ADMIN)
+  @Auth('items:write')
   @AuditAction('ITEM_DELETE')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: 'Delete item' })
@@ -218,236 +220,144 @@ export class CatsModule {}
 
 ## 2. DTOs y Validación
 
-`[Base]` — Aplicar en todo proyecto.
+`[Base]` — Aplicar en todo proyecto. Zod con `nestjs-zod` (ver `backend-stack.md` §Validación).
 
-### ValidationPipe global
+Cada forma se define **una sola vez** como esquema Zod. En un monorepo, el esquema vive en el paquete compartido
+(`packages/schemas`) y lo usan frontend y backend; entre repos distintos se comparte el contrato (paquete versionado
+u OpenAPI) y cada lado valida lo que recibe. El DTO de NestJS se deriva del esquema con `createZodDto`.
+
+### Pipe global
 
 ```typescript
-// main.ts
-app.useGlobalPipes(
-  new ValidationPipe({
-    whitelist: true, // strip campos no declarados
-    forbidNonWhitelisted: true, // error si llegan campos extra
-    transform: true, // convierte tipos automáticamente
-    transformOptions: { enableImplicitConversion: true },
-    disableErrorMessages: process.env.NODE_ENV === 'production',
-    exceptionFactory: (errors) => {
-      const messages = errors.flatMap((err) => Object.values(err.constraints ?? {}));
-      throw new DomainException(
-        ErrorCodes.VAL_001,
-        messages.join('; '),
-        HttpStatus.UNPROCESSABLE_ENTITY,
-        { fields: errors.map((e) => e.property) },
-      );
-    },
-  }),
-);
+// src/common/pipes/app-validation.pipe.ts
+import { ZodValidationPipe } from 'nestjs-zod';
+
+// Valida body, query y params contra el esquema del DTO y lanza ZodValidationException;
+// el AllExceptionsFilter la traduce a VAL_001 con details.fields (§5 y error-catalog.md §5).
+export class AppValidationPipe extends ZodValidationPipe {}
+
+// app.module.ts
+providers: [
+  { provide: APP_PIPE, useClass: AppValidationPipe },
+  { provide: APP_INTERCEPTOR, useClass: ZodSerializerInterceptor }, // respuestas con forma explícita
+],
 ```
 
-### DTO de creación
+### Esquema y DTO de creación
 
 ```typescript
-// create-item.dto.ts
-import {
-  IsEmail,
-  IsString,
-  IsEnum,
-  IsOptional,
-  MinLength,
-  MaxLength,
-  Matches,
-} from 'class-validator';
-import { Transform } from 'class-transformer';
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+// packages/schemas/src/items.ts — compartido con el frontend
+import { z } from 'zod';
 
-export class CreateItemDto {
-  @ApiProperty({ example: 'My Item' })
-  @IsString()
-  @MinLength(2)
-  @MaxLength(120)
-  name: string;
+export const itemStatusSchema = z.enum(['active', 'archived']);
 
-  @ApiProperty({ example: 'user@example.com' })
-  @IsEmail()
-  @Transform(({ value }: { value: string }) => value.toLowerCase().trim())
-  email: string;
+export const createItemSchema = z.strictObject({
+  name: z.string().trim().min(2).max(120),
+  email: z.email().trim().toLowerCase(), // normaliza antes de guardar
+  status: itemStatusSchema.default('active'),
+});
 
-  @ApiPropertyOptional({ enum: ItemStatus })
-  @IsOptional()
-  @IsEnum(ItemStatus)
-  status?: ItemStatus = ItemStatus.ACTIVE;
-
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
-  @MinLength(8)
-  @Matches(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/, {
-    message: 'Password must contain uppercase, lowercase and numbers',
-  })
-  password?: string;
-}
+export type CreateItemInput = z.infer<typeof createItemSchema>;
 ```
 
-### DTO de actualización con PartialType
+```typescript
+// src/modules/items/dto/create-item.dto.ts
+import { createZodDto } from 'nestjs-zod';
+import { createItemSchema } from '@repo/schemas';
+
+export class CreateItemDto extends createZodDto(createItemSchema) {}
+```
+
+> Las contraseñas no pasan por nuestros DTOs: registro, login y cambio de contraseña son rutas de la librería de
+> autenticación (`/api/auth/*`), con sus propias reglas (ver `backend-stack.md` §Política de Contraseñas).
+
+### DTO de actualización
 
 ```typescript
-// update-item.dto.ts
-import { PartialType, OmitType } from '@nestjs/swagger';
-import { CreateItemDto } from './create-item.dto';
+// packages/schemas/src/items.ts
+// .omit() excluye campos que no se actualizan; .partial() hace el resto opcional
+export const updateItemSchema = createItemSchema.omit({ email: true }).partial();
 
-// PartialType hace todos los campos opcionales
-// OmitType excluye campos que no deben actualizarse
-export class UpdateItemDto extends PartialType(OmitType(CreateItemDto, ['email'] as const)) {}
+// src/modules/items/dto/update-item.dto.ts
+export class UpdateItemDto extends createZodDto(updateItemSchema) {}
 ```
 
 ### DTO de respuesta
 
 ```typescript
-// item-response.dto.ts
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+// packages/schemas/src/items.ts
+export const itemResponseSchema = z.object({
+  id: z.uuid(),
+  name: z.string(),
+  email: z.email(),
+  status: itemStatusSchema,
+  createdAt: z.date(),
+  // NUNCA incluir: contraseñas, tokens, datos sensibles
+});
 
-export class ItemResponseDto {
-  @ApiProperty() id: string;
-  @ApiProperty() name: string;
-  @ApiProperty() email: string;
-  @ApiProperty({ enum: ItemStatus }) status: ItemStatus;
-  @ApiProperty() createdAt: Date;
-  // NUNCA incluir: password, tokens, datos sensibles
-}
+// src/modules/items/dto/item-response.dto.ts
+export class ItemResponseDto extends createZodDto(itemResponseSchema) {}
+
+// En el controller: el ZodSerializerInterceptor recorta la respuesta al esquema
+@ZodSerializerDto(ItemResponseDto)
+@Get(':id')
+findOne(@Param('id', ParseUUIDPipe) id: string) { ... }
 ```
 
 ### Validaciones condicionales y anidadas
 
 ```typescript
-// create-order.dto.ts
-import { IsEnum, IsOptional, IsString, ValidateIf, ValidateNested } from 'class-validator';
-import { Type } from 'class-transformer';
+// packages/schemas/src/orders.ts
+const cardDetailsSchema = z.object({
+  cardNumber: z.string(),
+  expiryDate: z.string(),
+});
 
-class CardDetailsDto {
-  @IsString() cardNumber: string;
-  @IsString() expiryDate: string;
-}
+// cardDetails solo existe (y es obligatorio) cuando paymentMethod === 'card'
+export const createOrderSchema = z.discriminatedUnion('paymentMethod', [
+  z.object({ paymentMethod: z.literal('card'), cardDetails: cardDetailsSchema, notes: z.string().optional() }),
+  z.object({ paymentMethod: z.literal('transfer'), notes: z.string().optional() }),
+]);
 
-export class CreateOrderDto {
-  @IsEnum(PaymentMethod)
-  paymentMethod: PaymentMethod;
-
-  // Solo requerido cuando paymentMethod === 'card'
-  @ValidateIf((o: CreateOrderDto) => o.paymentMethod === PaymentMethod.CARD)
-  @ValidateNested()
-  @Type(() => CardDetailsDto)
-  cardDetails?: CardDetailsDto;
-
-  @IsOptional()
-  @IsString()
-  notes?: string;
-}
+export class CreateOrderDto extends createZodDto(createOrderSchema) {}
 ```
 
-### Tipos mapeados avanzados
+### Composición de esquemas
 
 ```typescript
-import { IntersectionType, OmitType, PartialType, PickType } from '@nestjs/swagger';
-
 // Solo campos específicos
-export class ItemSummaryDto extends PickType(CreateItemDto, ['name', 'email'] as const) {}
+export const itemSummarySchema = createItemSchema.pick({ name: true, email: true });
 
 // Todos excepto algunos
-export class PublicItemDto extends OmitType(CreateItemDto, ['email'] as const) {}
+export const publicItemSchema = createItemSchema.omit({ email: true });
 
-// Combinación de dos DTOs
-export class FilterItemsDto extends IntersectionType(PartialType(CreateItemDto), PaginationDto) {}
+// Combinación de dos esquemas
+export const filterItemsSchema = createItemSchema.partial().extend(paginationSchema.shape);
 ```
 
-### Validador personalizado — IsSafeString
+### Reglas reutilizables
 
 ```typescript
-// src/common/decorators/is-safe-string.decorator.ts
-import {
-  ValidationArguments,
-  ValidationOptions,
-  ValidatorConstraint,
-  ValidatorConstraintInterface,
-  registerDecorator,
-} from 'class-validator';
-
+// packages/schemas/src/common.ts
 const SAFE_STRING_PATTERN = /^[a-zA-Z0-9\s\-_.@]+$/;
 
-@ValidatorConstraint({ name: 'isSafeString', async: false })
-export class IsSafeStringConstraint implements ValidatorConstraintInterface {
-  validate(value: unknown): boolean {
-    return typeof value === 'string' && SAFE_STRING_PATTERN.test(value);
-  }
-  defaultMessage(args: ValidationArguments): string {
-    return `${args.property} contains invalid characters`;
-  }
-}
+export const safeString = z.string().regex(SAFE_STRING_PATTERN, 'Contains invalid characters');
 
-export function IsSafeString(options?: ValidationOptions) {
-  return (object: object, propertyName: string): void => {
-    registerDecorator({
-      target: object.constructor,
-      propertyName,
-      options,
-      constraints: [],
-      validator: IsSafeStringConstraint,
-    });
-  };
-}
-```
+// Teléfono en formato E.164 (por ejemplo +5491112345678)
+export const phoneE164 = z.string().regex(/^\+[1-9]\d{7,14}$/, 'Phone must be in E.164 format');
 
-### Validador personalizado — IsValidPhoneNumber (E.164)
-
-```typescript
-// src/common/decorators/is-valid-phone.decorator.ts
-@ValidatorConstraint({ name: 'isValidPhoneNumber', async: false })
-class IsValidPhoneConstraint implements ValidatorConstraintInterface {
-  validate(value: unknown): boolean {
-    return typeof value === 'string' && /^\+[1-9]\d{7,14}$/.test(value);
-  }
-  defaultMessage(): string {
-    return 'Phone must be in E.164 format (e.g. +5491112345678)';
-  }
-}
-
-export function IsValidPhoneNumber(options?: ValidationOptions) {
-  return (object: object, propertyName: string) => {
-    registerDecorator({
-      target: object.constructor,
-      propertyName,
-      options,
-      constraints: [],
-      validator: IsValidPhoneConstraint,
-    });
-  };
-}
-```
-
-### ParseBoolean para query params
-
-```typescript
-// src/common/decorators/parse-boolean.decorator.ts
-// Workaround: enableImplicitConversion tiene bug con booleans en query params
-import { applyDecorators } from '@nestjs/common';
-import { Transform } from 'class-transformer';
-
-export function ParseBoolean() {
-  return applyDecorators(
-    Transform(({ value }: { value: unknown }) => {
-      if (value === 'true' || value === true) return true;
-      if (value === 'false' || value === false) return false;
-      return value;
-    }),
-  );
-}
+// Booleans en query params: 'true' / 'false' llegan como string
+export const queryBoolean = z.stringbool();
 ```
 
 > **Gotchas**
 >
-> - `PartialType` de `@nestjs/swagger` (no `@nestjs/mapped-types`) — mantiene decoradores Swagger.
-> - `@ValidateNested()` + `@Type()` son ambos requeridos para validar objetos anidados.
-> - `@Transform` en email es obligatorio — normaliza antes de guardar en DB.
-> - `disableErrorMessages: true` en prod — no exponer nombres de campos al cliente.
+> - `z.strictObject` rechaza campos no declarados; `z.object` los descarta en silencio. Usar `strictObject` en las entradas.
+> - Los query params llegan como string: `z.coerce.number()` para números y `z.stringbool()` para booleans.
+> - Normalizar en el esquema (`.trim()`, `.toLowerCase()`) — el dato llega limpio al service.
+> - El mensaje de cada issue viaja en `details.fields`, pero **nunca** el valor recibido (ver `error-catalog.md` §5).
+> - **Desvío:** class-validator + class-transformer solo en proyectos que ya lo usan; el filtro traduce su error al
+>   mismo `VAL_001` con la misma forma de `details.fields`.
 
 ---
 
@@ -513,14 +423,12 @@ export interface PaginatedResponse<T> {
 ```typescript
 // src/common/dto/paginated-response.dto.ts
 import { ApiProperty } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
 
 export class PaginatedResponseDto<T> {
   @ApiProperty({ isArray: true })
   data: T[];
 
   @ApiProperty({ type: PaginationMetaDto })
-  @Type(() => PaginationMetaDto)
   meta: PaginationMetaDto;
 
   constructor(data: T[], meta: PaginationMetaDto) {
@@ -611,17 +519,19 @@ import { SetMetadata } from '@nestjs/common';
 export const SKIP_RESPONSE_TRANSFORM_KEY = 'skipResponseTransform';
 export const SkipResponseTransform = () => SetMetadata(SKIP_RESPONSE_TRANSFORM_KEY, true);
 
-// Uso en endpoints OAuth2 o de formato fijo:
+// Uso en endpoints de formato fijo (por ejemplo, un webhook cuyo proveedor exige una respuesta exacta):
 @SkipResponseTransform()
-@Post('auth/token')
-async token() { ... }
+@Public()
+@Post('v1/webhooks/payments')
+async handlePaymentWebhook() { ... }
 ```
 
 > **Gotchas**
 >
 > - El interceptor detecta `{ data, meta }` existente para no doble-envolver.
 > - HTTP 204 (DELETE): usar `@HttpCode(HttpStatus.NO_CONTENT)` — el interceptor no se aplica.
-> - Endpoints OAuth2/login deben usar `@SkipResponseTransform()`.
+> - Las rutas de autenticación (`/api/auth/*`) son del handler de la librería, montado en Fastify fuera del
+>   pipeline de Nest (§6): no pasan por este interceptor ni se envuelven (ver `api-contract.md` §7).
 
 ---
 
@@ -632,42 +542,26 @@ async token() { ... }
 ### PaginationDto base
 
 ```typescript
+// packages/schemas/src/pagination.ts — compartido con el frontend
+import { z } from 'zod';
+
+export const sortDirectionSchema = z.enum(['asc', 'desc']);
+
+// Los query params llegan como string: z.coerce.number() los convierte antes de validar
+export const paginationSchema = z.strictObject({
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(10),
+  sortBy: z.string().optional(),
+  sortDirection: sortDirectionSchema.default('desc'),
+});
+```
+
+```typescript
 // src/common/dto/pagination.dto.ts
-import { IsOptional, IsInt, Min, Max, IsString, IsEnum } from 'class-validator';
-import { Type } from 'class-transformer';
-import { ApiPropertyOptional } from '@nestjs/swagger';
+import { createZodDto } from 'nestjs-zod';
+import { paginationSchema } from '@repo/schemas';
 
-export enum SortDirection {
-  ASC = 'asc',
-  DESC = 'desc',
-}
-
-export class PaginationDto {
-  @ApiPropertyOptional({ default: 1 })
-  @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  @Min(1)
-  page: number = 1;
-
-  @ApiPropertyOptional({ default: 10 })
-  @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  @Min(1)
-  @Max(100)
-  limit: number = 10;
-
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
-  sortBy?: string;
-
-  @ApiPropertyOptional({ enum: SortDirection, default: SortDirection.DESC })
-  @IsOptional()
-  @IsEnum(SortDirection)
-  sortDirection: SortDirection = SortDirection.DESC;
-}
+export class PaginationDto extends createZodDto(paginationSchema) {}
 ```
 
 ### PaginationHelper
@@ -684,22 +578,17 @@ export class PaginationHelper {
 ### DTO de filtros extendido
 
 ```typescript
+// packages/schemas/src/items.ts
+export const itemFiltersSchema = paginationSchema.extend({
+  search: z.string().trim().min(1).optional(),
+  status: itemStatusSchema.optional(),
+});
+
 // src/modules/items/dto/item-filters.dto.ts
-import { IsOptional, IsString, IsEnum } from 'class-validator';
-import { ApiPropertyOptional } from '@nestjs/swagger';
-import { PaginationDto } from '@/common/dto/pagination.dto';
+import { createZodDto } from 'nestjs-zod';
+import { itemFiltersSchema } from '@repo/schemas';
 
-export class ItemFiltersDto extends PaginationDto {
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
-  search?: string;
-
-  @ApiPropertyOptional({ enum: ItemStatus })
-  @IsOptional()
-  @IsEnum(ItemStatus)
-  status?: ItemStatus;
-}
+export class ItemFiltersDto extends createZodDto(itemFiltersSchema) {}
 ```
 
 ### Service con paginación (Prisma)
@@ -749,18 +638,13 @@ El offset pagination tiene problemas de consistencia en listas que cambian frecu
 // Cursor-based pagination con Prisma [Tier 2]
 // Usar cuando: tabla > 10k registros O datos se actualizan frecuentemente
 
-// DTO
-export class CursorPaginationDto {
-  @IsOptional()
-  @IsString()
-  cursor?: string; // ID del último item visto (base64 encoded)
+// Esquema y DTO
+export const cursorPaginationSchema = z.strictObject({
+  cursor: z.string().optional(), // ID del último item visto (base64 encoded)
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+});
 
-  @IsOptional()
-  @IsInt()
-  @Min(1)
-  @Max(100)
-  limit?: number = 20;
-}
+export class CursorPaginationDto extends createZodDto(cursorPaginationSchema) {}
 
 // Repository
 async findAllWithCursor(dto: CursorPaginationDto) {
@@ -798,7 +682,7 @@ async findAllWithCursor(dto: CursorPaginationDto) {
 >
 > - `Promise.all([count, findMany])` — ejecutarlos en secuencia duplica la latencia.
 > - `skip = (page - 1) * limit`, nunca `page * limit`.
-> - `@Max(100)` en `limit` — evita queries que traigan miles de registros.
+> - `.max(100)` en `limit` — evita queries que traigan miles de registros.
 > - Validar `sortBy` contra campos permitidos si se expone al usuario.
 
 ---
@@ -829,20 +713,29 @@ export class DomainException extends HttpException {
 
 ```typescript
 // src/common/constants/error-codes.ts
+// Alineado con error-catalog.md. Las rutas /api/auth/* responden con los códigos de la librería, no con estos.
 export const ErrorCodes = {
-  // Auth
-  AUTH_001: 'AUTH_001', // Invalid credentials
-  AUTH_002: 'AUTH_002', // Token expired
-  AUTH_003: 'AUTH_003', // Token invalid
-  AUTH_004: 'AUTH_004', // Refresh token expired
-  AUTH_005: 'AUTH_005', // Refresh token invalid
-  // Item (reemplazar por dominio real)
-  ITEM_001: 'ITEM_001', // Not found
-  ITEM_002: 'ITEM_002', // Already exists
-  // Generic
-  VAL_001: 'VAL_001', // Validation error
-  SYS_004: 'SYS_004', // Too many requests
+  // Autenticación (error-catalog.md §3)
+  AUTH_001: 'AUTH_001', // Not authenticated
+  AUTH_002: 'AUTH_002', // Fresh session required
+  AUTH_003: 'AUTH_003', // Account disabled
+  AUTH_004: 'AUTH_004', // Email not verified
+  // Autorización (§4)
+  AUTHZ_001: 'AUTHZ_001', // Insufficient permissions
+  AUTHZ_002: 'AUTHZ_002', // Tenant access denied
+  AUTHZ_003: 'AUTHZ_003', // Action not allowed in current state
+  // Validación (§5)
+  VAL_001: 'VAL_001', // Validation failed — details.fields
+  // Recursos (§6)
+  RESOURCE_001: 'RESOURCE_001', // Not found (o de otro tenant)
+  RESOURCE_002: 'RESOURCE_002', // Already exists
+  RESOURCE_003: 'RESOURCE_003', // In use
+  RESOURCE_004: 'RESOURCE_004', // Deleted
+  RESOURCE_005: 'RESOURCE_005', // Version conflict
+  // Sistema (§2)
   SYS_001: 'SYS_001', // Internal server error
+  SYS_004: 'SYS_004', // Too many requests
+  // Negocio: {DOMINIO}_{NNN} propios del proyecto (§7)
 } as const;
 
 export type ErrorCode = (typeof ErrorCodes)[keyof typeof ErrorCodes];
@@ -862,6 +755,7 @@ import {
   Logger,
 } from '@nestjs/common';
 import { HttpAdapterHost } from '@nestjs/core';
+import { ZodValidationException } from 'nestjs-zod';
 import { DomainException } from '@/common/exceptions/domain.exception';
 
 @Catch()
@@ -893,6 +787,17 @@ export class AllExceptionsFilter implements ExceptionFilter {
       } else {
         this.logger.warn({ message, code, requestId });
       }
+    } else if (exception instanceof ZodValidationException) {
+      // Error del AppValidationPipe (§2) → VAL_001 (error-catalog.md §5). Nunca se devuelve el valor recibido.
+      statusCode = HttpStatus.UNPROCESSABLE_ENTITY;
+      message = 'Validation failed';
+      code = 'VAL_001';
+      details = {
+        fields: exception.getZodError().issues.map((issue) => ({
+          field: issue.path.join('.'),
+          message: issue.message,
+        })),
+      };
     } else if (exception instanceof HttpException) {
       statusCode = exception.getStatus();
       const res = exception.getResponse() as Record<string, unknown>;
@@ -937,7 +842,7 @@ app.useGlobalFilters(new AllExceptionsFilter(httpAdapterHost));
 async findById(id: string): Promise<ItemResponseDto> {
   const item = await this.prisma.item.findFirst({ where: { id, deletedAt: null } });
   if (!item) {
-    throw new DomainException(ErrorCodes.ITEM_001, 'Item not found', HttpStatus.NOT_FOUND);
+    throw new DomainException(ErrorCodes.RESOURCE_001, 'Item not found', HttpStatus.NOT_FOUND);
   }
   return this.mapToResponseDto(item);
 }
@@ -960,98 +865,176 @@ async someOperation(id: string): Promise<void> {
 > - Registrar con `useGlobalFilters` en `main.ts` — no como `APP_FILTER` si usa `HttpAdapterHost`.
 > - En prod, los errores 500 nunca exponen el stack ni el mensaje interno.
 > - Re-throw `DomainException` siempre — evita perder el código original.
+> - La rama de `ZodValidationException` va antes que la de `HttpException`: la extiende.
+> - Un recurso de otro tenant responde `RESOURCE_001` (404), no `AUTHZ_*`: no se revela que existe.
 
 ---
 
 ## 6. Autenticación y Guards
 
-`[Base]`
+`[Base]` — Librería de autenticación madura (hoy Better Auth); tenant y permisos propios (ver `backend-stack.md`
+§Autenticación y §Multi-tenant y permisos).
 
-### JwtAuthGuard con diferenciación de errores
+La librería resuelve **quién es** el usuario (registro, login, sesión, recuperación de contraseña, verificación de
+email). El producto resuelve **en qué tenant está** (§18) y **qué puede hacer** (permisos propios). Nunca se emiten
+ni se validan tokens a mano.
+
+### Instancia de la librería y handler
 
 ```typescript
-// src/common/guards/jwt-auth.guard.ts
-import { Injectable, ExecutionContext, HttpStatus } from '@nestjs/common';
-import { AuthGuard } from '@nestjs/passport';
-import { Reflector } from '@nestjs/core';
-import { IS_PUBLIC_KEY } from '@/common/decorators/public.decorator';
-import { DomainException } from '@/common/exceptions/domain.exception';
-import { ErrorCodes } from '@/common/constants/error-codes';
+// src/auth/auth.ts
+import { betterAuth } from 'better-auth';
+import { prismaAdapter } from 'better-auth/adapters/prisma';
+import type { PrismaClient } from '@prisma/client';
 
-@Injectable()
-export class JwtAuthGuard extends AuthGuard('jwt') {
-  constructor(private readonly reflector: Reflector) {
-    super();
-  }
+export const AUTH = Symbol('AUTH');
 
-  canActivate(context: ExecutionContext) {
-    const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [
-      context.getHandler(),
-      context.getClass(),
-    ]);
-    if (isPublic) return true;
-    return super.canActivate(context);
-  }
+export function createAuth(prisma: PrismaClient, env: { secret: string; baseUrl: string; corsOrigins: string[] }) {
+  return betterAuth({
+    database: prismaAdapter(prisma, { provider: 'postgresql' }), // tablas de la librería en nuestra base
+    secret: env.secret, // AUTH_SECRET
+    baseURL: env.baseUrl, // AUTH_BASE_URL
+    basePath: '/api/auth',
+    trustedOrigins: env.corsOrigins, // la misma lista que CORS (backend-stack.md §CORS)
+    emailAndPassword: { enabled: true, requireEmailVerification: true },
+  });
+}
 
-  handleRequest<T>(err: Error | null, user: T): T {
-    if (err || !user) {
-      const msg = err instanceof Error ? err.message : '';
-      if (msg.includes('jwt expired')) {
-        throw new DomainException(ErrorCodes.AUTH_004, 'Token expired', HttpStatus.UNAUTHORIZED);
-      }
-      if (msg.includes('invalid signature')) {
-        throw new DomainException(
-          ErrorCodes.AUTH_005,
-          'Invalid token signature',
-          HttpStatus.UNAUTHORIZED,
-        );
-      }
-      throw new DomainException(
-        ErrorCodes.AUTH_002,
-        'Authentication required',
-        HttpStatus.UNAUTHORIZED,
+export type Auth = ReturnType<typeof createAuth>;
+export type SessionUser = Auth['$Infer']['Session']['user'];
+```
+
+```typescript
+// src/auth/auth.handler.ts — el handler se monta en Fastify, fuera del pipeline de Nest
+import type { NestFastifyApplication } from '@nestjs/platform-fastify';
+import { fromNodeHeaders } from 'better-auth/node';
+import { AUTH, type Auth } from './auth';
+
+export function mountAuthHandler(app: NestFastifyApplication): void {
+  const auth = app.get<Auth>(AUTH);
+  app.getHttpAdapter().getInstance().route({
+    method: ['GET', 'POST'],
+    url: '/api/auth/*',
+    async handler(request, reply) {
+      const url = new URL(request.url, `${request.protocol}://${request.headers.host}`);
+      const response = await auth.handler(
+        new Request(url, {
+          method: request.method,
+          headers: fromNodeHeaders(request.headers),
+          body: request.body ? JSON.stringify(request.body) : undefined,
+        }),
       );
-    }
-    return user;
+      reply.status(response.status);
+      response.headers.forEach((value, key) => reply.header(key, value));
+      return reply.send(response.body ? await response.text() : null);
+    },
+  });
+}
+```
+
+```typescript
+// src/auth/request.d.ts — lo que los guards dejan en el request
+import type { SessionUser } from './auth';
+import type { TenantRole } from '@/common/constants/permissions';
+
+export interface ActiveTenant {
+  id: string;
+  name: string;
+  role: TenantRole;
+}
+
+declare module 'fastify' {
+  interface FastifyRequest {
+    user?: SessionUser; // SessionGuard
+    tenant?: ActiveTenant; // TenantGuard (§18)
   }
 }
 ```
 
-### RolesGuard con jerarquía numérica
+### SessionGuard
 
 ```typescript
-// src/common/guards/roles.guard.ts
-import { Injectable, CanActivate, ExecutionContext, ForbiddenException } from '@nestjs/common';
+// src/common/guards/session.guard.ts
+import { CanActivate, ExecutionContext, HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { ROLES_KEY } from '@/common/decorators/roles.decorator';
-import { Role } from '@/common/constants/roles.enum';
+import type { FastifyRequest } from 'fastify';
+import { fromNodeHeaders } from 'better-auth/node';
+import { AUTH, type Auth } from '@/auth/auth';
+import { IS_PUBLIC } from '@/common/decorators/public.decorator';
+import { DomainException } from '@/common/exceptions/domain.exception';
+import { ErrorCodes } from '@/common/constants/error-codes';
+
+// Guard global: pide la sesión a la librería; @Public() lo saltea
+@Injectable()
+export class SessionGuard implements CanActivate {
+  constructor(
+    private readonly reflector: Reflector,
+    @Inject(AUTH) private readonly auth: Auth,
+  ) {}
+
+  async canActivate(ctx: ExecutionContext): Promise<boolean> {
+    const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC, [ctx.getHandler(), ctx.getClass()]);
+    if (isPublic) return true;
+
+    const req = ctx.switchToHttp().getRequest<FastifyRequest>();
+    const session = await this.auth.api.getSession({ headers: fromNodeHeaders(req.headers) });
+    if (!session) {
+      throw new DomainException(ErrorCodes.AUTH_001, 'Not authenticated', HttpStatus.UNAUTHORIZED);
+    }
+    req.user = session.user;
+    return true;
+  }
+}
+```
+
+### PermissionsGuard
+
+```typescript
+// src/common/constants/permissions.ts — roles y permisos en código, revisados en cada PR
+export const ALL_PERMISSIONS = [
+  'items:read',
+  'items:write',
+  'orders:read',
+  'orders:manage',
+  'members:manage',
+] as const;
+export type Permission = (typeof ALL_PERMISSIONS)[number];
+
+export type TenantRole = 'owner' | 'admin' | 'member';
+
+// Rol del usuario en el tenant activo → permisos. Sin jerarquía numérica: cada rol lista lo que puede hacer.
+export const ROLE_PERMISSIONS: Record<TenantRole, readonly Permission[]> = {
+  owner: ALL_PERMISSIONS,
+  admin: ['items:read', 'items:write', 'orders:read', 'orders:manage'],
+  member: ['items:read', 'orders:read'],
+};
+
+export const hasPermission = (role: TenantRole, permission: Permission): boolean =>
+  ROLE_PERMISSIONS[role].includes(permission);
+```
+
+```typescript
+// src/common/guards/permissions.guard.ts
+import { CanActivate, ExecutionContext, HttpStatus, Injectable } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
+import type { FastifyRequest } from 'fastify';
+import { PERMISSIONS } from '@/common/decorators/require-permission.decorator';
+import { hasPermission, type Permission } from '@/common/constants/permissions';
+import { DomainException } from '@/common/exceptions/domain.exception';
+import { ErrorCodes } from '@/common/constants/error-codes';
 
 @Injectable()
-export class RolesGuard implements CanActivate {
-  // Valores numéricos explícitos — más claro y menos frágil que indexOf
-  private readonly hierarchy: Record<string, number> = {
-    [Role.ROOT]: 3,
-    [Role.OWNER]: 2,
-    [Role.ADMIN]: 1,
-  };
-
+export class PermissionsGuard implements CanActivate {
   constructor(private readonly reflector: Reflector) {}
 
-  canActivate(context: ExecutionContext): boolean {
-    const required = this.reflector.getAllAndOverride<Role[]>(ROLES_KEY, [
-      context.getHandler(),
-      context.getClass(),
-    ]);
-    if (!required || required.length === 0) return true;
+  canActivate(ctx: ExecutionContext): boolean {
+    const required = this.reflector.getAllAndOverride<Permission[]>(PERMISSIONS, [ctx.getHandler(), ctx.getClass()]);
+    if (!required?.length) return true;
 
-    const { user } = context.switchToHttp().getRequest<{ user: { roles: string[] } }>();
-    if (!user) throw new ForbiddenException('User not authenticated');
-
-    const userLevel = Math.max(...user.roles.map((r) => this.hierarchy[r] ?? 0));
-    const requiredLevel = Math.min(...required.map((r) => this.hierarchy[r] ?? Infinity));
-
-    if (userLevel < requiredLevel) {
-      throw new ForbiddenException(`Required roles: ${required.join(', ')}`);
+    // TenantGuard (§18) ya resolvió el tenant activo y el rol del usuario en ese tenant
+    const { tenant } = ctx.switchToHttp().getRequest<FastifyRequest>();
+    if (!tenant || !required.every((permission) => hasPermission(tenant.role, permission))) {
+      throw new DomainException(ErrorCodes.AUTHZ_001, 'Insufficient permissions', HttpStatus.FORBIDDEN);
     }
     return true;
   }
@@ -1061,100 +1044,52 @@ export class RolesGuard implements CanActivate {
 ### Registro global de guards
 
 ```typescript
-// app.module.ts
+// app.module.ts — el orden importa: cada guard usa lo que dejó el anterior
 providers: [
-  { provide: APP_GUARD, useClass: JwtAuthGuard },  // primero — autenticación
-  { provide: APP_GUARD, useClass: RolesGuard },     // segundo — autorización
+  { provide: APP_GUARD, useClass: SessionGuard }, // 1. sesión de la librería (AUTH_001)
+  { provide: APP_GUARD, useClass: TenantGuard }, // 2. tenant activo y rol (§18, AUTHZ_002)
+  { provide: APP_GUARD, useClass: PermissionsGuard }, // 3. @RequirePermission (AUTHZ_001)
+  { provide: APP_GUARD, useClass: CustomThrottlerGuard }, // 4. rate limit (SYS_004)
 ],
+
+// auth.module.ts
+providers: [
+  {
+    provide: AUTH,
+    inject: [PrismaService, ConfigService],
+    // El adapter recibe el PrismaClient que envuelve PrismaService (§11), expuesto con `get client()`
+    useFactory: (prisma: PrismaService, config: ConfigService<AppConfig, true>) =>
+      createAuth(prisma.client, {
+        ...config.get('app.auth', { infer: true }),
+        corsOrigins: config.get('app.cors.origins', { infer: true }),
+      }),
+  },
+],
+exports: [AUTH],
 ```
 
-### JWT Strategy
+### GET /api/v1/me
+
+El perfil, el tenant activo y los permisos del usuario son del producto: se exponen en `/api/v1/*` con el
+contrato normal (ver `api-contract.md` §7). El frontend no arma su propia matriz de roles.
 
 ```typescript
-// src/common/strategies/jwt.strategy.ts
-import { Injectable, UnauthorizedException } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
-import { PassportStrategy } from '@nestjs/passport';
-import { ExtractJwt, Strategy, StrategyOptions } from 'passport-jwt';
-
-export interface JwtPayload {
-  sub: string;
-  email: string;
-  roles?: string[];
-  iss: string;
-  aud: string | string[];
-  exp: number;
-  iat: number;
-}
-
-@Injectable()
-export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
-  constructor(configService: ConfigService) {
-    const rawKey = configService.getOrThrow<string>('app.jwt.publicKey');
-
-    // Formatear como PEM si viene como base64 sin headers
-    const publicKey = rawKey.includes('BEGIN PUBLIC KEY')
-      ? rawKey
-      : `-----BEGIN PUBLIC KEY-----\n${(rawKey.replace(/\s+/g, '').match(/.{1,64}/g) ?? []).join('\n')}\n-----END PUBLIC KEY-----`;
-
-    const options: StrategyOptions = {
-      jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
-      secretOrKey: publicKey,
-      algorithms: ['RS256'],
-      issuer: configService.getOrThrow<string>('app.jwt.issuer'),
-      audience: configService.getOrThrow<string>('app.jwt.audience'),
-      ignoreExpiration: false,
+// src/auth/me.controller.ts
+@ApiTags('Me')
+@ApiCookieAuth()
+@Controller('v1/me')
+export class MeController {
+  @Get()
+  me(@CurrentUser() user: SessionUser, @CurrentTenant() tenant: ActiveTenant) {
+    // El ResponseInterceptor lo envuelve: { data: { user, tenant, permissions }, meta }
+    return {
+      user: { id: user.id, name: user.name, email: user.email },
+      tenant,
+      permissions: ROLE_PERMISSIONS[tenant.role],
     };
-    super(options);
-  }
-
-  validate(payload: JwtPayload): JwtPayload {
-    if (!payload.sub || !payload.email) {
-      throw new UnauthorizedException('Invalid JWT payload');
-    }
-    return payload;
   }
 }
 ```
-
-> 📌 **Alternativa sin Passport: Guards propios**
-> `passport-jwt` agrega boilerplate significativo (`PassportStrategy`, `ExtractJwt`, módulo de registro).
-> En NestJS moderno, podés implementar JWT auth directamente con un Guard:
->
-> ```typescript
-> // auth/guards/jwt-auth.guard.ts
-> import { CanActivate, ExecutionContext, Injectable, UnauthorizedException } from '@nestjs/common';
-> import { JwtService } from '@nestjs/jwt';
-> import { FastifyRequest } from 'fastify';
->
-> @Injectable()
-> export class JwtAuthGuard implements CanActivate {
->   constructor(private readonly jwtService: JwtService) {}
->
->   async canActivate(context: ExecutionContext): Promise<boolean> {
->     const request = context.switchToHttp().getRequest<FastifyRequest>();
->     const token = this.extractToken(request);
->
->     if (!token) throw new UnauthorizedException();
->
->     try {
->       const payload = await this.jwtService.verifyAsync(token);
->       request['user'] = payload;
->       return true;
->     } catch {
->       throw new UnauthorizedException();
->     }
->   }
->
->   private extractToken(request: FastifyRequest): string | null {
->     const [type, token] = request.headers.authorization?.split(' ') ?? [];
->     return type === 'Bearer' ? token : null;
->   }
-> }
-> ```
->
-> Más simple, más testeable, sin dependencia en Passport. Usar `@UseGuards(JwtAuthGuard)` igual que antes.
-> **Cuándo mantener Passport**: Si el proyecto necesita múltiples estrategias de auth (OAuth, SAML, local) — Passport unifica la interfaz.
 
 ### CustomThrottlerGuard
 
@@ -1180,9 +1115,12 @@ export class CustomThrottlerGuard extends ThrottlerGuard {
 
 > **Gotchas**
 >
-> - Guards globales se ejecutan en orden: JWT primero, luego Roles. Si JWT falla, Roles no corre.
-> - `@Public()` bypassea `JwtAuthGuard`, pero si la ruta tiene `@Roles()`, el guard de roles igual corre (con `user = undefined`).
-> - `Math.min` en `requiredLevel` es correcto cuando se pasan múltiples roles — pide el nivel mínimo necesario.
+> - Los guards globales corren en orden: sesión → tenant → permisos → throttler. Si uno falla, los siguientes no corren.
+> - `@Public()` saltea `SessionGuard` y `TenantGuard`; una ruta pública no lleva `@RequirePermission()`.
+> - Nunca se reimplementan login, registro ni recuperación como controllers propios: son del handler de
+>   `/api/auth/*`, con sus propios errores y límites (ver `error-catalog.md` §3).
+> - Los permisos salen del rol en el **tenant activo**, no de un campo global del usuario.
+> - Parches de seguridad de la librería de autenticación dentro de los 7 días (ver `backend-stack.md`).
 > - `@SkipThrottle()` en health checks y endpoints internos.
 
 ---
@@ -1211,11 +1149,11 @@ export class RequestLoggingInterceptor implements NestInterceptor {
       method: string;
       url: string;
       body: Record<string, unknown>;
-      user?: { sub?: string };
+      user?: { id: string };
       requestId?: string;
     }>();
     const { method, url, body, requestId } = req;
-    const userId = req.user?.sub ?? 'anonymous';
+    const userId = req.user?.id ?? 'anonymous';
     const start = Date.now();
 
     this.logger.log({
@@ -1328,14 +1266,14 @@ export class AuditLogInterceptor implements NestInterceptor {
 ```typescript
 // src/common/decorators/public.decorator.ts
 import { SetMetadata } from '@nestjs/common';
-export const IS_PUBLIC_KEY = 'isPublic';
-export const Public = () => SetMetadata(IS_PUBLIC_KEY, true);
+export const IS_PUBLIC = 'isPublic';
+export const Public = () => SetMetadata(IS_PUBLIC, true);
 
-// src/common/decorators/roles.decorator.ts
+// src/common/decorators/require-permission.decorator.ts
 import { SetMetadata } from '@nestjs/common';
-import { Role } from '@/common/constants/roles.enum';
-export const ROLES_KEY = 'roles';
-export const Roles = (...roles: Role[]) => SetMetadata(ROLES_KEY, roles);
+import type { Permission } from '@/common/constants/permissions';
+export const PERMISSIONS = 'permissions';
+export const RequirePermission = (...permissions: Permission[]) => SetMetadata(PERMISSIONS, permissions);
 
 // src/common/decorators/audit-action.decorator.ts
 import { SetMetadata } from '@nestjs/common';
@@ -1344,16 +1282,18 @@ export const AuditAction = (action: string) => SetMetadata(AUDIT_ACTION_KEY, act
 
 // src/common/decorators/current-user.decorator.ts
 import { createParamDecorator, ExecutionContext } from '@nestjs/common';
-import { JwtPayload } from '@/common/strategies/jwt.strategy';
+import type { FastifyRequest } from 'fastify';
+import type { SessionUser } from '@/auth/auth';
 
+// El usuario de la sesión que dejó SessionGuard (§6)
 export const CurrentUser = createParamDecorator(
-  (field: keyof JwtPayload | undefined, ctx: ExecutionContext) => {
-    const user = ctx.switchToHttp().getRequest().user as JwtPayload;
+  (field: keyof SessionUser | undefined, ctx: ExecutionContext) => {
+    const user = ctx.switchToHttp().getRequest<FastifyRequest>().user;
     return field ? user?.[field] : user;
   },
 );
-// @CurrentUser() user: JwtPayload
-// @CurrentUser('sub') userId: string
+// @CurrentUser() user: SessionUser
+// @CurrentUser('id') userId: string
 
 // src/common/decorators/auth-user.decorator.ts (alias)
 export const AuthUser = createParamDecorator(
@@ -1361,44 +1301,55 @@ export const AuthUser = createParamDecorator(
     ctx.switchToHttp().getRequest<{ user: unknown }>().user,
 );
 
-// src/common/decorators/tenant-id.decorator.ts
-export const TenantId = createParamDecorator((_data: unknown, ctx: ExecutionContext): string => {
-  const request = ctx.switchToHttp().getRequest<{ tenantId?: string }>();
-  if (!request.tenantId) throw new Error('tenantId not found in request');
-  return request.tenantId;
+// src/common/decorators/tenant.decorator.ts — el tenant activo que resolvió TenantGuard (§18)
+import type { ActiveTenant } from '@/auth/request';
+
+export const CurrentTenant = createParamDecorator((_data: unknown, ctx: ExecutionContext): ActiveTenant => {
+  const { tenant } = ctx.switchToHttp().getRequest<FastifyRequest>();
+  if (!tenant) throw new Error('No active tenant: TenantGuard must run first');
+  return tenant;
 });
-// @TenantId() tenantId: string
+
+export const TenantId = createParamDecorator(
+  (_data: unknown, ctx: ExecutionContext): string => {
+    const { tenant } = ctx.switchToHttp().getRequest<FastifyRequest>();
+    if (!tenant) throw new Error('No active tenant: TenantGuard must run first');
+    return tenant.id;
+  },
+);
+// @CurrentTenant() tenant: ActiveTenant
+// @TenantId() tenantId: string — nunca leído de un header ni del body
 ```
 
 ### @Auth() — Decorador compuesto
 
-Combina JWT guard, roles guard, Swagger bearer auth y ApiUnauthorizedResponse en uno.
+Combina `@RequirePermission()`, la cookie de sesión en Swagger y las respuestas 401/403 en uno. Los guards ya son
+globales (§6): no hace falta `@UseGuards()`.
 
 ```typescript
 // src/common/decorators/auth.decorator.ts
-import { UseGuards, applyDecorators } from '@nestjs/common';
-import { ApiBearerAuth, ApiUnauthorizedResponse } from '@nestjs/swagger';
-import { JwtAuthGuard } from '@/common/guards/jwt-auth.guard';
-import { RolesGuard } from '@/common/guards/roles.guard';
-import { Roles } from './roles.decorator';
-import { Role } from '@/common/constants/roles.enum';
+import { applyDecorators } from '@nestjs/common';
+import { ApiCookieAuth, ApiForbiddenResponse, ApiUnauthorizedResponse } from '@nestjs/swagger';
+import type { Permission } from '@/common/constants/permissions';
+import { RequirePermission } from './require-permission.decorator';
 
-export function Auth(...roles: Role[]) {
+export function Auth(...permissions: Permission[]) {
   return applyDecorators(
-    Roles(...roles),
-    UseGuards(JwtAuthGuard, RolesGuard),
-    ApiBearerAuth('JWT'),
-    ApiUnauthorizedResponse({ description: 'Unauthorized' }),
+    RequirePermission(...permissions),
+    ApiCookieAuth(),
+    ApiUnauthorizedResponse({ description: 'Not authenticated (AUTH_001)' }),
+    ApiForbiddenResponse({ description: 'Insufficient permissions (AUTHZ_001)' }),
   );
 }
 
-// Uso: @Auth(Role.ADMIN) en lugar de 4 decoradores separados
+// Uso: @Auth('items:write') en lugar de 4 decoradores separados
 ```
 
 > **Gotchas**
 >
-> - `@CurrentUser()` requiere que `JwtAuthGuard` ya haya populado `request.user`.
+> - `@CurrentUser()` requiere que `SessionGuard` ya haya cargado `request.user`.
 > - `@Public()` + `@CurrentUser()` en la misma ruta: el usuario puede ser `undefined`.
+> - El tenant sale siempre de `@CurrentTenant()` / `@TenantId()`, nunca de un header o del body sin verificar.
 
 ---
 
@@ -1416,7 +1367,7 @@ export class ItemsService {
   async findById(id: string): Promise<ItemResponseDto> {
     const item = await this.prisma.item.findFirst({ where: { id, deletedAt: null } });
     if (!item) {
-      throw new DomainException(ErrorCodes.ITEM_001, 'Item not found', HttpStatus.NOT_FOUND);
+      throw new DomainException(ErrorCodes.RESOURCE_001, 'Item not found', HttpStatus.NOT_FOUND);
     }
     return this.mapToResponseDto(item);
   }
@@ -1456,15 +1407,15 @@ async create(dto: CreateItemDto): Promise<ItemResponseDto> {
 ### Patrón 3: Side effects no bloqueantes
 
 ```typescript
-async login(credentials: LoginDto): Promise<TokensDto> {
-  const tokens = await this.authService.authenticate(credentials);
+async create(dto: CreateItemDto): Promise<ItemResponseDto> {
+  const item = await this.prisma.item.create({ data: dto });
 
   // Fire-and-forget — fallo silencioso con log
-  this.prisma.user
-    .update({ where: { email: credentials.email }, data: { lastLoginAt: new Date() } })
-    .catch((err) => this.logger.warn('Failed to update lastLoginAt', err));
+  this.searchIndex
+    .upsert({ id: item.id, name: item.name })
+    .catch((err) => this.logger.warn('Failed to index item', err));
 
-  return tokens;
+  return this.mapToResponseDto(item);
 }
 ```
 
@@ -1474,7 +1425,7 @@ async login(credentials: LoginDto): Promise<TokensDto> {
 async update(id: string, dto: UpdateItemDto): Promise<ItemResponseDto> {
   const existing = await this.prisma.item.findFirst({ where: { id, deletedAt: null } });
   if (!existing) {
-    throw new DomainException(ErrorCodes.ITEM_001, 'Item not found', HttpStatus.NOT_FOUND);
+    throw new DomainException(ErrorCodes.RESOURCE_001, 'Item not found', HttpStatus.NOT_FOUND);
   }
   const updated = await this.prisma.item.update({ where: { id }, data: dto });
   return this.mapToResponseDto(updated);
@@ -1487,7 +1438,7 @@ async update(id: string, dto: UpdateItemDto): Promise<ItemResponseDto> {
 async remove(id: string): Promise<void> {
   const existing = await this.prisma.item.findFirst({ where: { id, deletedAt: null } });
   if (!existing) {
-    throw new DomainException(ErrorCodes.ITEM_001, 'Item not found', HttpStatus.NOT_FOUND);
+    throw new DomainException(ErrorCodes.RESOURCE_001, 'Item not found', HttpStatus.NOT_FOUND);
   }
   await this.prisma.item.update({ where: { id }, data: { deletedAt: new Date() } });
 }
@@ -1846,11 +1797,9 @@ export const appConfig = registerAs('app', () => ({
     password: process.env.REDIS_PASSWORD,
   },
 
-  jwt: {
-    publicKey: process.env.JWT_PUBLIC_KEY,
-    issuer: process.env.JWT_ISSUER,
-    audience: process.env.JWT_AUDIENCE,
-    accessTokenTtl: parseInt(process.env.JWT_ACCESS_TTL ?? '900', 10),
+  auth: {
+    secret: process.env.AUTH_SECRET,
+    baseUrl: process.env.AUTH_BASE_URL,
   },
 
   cors: {
@@ -1867,30 +1816,35 @@ export const appConfig = registerAs('app', () => ({
 export type AppConfig = ReturnType<typeof appConfig>;
 ```
 
-### Validación con Joi
+### Validación con Zod
 
 ```typescript
-// src/config/env.validation.ts
-import * as Joi from 'joi';
+// src/config/env.schema.ts — ver backend-stack.md §Validación de Variables de Entorno
+import { z } from 'zod';
 
-export const envValidationSchema = Joi.object({
-  NODE_ENV: Joi.string().valid('development', 'staging', 'production', 'test').required(),
-  PORT: Joi.number().default(3000),
-  LOG_LEVEL: Joi.string().valid('error', 'warn', 'info', 'debug').default('info'),
-  DATABASE_URL: Joi.string().required(),
-  DB_SSL_ENABLED: Joi.boolean().default(false),
-  REDIS_HOST: Joi.string().required(),
-  REDIS_PORT: Joi.number().default(6379),
-  REDIS_PASSWORD: Joi.string().optional(),
-  JWT_PUBLIC_KEY: Joi.string().required(),
-  JWT_ISSUER: Joi.string().uri().required(),
-  JWT_AUDIENCE: Joi.string().required(),
-  JWT_ACCESS_TTL: Joi.number().default(900),
-  CORS_ORIGINS: Joi.string().optional(),
-  STORAGE_PROVIDER: Joi.string().valid('local', 's3').default('local'),
-  AWS_S3_BUCKET: Joi.string().when('STORAGE_PROVIDER', { is: 's3', then: Joi.required() }),
-  AWS_REGION: Joi.string().when('STORAGE_PROVIDER', { is: 's3', then: Joi.required() }),
-});
+export const envSchema = z
+  .object({
+    NODE_ENV: z.enum(['development', 'staging', 'production', 'test']),
+    PORT: z.coerce.number().int().default(3000),
+    LOG_LEVEL: z.enum(['error', 'warn', 'info', 'debug']).default('info'),
+    DATABASE_URL: z.url(),
+    DB_SSL_ENABLED: z.stringbool().default(false),
+    REDIS_HOST: z.string().optional(), // Tier 2
+    REDIS_PORT: z.coerce.number().int().default(6379),
+    REDIS_PASSWORD: z.string().optional(),
+    AUTH_SECRET: z.string().min(32),
+    AUTH_BASE_URL: z.url(),
+    CORS_ORIGINS: z.string().min(1),
+    SENTRY_DSN: z.string().optional(),
+    STORAGE_PROVIDER: z.enum(['local', 's3']).default('local'),
+    AWS_S3_BUCKET: z.string().optional(),
+    AWS_REGION: z.string().optional(),
+  })
+  .refine((env) => env.STORAGE_PROVIDER !== 's3' || (env.AWS_S3_BUCKET && env.AWS_REGION), {
+    message: 'AWS_S3_BUCKET and AWS_REGION are required when STORAGE_PROVIDER=s3',
+  });
+
+export type Env = z.infer<typeof envSchema>;
 ```
 
 ### Registro en AppModule
@@ -1900,8 +1854,7 @@ export const envValidationSchema = Joi.object({
 ConfigModule.forRoot({
   isGlobal: true,
   load: [appConfig],
-  validationSchema: envValidationSchema,
-  validationOptions: { abortEarly: true },
+  validate: (config) => envSchema.parse(config), // la app no arranca si falta una variable o es inválida
 }),
 ```
 
@@ -1915,7 +1868,7 @@ constructor(private readonly configService: ConfigService<AppConfig>) {}
 const dbUrl = this.configService.get<string>('app.database.url');
 
 // getOrThrow para valores requeridos en runtime
-const jwtKey = this.configService.getOrThrow<string>('app.jwt.publicKey');
+const authBaseUrl = this.configService.getOrThrow<string>('app.auth.baseUrl');
 
 // Por namespace con infer
 const redis = this.configService.get('app.redis', { infer: true })!;
@@ -1924,7 +1877,7 @@ const redis = this.configService.get('app.redis', { infer: true })!;
 
 > **Gotchas**
 >
-> - `abortEarly: true` — falla en el primer error de validación al startup, más fácil de diagnosticar.
+> - `envSchema.parse` falla en el arranque con la lista de variables inválidas — nunca en un request en producción.
 > - `getOrThrow` para valores sin los cuales la app no puede funcionar.
 > - `isGlobal: true` evita importar `ConfigModule` en cada feature module.
 
@@ -2010,15 +1963,8 @@ export class ItemsService {
 
 ```typescript
 // src/common/utils/sanitize.utils.ts
-const SENSITIVE_KEYS = [
-  'password',
-  'token',
-  'refreshToken',
-  'accessToken',
-  'secret',
-  'apiKey',
-  'privateKey',
-];
+// Coincidencia por substring: 'token' también cubre accessToken, sessionToken, etc.
+const SENSITIVE_KEYS = ['password', 'token', 'secret', 'cookie', 'apiKey', 'privateKey'];
 
 export function sanitizeData(data: unknown): unknown {
   if (typeof data !== 'object' || data === null) return data;
@@ -2032,30 +1978,14 @@ export function sanitizeData(data: unknown): unknown {
 }
 ```
 
-```typescript
-// src/common/utils/cookie.utils.ts — HttpOnly cookies para refresh tokens (web)
-import { CookieOptions } from 'express';
-
-export const REFRESH_TOKEN_COOKIE = 'refresh_token';
-
-export function getRefreshTokenCookieOptions(): CookieOptions {
-  const isProd = process.env.NODE_ENV === 'production';
-  return {
-    httpOnly: true,
-    secure: isProd,
-    sameSite: isProd ? 'strict' : 'lax',
-    maxAge: 7 * 24 * 60 * 60 * 1000, // 7 días
-    path: '/api/v1/auth', // limitar scope
-  };
-}
-```
-
 > **Gotchas**
 >
 > - Helmet antes de otros middlewares de aplicación; `compression()` antes de Helmet (ver §21).
-> - CSP bloquea Swagger UI — agregar `'unsafe-inline'` solo en development.
+> - La API no sirve HTML: el CSP va en el frontend y Helmet lo desactiva en la API (ver `backend-stack.md`
+>   §Seguridad HTTP — Headers Estándar).
 > - `sanitizeData()` antes de persistir en audit logs o enviar a sistemas externos.
-> - Refresh tokens web → HttpOnly cookie. Mobile → body (apps nativas no tienen cookies).
+> - La cookie de sesión (`httpOnly` + `Secure` + `SameSite`) la pone la librería de autenticación: no hay
+>   utilidades de cookies propias ni tokens que manejar (ver `backend-stack.md` §Sesión).
 
 ---
 
@@ -2264,12 +2194,146 @@ async uploadMultiple(@Req() req: FastifyRequest) {
 
 ## 18. Multi-tenant
 
-`[Tier 2]` — Solo si la arquitectura requiere aislamiento por schema de DB.
+`[Base]` — Si el producto tiene más de un cliente. Tenant y permisos son **propios del producto**, no de la librería
+de autenticación (ver `backend-stack.md` §Multi-tenant y permisos).
+
+Por defecto: una base compartida, una **tabla de pertenencia** propia (usuario, tenant, rol) y una columna `tenantId`
+en cada tabla del producto. El tenant activo se resuelve **del lado del servidor** en cada request; nunca lo elige
+un header o un parámetro del cliente sin verificar la pertenencia.
+
+### Tabla de pertenencia
+
+```prisma
+// prisma/schema.prisma
+model Tenant {
+  id          String       @id @default(uuid())
+  name        String
+  isActive    Boolean      @default(true)
+  memberships Membership[]
+}
+
+model Membership {
+  id       String @id @default(uuid())
+  userId   String
+  tenantId String
+  role     String // TenantRole de permissions.ts (§6)
+  tenant   Tenant @relation(fields: [tenantId], references: [id])
+
+  @@unique([userId, tenantId])
+}
+
+// El usuario (tabla de la librería, con un campo adicional) guarda su tenant activo
+model User {
+  // ... campos de la librería de autenticación
+  activeTenantId String?
+}
+```
+
+```typescript
+// src/tenant/memberships.service.ts
+@Injectable()
+export class MembershipsService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  // Pertenencia del usuario a su tenant activo, o null si no tiene uno válido
+  async findActive(userId: string) {
+    const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { activeTenantId: true } });
+    if (!user?.activeTenantId) return null;
+    return this.prisma.membership.findUnique({
+      where: { userId_tenantId: { userId, tenantId: user.activeTenantId } },
+      include: { tenant: true },
+    });
+  }
+
+  // Cambiar de tenant: solo a uno del que el usuario es miembro (POST /api/v1/me/tenant)
+  async switchTenant(userId: string, tenantId: string): Promise<void> {
+    const membership = await this.prisma.membership.findUnique({
+      where: { userId_tenantId: { userId, tenantId } },
+    });
+    if (!membership) {
+      throw new DomainException(ErrorCodes.AUTHZ_002, 'Tenant access denied', HttpStatus.FORBIDDEN);
+    }
+    await this.prisma.user.update({ where: { id: userId }, data: { activeTenantId: tenantId } });
+  }
+}
+```
+
+### TenantGuard
+
+```typescript
+// src/tenant/tenant.guard.ts
+import { CanActivate, ExecutionContext, HttpStatus, Injectable, SetMetadata } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
+import type { FastifyRequest } from 'fastify';
+import { IS_PUBLIC } from '@/common/decorators/public.decorator';
+import type { TenantRole } from '@/common/constants/permissions';
+import { DomainException } from '@/common/exceptions/domain.exception';
+import { ErrorCodes } from '@/common/constants/error-codes';
+import { MembershipsService } from './memberships.service';
+
+// Rutas autenticadas que no necesitan tenant (por ejemplo, elegir uno)
+export const NO_TENANT_KEY = 'noTenant';
+export const NoTenant = () => SetMetadata(NO_TENANT_KEY, true);
+
+@Injectable()
+export class TenantGuard implements CanActivate {
+  constructor(
+    private readonly reflector: Reflector,
+    private readonly memberships: MembershipsService,
+  ) {}
+
+  async canActivate(ctx: ExecutionContext): Promise<boolean> {
+    const targets = [ctx.getHandler(), ctx.getClass()];
+    if (
+      this.reflector.getAllAndOverride<boolean>(IS_PUBLIC, targets) ||
+      this.reflector.getAllAndOverride<boolean>(NO_TENANT_KEY, targets)
+    ) {
+      return true;
+    }
+
+    // SessionGuard ya corrió: request.user existe
+    const req = ctx.switchToHttp().getRequest<FastifyRequest>();
+    const membership = await this.memberships.findActive(req.user!.id);
+    if (!membership || !membership.tenant.isActive) {
+      throw new DomainException(ErrorCodes.AUTHZ_002, 'Tenant access denied', HttpStatus.FORBIDDEN);
+    }
+
+    req.tenant = { id: membership.tenantId, name: membership.tenant.name, role: membership.role as TenantRole };
+    return true;
+  }
+}
+```
+
+### Consultas filtradas por tenant
+
+```typescript
+// Toda consulta del producto filtra por tenantId; un recurso de otro tenant "no existe"
+async findById(id: string, tenantId: string): Promise<ItemResponseDto> {
+  const item = await this.prisma.item.findFirst({ where: { id, tenantId, deletedAt: null } });
+  if (!item) {
+    throw new DomainException(ErrorCodes.RESOURCE_001, 'Item not found', HttpStatus.NOT_FOUND);
+  }
+  return this.mapToResponseDto(item);
+}
+
+// Controller
+@Get(':id')
+@Auth('items:read')
+findOne(@Param('id', ParseUUIDPipe) id: string, @TenantId() tenantId: string) {
+  return this.itemsService.findById(id, tenantId);
+}
+```
+
+### Desvío: schema por tenant
+
+Aislamiento por schema de PostgreSQL (`SET search_path`) solo con ADR propio (por ejemplo, un requisito contractual
+de aislamiento físico). La pertenencia y el `TenantGuard` de arriba siguen igual; se agregan `TenantService` y
+`TenantInterceptor`.
 
 ### TenantService con Prisma
 
 ```typescript
-// src/tenant/tenant.service.ts
+// src/tenant/tenant.service.ts — solo con el desvío de schema por tenant (ADR)
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '@/prisma/prisma.service';
 
@@ -2296,90 +2360,36 @@ export class TenantService {
 ### TenantInterceptor
 
 ```typescript
-// src/tenant/tenant.interceptor.ts
-import {
-  BadRequestException,
-  CallHandler,
-  ExecutionContext,
-  Injectable,
-  NestInterceptor,
-} from '@nestjs/common';
-import { Reflector } from '@nestjs/core';
+// src/tenant/tenant.interceptor.ts — solo con el desvío de schema por tenant (ADR)
+import { CallHandler, ExecutionContext, Injectable, NestInterceptor } from '@nestjs/common';
+import type { FastifyRequest } from 'fastify';
 import { Observable } from 'rxjs';
 import { TenantService } from './tenant.service';
 
-export const NO_TENANT_KEY = 'noTenant';
-export const NoTenant = () => SetMetadata(NO_TENANT_KEY, true);
-
 @Injectable()
 export class TenantInterceptor implements NestInterceptor {
-  constructor(
-    private readonly reflector: Reflector,
-    private readonly tenantService: TenantService,
-  ) {}
+  constructor(private readonly tenantService: TenantService) {}
 
   async intercept(context: ExecutionContext, next: CallHandler): Promise<Observable<unknown>> {
-    const noTenant = this.reflector.getAllAndOverride<boolean>(NO_TENANT_KEY, [
-      context.getHandler(),
-      context.getClass(),
-    ]);
-    if (noTenant) return next.handle();
+    // El tenant lo resolvió TenantGuard; las rutas @Public() o @NoTenant() no lo tienen
+    const { tenant } = context.switchToHttp().getRequest<FastifyRequest>();
+    if (!tenant) return next.handle();
 
-    const request = context.switchToHttp().getRequest<{ tenantId?: string }>();
-    if (!request.tenantId) throw new BadRequestException('tenantId is required');
-
-    await this.tenantService.setSearchPath(request.tenantId);
+    await this.tenantService.setSearchPath(tenant.id);
     return next.handle();
-  }
-}
-```
-
-### TenantGuard
-
-```typescript
-// src/tenant/tenant.guard.ts
-import {
-  CanActivate,
-  ExecutionContext,
-  ForbiddenException,
-  Injectable,
-  NotFoundException,
-} from '@nestjs/common';
-import { Reflector } from '@nestjs/core';
-import { PrismaService } from '@/prisma/prisma.service';
-import { NO_TENANT_KEY } from './tenant.interceptor';
-
-@Injectable()
-export class TenantGuard implements CanActivate {
-  constructor(
-    private readonly reflector: Reflector,
-    private readonly prisma: PrismaService,
-  ) {}
-
-  async canActivate(context: ExecutionContext): Promise<boolean> {
-    const noTenant = this.reflector.getAllAndOverride<boolean>(NO_TENANT_KEY, [
-      context.getHandler(),
-      context.getClass(),
-    ]);
-    if (noTenant) return true;
-
-    const request = context.switchToHttp().getRequest<{ tenantId?: string }>();
-    if (!request.tenantId) throw new ForbiddenException('tenantId is required');
-
-    const org = await this.prisma.organization.findFirst({ where: { id: request.tenantId } });
-    if (!org) throw new NotFoundException('Tenant not found');
-    if (!org.isActive) throw new ForbiddenException('Tenant is inactive');
-
-    return true;
   }
 }
 ```
 
 > **Gotchas**
 >
-> - `TenantGuard` debe ejecutarse DESPUÉS del JWT guard (que inyecta `tenantId` en `request`).
-> - Siempre restablecer `search_path` a `public` — el pool comparte conexiones entre requests.
-> - Validar UUID antes de `$executeRawUnsafe` — previene SQL injection.
+> - `TenantGuard` corre DESPUÉS de `SessionGuard` (necesita `request.user`) y ANTES de `PermissionsGuard` (que usa
+>   el rol en el tenant activo).
+> - El tenant activo nunca sale de un header o del body sin verificar: se resuelve con la tabla de pertenencia.
+> - Toda consulta filtra por `tenantId`; un recurso de otro tenant responde `RESOURCE_001` (404), no `AUTHZ_*`.
+> - Pruebas de aislamiento: un usuario del tenant A no lee ni escribe datos del tenant B (ver `backend-stack.md`).
+> - Con el desvío de schema por tenant: restablecer `search_path` a `public` (el pool comparte conexiones) y validar
+>   el UUID antes de `$executeRawUnsafe` (previene SQL injection).
 
 ---
 
@@ -2502,54 +2512,40 @@ export class ItemsService {
 
 ## 20. Testing Patterns
 
-`[Base]`
+`[Base]` — Vitest con SWC + `vitest-mock-extended` + `supertest` (ver `backend-stack.md` §Pruebas y `testing-strategy.md`).
 
 ### Mock de PrismaService
 
 ```typescript
 // src/common/test/mock-prisma.ts
+import { mockDeep, type DeepMockProxy } from 'vitest-mock-extended';
 import { PrismaService } from '@/prisma/prisma.service';
 
-export type MockPrismaService = {
-  [K in keyof PrismaService]: jest.Mocked<PrismaService[K]>;
-};
+export type MockPrismaService = DeepMockProxy<PrismaService>;
 
-export const createMockPrismaService = (): MockPrismaService =>
-  ({
-    item: {
-      findFirst: jest.fn(),
-      findMany: jest.fn(),
-      create: jest.fn(),
-      update: jest.fn(),
-      count: jest.fn(),
-      delete: jest.fn(),
-    },
-    user: {
-      findFirst: jest.fn(),
-      findMany: jest.fn(),
-      create: jest.fn(),
-      update: jest.fn(),
-      count: jest.fn(),
-    },
-    $transaction: jest.fn((cb) => cb(createMockPrismaService())),
-  }) as unknown as MockPrismaService;
+export const createMockPrismaService = (): MockPrismaService => {
+  const mock = mockDeep<PrismaService>();
+  // $transaction interactivo: el callback recibe el mismo mock
+  mock.$transaction.mockImplementation((cb: (tx: MockPrismaService) => unknown) => cb(mock));
+  return mock;
+};
 ```
 
 ### Mock de ConfigService
 
 ```typescript
 export const createMockConfigService = () => ({
-  get: jest.fn((key: string, defaultValue?: unknown) => {
+  get: vi.fn((key: string, defaultValue?: unknown) => {
     const config: Record<string, unknown> = {
       'app.database.url': 'postgresql://localhost/test',
-      'app.jwt.issuer': 'https://auth.example.com',
+      'app.auth.baseUrl': 'http://localhost:3000',
       'app.redis.host': 'localhost',
     };
     return config[key] ?? defaultValue;
   }),
-  getOrThrow: jest.fn((key: string) => {
+  getOrThrow: vi.fn((key: string) => {
     const config: Record<string, unknown> = {
-      'app.jwt.publicKey': 'test-public-key',
+      'app.auth.secret': 'test-secret-at-least-32-characters-long',
     };
     if (!(key in config)) throw new Error(`Config key ${key} not found`);
     return config[key];
@@ -2568,7 +2564,7 @@ export function createItemDto(overrides: Partial<CreateItemDto> = {}): CreateIte
   return {
     name: faker.commerce.productName(),
     email: faker.internet.email(),
-    status: ItemStatus.ACTIVE,
+    status: 'active',
     ...overrides,
   };
 }
@@ -2578,7 +2574,7 @@ export function itemEntity(overrides: Partial<PrismaItem> = {}): PrismaItem {
     id: faker.string.uuid(),
     name: faker.commerce.productName(),
     email: faker.internet.email(),
-    status: ItemStatus.ACTIVE,
+    status: 'active',
     deletedAt: null,
     createdAt: new Date(),
     updatedAt: new Date(),
@@ -2592,16 +2588,15 @@ export function itemEntity(overrides: Partial<PrismaItem> = {}): PrismaItem {
 ```typescript
 // src/modules/items/__tests__/items.service.spec.ts
 import { Test, TestingModule } from '@nestjs/testing';
-import { HttpStatus } from '@nestjs/common';
 import { ItemsService } from '../items.service';
 import { PrismaService } from '@/prisma/prisma.service';
-import { createMockPrismaService } from '@/common/test/mock-prisma';
+import { createMockPrismaService, type MockPrismaService } from '@/common/test/mock-prisma';
 import { ErrorCodes } from '@/common/constants/error-codes';
-import { itemEntity, createItemDto } from './items.factory';
+import { itemEntity } from './items.factory';
 
 describe('ItemsService', () => {
   let service: ItemsService;
-  let mockPrisma: ReturnType<typeof createMockPrismaService>;
+  let mockPrisma: MockPrismaService;
 
   beforeEach(async () => {
     mockPrisma = createMockPrismaService();
@@ -2611,7 +2606,7 @@ describe('ItemsService', () => {
     service = module.get<ItemsService>(ItemsService);
   });
 
-  afterEach(() => jest.clearAllMocks());
+  afterEach(() => vi.clearAllMocks());
 
   describe('findById', () => {
     it('should return item DTO when found', async () => {
@@ -2627,11 +2622,11 @@ describe('ItemsService', () => {
       });
     });
 
-    it('should throw ITEM_001 when not found', async () => {
+    it('should throw RESOURCE_001 when not found', async () => {
       mockPrisma.item.findFirst.mockResolvedValue(null);
 
       await expect(service.findById('non-existent')).rejects.toMatchObject({
-        code: ErrorCodes.ITEM_001,
+        code: ErrorCodes.RESOURCE_001,
       });
     });
   });
@@ -2641,33 +2636,59 @@ describe('ItemsService', () => {
 ### E2E test con Supertest
 
 ```typescript
+// test/helpers/auth.ts — inicia sesión con la librería y devuelve la cookie de sesión
+export async function signInTestUser(app: NestFastifyApplication): Promise<string> {
+  const res = await request(app.getHttpServer())
+    .post('/api/auth/sign-in/email')
+    .send({ email: TEST_USER.email, password: TEST_USER.password })
+    .expect(200);
+  // Solo name=value de cada cookie, sin los atributos
+  return (res.get('set-cookie') ?? []).map((cookie) => cookie.split(';')[0]).join('; ');
+}
+```
+
+```typescript
 // test/items.e2e-spec.ts
-import { INestApplication, ValidationPipe } from '@nestjs/common';
-import { Test, TestingModule } from '@nestjs/testing';
-import * as request from 'supertest';
+import { HttpAdapterHost } from '@nestjs/core';
+import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
+import { Test } from '@nestjs/testing';
+import request from 'supertest';
 import { AppModule } from '@/app.module';
+import { mountAuthHandler } from '@/auth/auth.handler';
+import { AllExceptionsFilter } from '@/common/filters/all-exceptions.filter';
+import { ErrorCodes } from '@/common/constants/error-codes';
+import { signInTestUser } from './helpers/auth';
 
 describe('ItemsController (e2e)', () => {
-  let app: INestApplication;
-  let authToken: string;
+  let app: NestFastifyApplication;
+  let sessionCookie: string;
 
   beforeAll(async () => {
-    const module: TestingModule = await Test.createTestingModule({
-      imports: [AppModule],
-    }).compile();
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
 
-    app = module.createNestApplication();
-    app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
+    // Mismo adapter y misma configuración que main.ts (§21). El pipe de validación es APP_PIPE: viene con AppModule.
+    app = moduleRef.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
+    app.setGlobalPrefix('api', { exclude: ['/'] });
+    app.useGlobalFilters(new AllExceptionsFilter(app.get(HttpAdapterHost)));
+    mountAuthHandler(app);
     await app.init();
-    authToken = await getTestAuthToken(app);
+    await app.getHttpAdapter().getInstance().ready();
+
+    sessionCookie = await signInTestUser(app);
   });
 
   afterAll(() => app.close());
 
-  it('GET /v1/items → 200 + paginación', async () => {
+  it('GET /api/v1/items → 401 AUTH_001 sin sesión', async () => {
+    const { body } = await request(app.getHttpServer()).get('/api/v1/items').expect(401);
+
+    expect(body.error.code).toBe(ErrorCodes.AUTH_001);
+  });
+
+  it('GET /api/v1/items → 200 + paginación', async () => {
     const { body } = await request(app.getHttpServer())
-      .get('/v1/items')
-      .set('Authorization', `Bearer ${authToken}`)
+      .get('/api/v1/items')
+      .set('Cookie', sessionCookie)
       .expect(200);
 
     expect(body.data).toBeInstanceOf(Array);
@@ -2679,14 +2700,15 @@ describe('ItemsController (e2e)', () => {
     });
   });
 
-  it('POST /v1/items → 400 si body inválido', async () => {
+  it('POST /api/v1/items → 422 VAL_001 si el body es inválido', async () => {
     const { body } = await request(app.getHttpServer())
-      .post('/v1/items')
-      .set('Authorization', `Bearer ${authToken}`)
+      .post('/api/v1/items')
+      .set('Cookie', sessionCookie)
       .send({ name: '' })
       .expect(422);
 
     expect(body.error.code).toBe(ErrorCodes.VAL_001);
+    expect(body.error.details.fields).toContainEqual(expect.objectContaining({ field: 'name' }));
   });
 });
 ```
@@ -2694,27 +2716,33 @@ describe('ItemsController (e2e)', () => {
 ### Tests de tiempo determinístico
 
 ```typescript
-describe('token expiration', () => {
+describe('isOverdue', () => {
   beforeEach(() => {
-    jest.useFakeTimers();
-    jest.setSystemTime(new Date('2026-01-01T12:00:00Z'));
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T12:00:00Z'));
   });
-  afterEach(() => jest.useRealTimers());
+  afterEach(() => vi.useRealTimers());
 
-  it('should detect expired token after TTL', () => {
-    jest.advanceTimersByTime(901 * 1000); // 15 min + 1 seg
-    expect(service.isTokenExpired(token)).toBe(true);
+  it('should mark the invoice overdue one second after the due date', () => {
+    const invoice = invoiceEntity({ dueAt: new Date('2026-01-01T12:15:00Z') });
+    vi.advanceTimersByTime(901 * 1000); // 15 min + 1 seg
+    expect(service.isOverdue(invoice)).toBe(true);
   });
 });
 ```
 
 > **Gotchas**
 >
-> - `$transaction` mock: `jest.fn((cb) => cb(mockPrisma))` — simula que el callback recibe el mismo mock.
-> - `expect.objectContaining({ code: 'ITEM_001' })` para testear `DomainException`.
+> - `vi` y los matchers vienen de Vitest (`globals: true` en `vitest.config.ts`); Vitest necesita el plugin de SWC
+>   para la metadata de decoradores de NestJS (ver `backend-stack.md` §Pruebas).
+> - `mockDeep<PrismaService>()` tipa cada modelo y método; `$transaction` devuelve el mismo mock al callback.
+> - `expect.objectContaining({ code: 'RESOURCE_001' })` para testear `DomainException`.
 > - Factories con `overrides` — evita hardcodear valores.
+> - E2E: misma configuración que `main.ts` (adapter de Fastify, prefijo, filtro, handler de auth) y sesión real de la
+>   librería por cookie; nunca un token armado a mano.
 > - E2E tests deben limpiar la DB entre suites para ser determinísticos.
-> - `jest.useFakeTimers()` en `beforeEach` + `jest.useRealTimers()` en `afterEach` — nunca dejar fake timers activos.
+> - `vi.useFakeTimers()` en `beforeEach` + `vi.useRealTimers()` en `afterEach` — nunca dejar fake timers activos.
+> - Umbrales de cobertura en `vitest.config.ts` (`test.coverage.thresholds`); los valores, en `testing-strategy.md`.
 
 ---
 
@@ -2724,17 +2752,15 @@ describe('token expiration', () => {
 
 ```typescript
 // src/main.ts
-import { Logger, ValidationPipe } from '@nestjs/common';
+import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { FastifyAdapter, NestFastifyApplication } from '@nestjs/platform-fastify';
 import { HttpAdapterHost } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module';
+import { mountAuthHandler } from './auth/auth.handler';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 import { RequestLoggingInterceptor } from './common/interceptors/request-logging.interceptor';
-import { DomainException } from './common/exceptions/domain.exception';
-import { ErrorCodes } from './common/constants/error-codes';
-import { HttpStatus } from '@nestjs/common';
 
 let isShuttingDown = false;
 
@@ -2747,52 +2773,49 @@ async function bootstrap() {
   // CRÍTICO para K8s/Docker: cierra limpiamente DB, Redis, BullMQ workers
   app.enableShutdownHooks();
 
-  // Middleware de shutdown: rechazar nuevos requests durante el cierre
-  app.use((_req: unknown, res: any, next: () => void) => {
+  // Hook de shutdown (Fastify): rechazar nuevos requests durante el cierre con SYS_002 (error-catalog.md)
+  app.getHttpAdapter().getInstance().addHook('onRequest', async (_request, reply) => {
     if (isShuttingDown) {
-      res.status(503).json({ message: 'Service is shutting down', code: 'SERVICE_UNAVAILABLE' });
-      return;
+      return reply
+        .code(503)
+        .header('Retry-After', '30')
+        .send({ error: { code: 'SYS_002', message: 'Service temporarily unavailable', statusCode: 503 } });
     }
-    next();
   });
 
   process.on('SIGTERM', () => {
     isShuttingDown = true;
   });
 
-  // 1. CORS
-  const corsOrigins = process.env.CORS_ORIGINS?.split(',').map((o) => o.trim()) ?? [
-    'http://localhost:3000',
-  ];
+  // 1. CORS — la misma lista que los orígenes confiables de la librería de auth (backend-stack.md §CORS)
   app.enableCors({
-    origin: corsOrigins,
-    methods: 'GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS',
-    credentials: true,
-    allowedHeaders: ['Content-Type', 'Authorization', 'x-request-id', 'x-idempotency-key'],
+    origin: process.env.CORS_ORIGINS?.split(',').map((o) => o.trim()) ?? [],
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'X-Request-ID'],
+    credentials: true, // necesario para la cookie de sesión
+    maxAge: 86400,
   });
 
-  // 2. Helmet
+  // 2. Helmet — la API no sirve HTML: el CSP va en el frontend (backend-stack.md §Seguridad HTTP)
   await app.register(import('@fastify/helmet'), {
-    contentSecurityPolicy: {
-      directives: {
-        defaultSrc: ["'self'"],
-        styleSrc: ["'self'", "'unsafe-inline'"],
-        scriptSrc: ["'self'", "'unsafe-inline'"],
-        imgSrc: ["'self'", 'data:', 'https:'],
-      },
-    },
-    crossOriginEmbedderPolicy: false,
+    contentSecurityPolicy: false,
+    hsts: { maxAge: 31536000, includeSubDomains: true },
+    frameguard: { action: 'deny' },
+    noSniff: true,
   });
 
-  // 3. Global prefix (excluye raíz para health checks sin prefijo)
+  // 3. Handler de la librería de autenticación en /api/auth/* (§6), fuera de guards, pipes e interceptors
+  mountAuthHandler(app);
+
+  // 4. Global prefix (excluye raíz para health checks sin prefijo)
   app.setGlobalPrefix('api', { exclude: ['/'] });
 
-  // 4. Swagger (solo fuera de producción)
+  // 5. Swagger (solo fuera de producción)
   if (process.env.NODE_ENV !== 'production') {
     const config = new DocumentBuilder()
       .setTitle('My API')
-      .setVersion(process.env.npm_package_version ?? '1.0.0')
-      .addBearerAuth({ type: 'http', scheme: 'bearer', bearerFormat: 'JWT' }, 'JWT')
+      .setVersion(process.env.npm_package_version ?? 'dev')
+      .addCookieAuth('better-auth.session_token') // nombre de la cookie de sesión de la librería
       .build();
     const document = SwaggerModule.createDocument(app, config);
     SwaggerModule.setup('api/docs', app, document, {
@@ -2800,25 +2823,7 @@ async function bootstrap() {
     });
   }
 
-  // 5. ValidationPipe global
-  app.useGlobalPipes(
-    new ValidationPipe({
-      whitelist: true,
-      forbidNonWhitelisted: true,
-      transform: true,
-      transformOptions: { enableImplicitConversion: true },
-      disableErrorMessages: process.env.NODE_ENV === 'production',
-      exceptionFactory: (errors) => {
-        const messages = errors.flatMap((err) => Object.values(err.constraints ?? {}));
-        throw new DomainException(
-          ErrorCodes.VAL_001,
-          messages.join('; '),
-          HttpStatus.UNPROCESSABLE_ENTITY,
-          { fields: errors.map((e) => e.property) },
-        );
-      },
-    }),
-  );
+  // La validación no se registra acá: AppValidationPipe es APP_PIPE en AppModule (§2)
 
   // 6. Interceptors globales SIN DI (los que tienen DI van en app.module.ts con APP_INTERCEPTOR)
   app.useGlobalInterceptors(new RequestLoggingInterceptor());
@@ -2845,7 +2850,9 @@ bootstrap().catch((err: unknown) => {
 > - `enableShutdownHooks()` — obligatorio para deployments en contenedores.
 > - Guards, filters e interceptors con DI → `APP_GUARD`/`APP_FILTER`/`APP_INTERCEPTOR` en `AppModule`, no en `main.ts`.
 > - Con Fastify: usar `@fastify/helmet` en lugar de `helmet` npm package.
-> - Orden importa: CORS → Helmet → prefix → Swagger → ValidationPipe → interceptors → filter.
+> - Orden importa: CORS → Helmet → handler de auth → prefix → Swagger → interceptors → filter.
+> - La validación (`AppValidationPipe`) y los guards van en `AppModule` como `APP_PIPE` / `APP_GUARD`, no en `main.ts`.
+> - Sin header `Authorization` en CORS: la sesión viaja en la cookie (`credentials: true`).
 > - `0.0.0.0` como host — obligatorio en contenedores (no solo `localhost`).
 
 ---
@@ -2900,9 +2907,14 @@ export class ItemsController {
     example: {
       error: {
         code: 'VAL_001',
-        message: 'name must not be empty; email must be an email',
+        message: 'Validation failed',
         statusCode: 422,
-        details: { fields: ['name', 'email'] },
+        details: {
+          fields: [
+            { field: 'name', message: 'Too small: expected string to have >=2 characters' },
+            { field: 'email', message: 'Invalid email address' },
+          ],
+        },
         timestamp: '2026-01-01T00:00:00.000Z',
         requestId: '550e8400-...',
         path: '/api/v1/items',
@@ -2915,7 +2927,7 @@ export class ItemsController {
   description: 'Item not found',
   schema: {
     example: {
-      error: { code: 'ITEM_001', message: 'Item not found', statusCode: 404, details: null,
+      error: { code: 'RESOURCE_001', message: 'Item not found', statusCode: 404, details: null,
         timestamp: '2026-01-01T00:00:00.000Z', requestId: '...', path: '/api/v1/items/id' },
     },
   },
@@ -2932,7 +2944,8 @@ findOne(@Param('id', ParseUUIDPipe) id: string) { ... }
 
 - [ ] `src/common/` con guards, filters, interceptors, decorators, exceptions, utils, services, dto
 - [ ] `src/prisma/` con `PrismaService` wrapper (`@Global`, no `extends PrismaClient`)
-- [ ] `src/config/` con `registerAs` + Joi validation schema
+- [ ] `src/config/` con `registerAs` + `env.schema.ts` (Zod)
+- [ ] `src/auth/` con la instancia de la librería, el handler y `MeController`; `src/tenant/` con `TenantGuard`
 - [ ] `src/health/` con liveness + readiness + `PrismaHealthIndicator`
 - [ ] `CommonModule` marcado `@Global()`, exporta `PinoLoggerService` y `RequestContextService`
 
@@ -2942,27 +2955,29 @@ findOne(@Param('id', ParseUUIDPipe) id: string) { ... }
 - [ ] `@SkipResponseTransform()` decorator
 - [ ] `DomainException` con code + message + status + details
 - [ ] `AllExceptionsFilter` con `HttpAdapterHost` registrado en `main.ts`
-- [ ] `ErrorCodes` con patrón `DOMINIO_NNN`
+- [ ] `ErrorCodes` con patrón `DOMINIO_NNN`, alineados con `error-catalog.md`
+- [ ] `AllExceptionsFilter` traduce `ZodValidationException` a `422` `VAL_001` con `details.fields` (sin valores)
 - [ ] `PaginationMetaDto` con `hasNextPage` / `hasPreviousPage`
 - [ ] `PaginatedResponseDto.create()` + `.empty()` + `.map()`
 
 ### Autenticación
 
-- [ ] `JwtAuthGuard` registrado como `APP_GUARD` (con diferenciación de errores)
-- [ ] `RolesGuard` registrado como `APP_GUARD` (jerarquía numérica)
+- [ ] Librería de autenticación (hoy Better Auth) con adapter de Prisma, handler montado en `/api/auth/*`
+- [ ] `SessionGuard` → `TenantGuard` → `PermissionsGuard` → `CustomThrottlerGuard` como `APP_GUARD`, en ese orden
+- [ ] Tabla de pertenencia (usuario, tenant, rol) + `ROLE_PERMISSIONS` en `permissions.ts`
 - [ ] `@Public()` para rutas sin auth
-- [ ] `@Roles()` decorator
-- [ ] `@Auth()` decorador compuesto
-- [ ] `@CurrentUser()` con field projection
-- [ ] `JwtStrategy` con soporte RS256
+- [ ] `@RequirePermission()` + `@Auth()` decorador compuesto
+- [ ] `@CurrentUser()` con field projection + `@CurrentTenant()` / `@TenantId()`
+- [ ] `GET /api/v1/me` → `{ user, tenant, permissions }`
+- [ ] Pruebas: sin sesión → `401` `AUTH_001`; sin permiso → `403` `AUTHZ_001`; aislamiento entre tenants
 
 ### Validación
 
-- [ ] `ValidationPipe` con `whitelist`, `forbidNonWhitelisted`, `transform`, `disableErrorMessages` en prod
-- [ ] `exceptionFactory` que lanza `DomainException` con `VAL_001`
+- [ ] `AppValidationPipe` (`ZodValidationPipe`) como `APP_PIPE` + `ZodSerializerInterceptor`
+- [ ] Esquemas Zod en `packages/schemas` (monorepo) y DTOs con `createZodDto`
+- [ ] `z.strictObject` en las entradas; `z.coerce.number()` / `z.stringbool()` en query params
 - [ ] `ParseUUIDPipe` en todos los `:id` params
-- [ ] `@ParseBoolean()` para booleans en query params
-- [ ] `IsSafeString` validator disponible
+- [ ] Reglas reutilizables (`safeString`, `phoneE164`) en el paquete de esquemas
 
 ### Observabilidad
 
@@ -2976,18 +2991,18 @@ findOne(@Param('id', ParseUUIDPipe) id: string) { ... }
 ### Seguridad
 
 - [ ] Helmet (con `@fastify/helmet` si Fastify)
-- [ ] CORS con origins desde env var
+- [ ] CORS con origins desde env var, `credentials: true`; la misma lista que los orígenes confiables de la librería
 - [ ] `ThrottlerModule` con Redis store
 - [ ] `CustomThrottlerGuard` que lanza `DomainException`
 - [ ] `@SkipThrottle()` en health controller
 - [ ] `sanitizeData()` utility
-- [ ] HttpOnly cookie utils para refresh tokens
+- [ ] Cookie de sesión de la librería (`httpOnly` + `Secure` + `SameSite`); parches de la librería en 7 días
 
 ### Configuración
 
 - [ ] `registerAs('app', ...)` con `AppConfig` type exportado
-- [ ] Joi validation schema con todos los campos requeridos
-- [ ] `abortEarly: true` en `validationOptions`
+- [ ] `envSchema` (Zod) con todos los campos requeridos, incluidos `AUTH_SECRET` y `AUTH_BASE_URL`
+- [ ] `validate: (config) => envSchema.parse(config)` en `ConfigModule.forRoot`
 - [ ] `.env.example` con todas las variables
 
 ### Testing
@@ -2995,7 +3010,8 @@ findOne(@Param('id', ParseUUIDPipe) id: string) { ... }
 - [ ] `createMockPrismaService()` helper
 - [ ] `createMockConfigService()` helper
 - [ ] Factories con `@faker-js/faker` + `overrides` pattern
-- [ ] `coverageThreshold: { global: { lines: 70 } }` en jest.config
+- [ ] Vitest con `unplugin-swc` + `vitest-mock-extended`; umbrales en `test.coverage.thresholds` de `vitest.config.ts`
+- [ ] E2E con adapter de Fastify y cookie de sesión real
 - [ ] Estructura `describe > describe > it` con AAA comments
 
 ### Bootstrap
@@ -3003,7 +3019,7 @@ findOne(@Param('id', ParseUUIDPipe) id: string) { ... }
 - [ ] `enableShutdownHooks()`
 - [ ] Graceful shutdown con `isShuttingDown` flag + SIGTERM handler
 - [ ] Swagger deshabilitado en producción
-- [ ] `disableErrorMessages: NODE_ENV === 'production'`
+- [ ] Handler de la librería de autenticación montado antes de `listen()`
 - [ ] Host `0.0.0.0` en `app.listen()`
 
 ---
@@ -3191,21 +3207,22 @@ await this.mailer.sendMail({ to, subject: '...', html });
 
 ```typescript
 // notifications/notifications.controller.ts
-import { Controller, Get, Sse, MessageEvent, Param, UseGuards } from '@nestjs/common';
+import { Controller, Get, Sse, MessageEvent } from '@nestjs/common';
 import { Observable } from 'rxjs';
 import { NotificationsService } from './notifications.service';
-import { JwtAuthGuard } from '@/auth/guards/jwt-auth.guard';
-import { CurrentUser } from '@/auth/decorators/current-user.decorator';
+import type { SessionUser } from '@/auth/auth';
+import { CurrentUser } from '@/common/decorators/current-user.decorator';
 
-@Controller('notifications')
-@UseGuards(JwtAuthGuard)
+// SSE es HTTP: el SessionGuard global valida la cookie de sesión como en cualquier ruta.
+// El frontend abre el stream con `new EventSource(url, { withCredentials: true })`; nunca un token en la URL.
+@Controller('v1/notifications')
 export class NotificationsController {
   constructor(private readonly notificationsService: NotificationsService) {}
 
   @Get('stream')
   @Sse()
-  stream(@CurrentUser() user: JwtPayload): Observable<MessageEvent> {
-    return this.notificationsService.getStream(user.sub);
+  stream(@CurrentUser() user: SessionUser): Observable<MessageEvent> {
+    return this.notificationsService.getStream(user.id);
   }
 }
 ```
@@ -3318,35 +3335,40 @@ import {
   OnGatewayDisconnect,
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
-import { UseGuards } from '@nestjs/common';
-import { WsJwtGuard } from '@/auth/guards/ws-jwt.guard';
+import { Inject } from '@nestjs/common';
+import { fromNodeHeaders } from 'better-auth/node';
+import { AUTH, type Auth } from '@/auth/auth';
 
 @WebSocketGateway({
-  cors: { origin: process.env.FRONTEND_URL, credentials: true },
+  cors: { origin: process.env.CORS_ORIGINS?.split(','), credentials: true },
   namespace: '/ws',
 })
 export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
   @WebSocketServer()
   server: Server;
 
+  constructor(
+    @Inject(AUTH) private readonly auth: Auth,
+    private readonly chatService: ChatService,
+  ) {}
+
   async handleConnection(client: Socket) {
-    const token = client.handshake.auth.token;
-    // Validar JWT y asociar usuario al socket
-    try {
-      const payload = await this.jwtService.verifyAsync(token);
-      client.data.userId = payload.sub;
-      await client.join(`user:${payload.sub}`); // Room personal
-    } catch {
+    // La cookie de sesión viaja en el handshake (withCredentials en el cliente); nunca un token en el handshake ni en la URL
+    const session = await this.auth.api.getSession({ headers: fromNodeHeaders(client.handshake.headers) });
+    if (!session) {
       client.disconnect();
+      return;
     }
+    client.data.userId = session.user.id;
+    await client.join(`user:${session.user.id}`); // Room personal
   }
 
   handleDisconnect(client: Socket) {
     console.log(`Client disconnected: ${client.id}`);
   }
 
+  // La sesión se verificó al conectar: los mensajes usan client.data.userId
   @SubscribeMessage('message')
-  @UseGuards(WsJwtGuard)
   async handleMessage(
     @ConnectedSocket() client: Socket,
     @MessageBody() data: { roomId: string; content: string },
@@ -3378,21 +3400,25 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
 ## 26. RBAC Granular: Autorización a nivel de recurso [Tier 2]
 
-> El RBAC jerárquico (ROOT > OWNER > ADMIN > USER) controla el acceso a rutas.
-> La autorización a nivel de recurso controla si un usuario puede operar sobre un recurso específico.
-> Corresponde al error `AUTHZ_002` del error catalog.
+> Los permisos por ruta (`@RequirePermission()`, §6) dicen **qué acción** puede hacer el rol del usuario en el tenant
+> activo. La autorización a nivel de recurso dice si puede operar sobre **este** recurso (por ejemplo, solo sobre
+> sus propias órdenes). No hay jerarquía de roles: cada rol lista sus permisos en `permissions.ts`.
+> Falta de permiso → `AUTHZ_001`; recurso de otro tenant → `RESOURCE_001` (ver `error-catalog.md` §4 y §6).
 
 ### El problema
 
 ```typescript
-// ❌ MAL: cualquier usuario autenticado puede ver/editar órdenes de otros usuarios
+// ❌ MAL: cualquier usuario autenticado puede ver/editar órdenes de otros usuarios (y de otros tenants)
 @Get(':id')
 async getOrder(@Param('id') id: string) {
-  return this.ordersService.findById(id); // ¿Quién verifica que es la orden DEL usuario?
+  return this.ordersService.findById(id); // ¿Quién verifica el tenant y que es la orden DEL usuario?
 }
 ```
 
 ### Patrón: Policy Guard + Ownership Service
+
+**Desvío (con ADR):** un motor de políticas (CASL, Casbin) solo cuando las reglas superan lo que resuelven los
+permisos por rol más el ownership check del servicio (abajo). La forma general es un guard que evalúa políticas:
 
 ```typescript
 // common/policies/policies.types.ts
@@ -3409,9 +3435,12 @@ export interface PolicyHandler {
 
 ```typescript
 // common/guards/policies.guard.ts
-import { CanActivate, ExecutionContext, Injectable, ForbiddenException } from '@nestjs/common';
+import { CanActivate, ExecutionContext, HttpStatus, Injectable, SetMetadata } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
+import type { FastifyRequest } from 'fastify';
 import { AbilityFactory } from '../abilities/ability.factory';
+import { DomainException } from '@/common/exceptions/domain.exception';
+import { ErrorCodes } from '@/common/constants/error-codes';
 
 export const CHECK_POLICIES_KEY = 'check_policies';
 export const CheckPolicies = (...handlers: PolicyHandler[]) =>
@@ -3432,11 +3461,14 @@ export class PoliciesGuard implements CanActivate {
 
     if (!handlers || handlers.length === 0) return true;
 
-    const request = context.switchToHttp().getRequest();
-    const ability = await this.abilityFactory.createForUser(request.user);
+    // La habilidad se arma con el usuario de la sesión y su rol en el tenant activo
+    const { user, tenant } = context.switchToHttp().getRequest<FastifyRequest>();
+    const ability = await this.abilityFactory.createFor(user!, tenant!);
 
     const allowed = handlers.every((handler) => handler.handle(ability));
-    if (!allowed) throw new ForbiddenException('AUTHZ_002');
+    if (!allowed) {
+      throw new DomainException(ErrorCodes.AUTHZ_001, 'Insufficient permissions', HttpStatus.FORBIDDEN);
+    }
 
     return true;
   }
@@ -3448,7 +3480,7 @@ export class PoliciesGuard implements CanActivate {
 import { PolicyHandler, PolicyAbility } from '@common/policies/policies.types';
 import { Order } from '../domain/order.entity';
 
-// Política: solo el owner o un admin puede ver la orden
+// Política: solo el dueño o un rol con permiso de gestión puede ver la orden
 export class ReadOrderPolicy implements PolicyHandler {
   constructor(private readonly order: Order, private readonly userId: string) {}
 
@@ -3466,55 +3498,34 @@ export class UpdateOrderPolicy implements PolicyHandler {
 }
 ```
 
-```typescript
-// modules/orders/orders.controller.ts
-@Get(':id')
-@UseGuards(JwtAuthGuard)
-async getOrder(
-  @Param('id') id: string,
-  @CurrentUser() user: JwtPayload,
-) {
-  const order = await this.ordersService.findById(id);
-  
-  // Verificar ownership manualmente en el service/controller
-  if (order.userId !== user.sub && user.role !== 'ADMIN') {
-    throw new ForbiddenException('AUTHZ_002');
-  }
-  
-  return order;
-}
-```
-
 ### Patrón simple: Ownership Checks en Service (recomendado para la mayoría de los casos)
 
-Para proyectos sin CASL/Casbin, el ownership check directo en el service es más simple y suficiente:
+Por defecto, sin CASL/Casbin: el servicio filtra por tenant y verifica el ownership con los permisos del rol:
 
 ```typescript
 // modules/orders/orders.service.ts
 @Injectable()
 export class OrdersService {
-  async findByIdForUser(id: string, userId: string, userRole: string): Promise<Order> {
-    const order = await this.prisma.order.findUnique({ where: { id } });
-    
+  async findByIdForUser(id: string, user: SessionUser, tenant: ActiveTenant): Promise<Order> {
+    // Filtrar por tenant: una orden de otro tenant "no existe"
+    const order = await this.prisma.order.findFirst({ where: { id, tenantId: tenant.id } });
     if (!order) {
-      throw new NotFoundException('RESOURCE_001');
+      throw new DomainException(ErrorCodes.RESOURCE_001, 'Order not found', HttpStatus.NOT_FOUND);
     }
-    
-    // Solo el owner o admins pueden ver la orden
-    const isOwner = order.userId === userId;
-    const isAdmin = ['ADMIN', 'ROOT'].includes(userRole);
-    
-    if (!isOwner && !isAdmin) {
-      throw new ForbiddenException('AUTHZ_002');
+
+    // El dueño de la orden, o un rol con permiso para gestionar todas las órdenes del tenant
+    const isOwner = order.userId === user.id;
+    if (!isOwner && !hasPermission(tenant.role, 'orders:manage')) {
+      throw new DomainException(ErrorCodes.AUTHZ_001, 'Insufficient permissions', HttpStatus.FORBIDDEN);
     }
-    
+
     return order;
   }
 
-  async updateForUser(id: string, dto: UpdateOrderDto, userId: string): Promise<Order> {
-    // Primero verificar ownership
-    await this.findByIdForUser(id, userId, 'USER'); // fuerza verificación de ownership
-    
+  async updateForUser(id: string, dto: UpdateOrderDto, user: SessionUser, tenant: ActiveTenant): Promise<Order> {
+    // Primero verificar tenant y ownership
+    await this.findByIdForUser(id, user, tenant);
+
     return this.prisma.order.update({
       where: { id },
       data: dto,
@@ -3524,15 +3535,21 @@ export class OrdersService {
 ```
 
 ```typescript
-// Controller limpio — la lógica de auth está en el service
+// Controller limpio — el permiso de ruta en @Auth(), el ownership en el service
 @Get(':id')
-@UseGuards(JwtAuthGuard)
-async getOrder(@Param('id') id: string, @CurrentUser() user: JwtPayload) {
-  return this.ordersService.findByIdForUser(id, user.sub, user.role);
+@Auth('orders:read')
+async getOrder(
+  @Param('id', ParseUUIDPipe) id: string,
+  @CurrentUser() user: SessionUser,
+  @CurrentTenant() tenant: ActiveTenant,
+) {
+  return this.ordersService.findByIdForUser(id, user, tenant);
 }
 ```
 
-> 📌 **Cuándo usar CASL/Casbin**: Si las reglas de autorización son complejas (más de 5-6 combinaciones de rol+acción+recurso), CASL es la solución estructurada. Para la mayoría de admin/SaaS con 2-3 roles simples, el ownership check directo es más mantenible.
+> 📌 **Cuándo usar CASL/Casbin**: solo con ADR, cuando las reglas son complejas (más de 5-6 combinaciones de
+> rol+acción+recurso, o condiciones por atributos del recurso). Para la mayoría de los productos, permisos por rol +
+> ownership check en el servicio es más mantenible.
 
 ---
 
@@ -3548,9 +3565,20 @@ async getOrder(@Param('id') id: string, @CurrentUser() user: JwtPayload) {
 // prisma/seed.ts
 import { PrismaClient } from '@prisma/client';
 import { faker } from '@faker-js/faker';
-import * as argon2 from 'argon2';
+import { createAuth } from '../src/auth/auth';
 
 const prisma = new PrismaClient();
+// Los usuarios se crean con la librería de autenticación: ella guarda el hash de la contraseña (nunca a mano)
+const auth = createAuth(prisma, {
+  secret: process.env.AUTH_SECRET!,
+  baseUrl: process.env.AUTH_BASE_URL!,
+  corsOrigins: [],
+});
+
+async function createUser(email: string, name: string) {
+  const { user } = await auth.api.signUpEmail({ body: { email, name, password: 'password123' } });
+  return prisma.user.update({ where: { id: user.id }, data: { emailVerified: true } });
+}
 
 async function main() {
   console.log('🌱 Seeding database...');
@@ -3558,40 +3586,37 @@ async function main() {
   // Limpiar en orden correcto (respetar foreign keys)
   await prisma.order.deleteMany();
   await prisma.product.deleteMany();
-  await prisma.user.deleteMany();
+  await prisma.membership.deleteMany();
+  await prisma.tenant.deleteMany();
+  await prisma.user.deleteMany(); // sesiones y cuentas de la librería caen en cascada
 
-  // Crear usuarios
-  const passwordHash = await argon2.hash('password123');
+  // Crear un tenant y sus usuarios; el rol vive en la tabla de pertenencia (§18), no en el usuario
+  const tenant = await prisma.tenant.create({ data: { name: 'Demo' } });
 
-  const adminUser = await prisma.user.create({
-    data: {
-      email: 'admin@example.com',
-      name: 'Admin User',
-      password: passwordHash,
-      role: 'ADMIN',
-    },
+  const adminUser = await createUser('admin@example.com', 'Admin User');
+  const regularUsers = [];
+  for (let i = 0; i < 10; i++) {
+    regularUsers.push(await createUser(faker.internet.email(), faker.person.fullName()));
+  }
+
+  const allMembers = [adminUser, ...regularUsers];
+  await prisma.membership.createMany({
+    data: allMembers.map((u) => ({
+      userId: u.id,
+      tenantId: tenant.id,
+      role: u.id === adminUser.id ? 'owner' : 'member',
+    })),
   });
+  await prisma.user.updateMany({ data: { activeTenantId: tenant.id } });
 
-  const regularUsers = await Promise.all(
-    Array.from({ length: 10 }, () =>
-      prisma.user.create({
-        data: {
-          email: faker.internet.email(),
-          name: faker.person.fullName(),
-          password: passwordHash,
-          role: 'USER',
-        },
-      }),
-    ),
-  );
-
-  console.log(`✅ Created ${regularUsers.length + 1} users`);
+  console.log(`✅ Created ${allMembers.length} users in tenant ${tenant.name}`);
 
   // Crear productos
   const products = await Promise.all(
     Array.from({ length: 20 }, () =>
       prisma.product.create({
         data: {
+          tenantId: tenant.id,
           name: faker.commerce.productName(),
           description: faker.commerce.productDescription(),
           price: parseFloat(faker.commerce.price({ min: 10, max: 500 })),
@@ -3605,7 +3630,7 @@ async function main() {
   console.log(`✅ Created ${products.length} products`);
 
   // Crear órdenes con relaciones
-  const allUsers = [adminUser, ...regularUsers];
+  const allUsers = allMembers;
   const orders = await Promise.all(
     Array.from({ length: 30 }, () => {
       const user = faker.helpers.arrayElement(allUsers);
@@ -3614,6 +3639,7 @@ async function main() {
 
       return prisma.order.create({
         data: {
+          tenantId: tenant.id,
           userId: user.id,
           status: faker.helpers.arrayElement(['pending', 'processing', 'completed', 'cancelled']),
           items: {
@@ -3744,11 +3770,11 @@ export class OrdersRepository {
       });
 
       if (!current) {
-        throw new NotFoundException('RESOURCE_001');
+        throw new DomainException(ErrorCodes.RESOURCE_001, 'Order not found', HttpStatus.NOT_FOUND);
       }
 
       if (current.version !== expectedVersion) {
-        throw new ConflictException('RESOURCE_005');
+        throw new DomainException(ErrorCodes.RESOURCE_005, 'Resource version conflict', HttpStatus.PRECONDITION_FAILED);
       }
 
       // 2. Actualizar incrementando la versión
@@ -3766,9 +3792,9 @@ export class OrdersRepository {
 
 ```typescript
 // modules/orders/orders.service.ts
-async update(id: string, dto: UpdateOrderDto, userId: string): Promise<Order> {
-  // Verificar ownership primero
-  await this.findByIdForUser(id, userId, 'USER');
+async update(id: string, dto: UpdateOrderDto, user: SessionUser, tenant: ActiveTenant): Promise<Order> {
+  // Verificar tenant y ownership primero (§26)
+  await this.findByIdForUser(id, user, tenant);
   
   return this.ordersRepository.updateWithVersion(id, dto, dto.version);
 }
@@ -3777,16 +3803,14 @@ async update(id: string, dto: UpdateOrderDto, userId: string): Promise<Order> {
 ### DTO con version
 
 ```typescript
-// modules/orders/dto/update-order.dto.ts
-export class UpdateOrderDto {
-  @IsOptional()
-  @IsString()
-  status?: string;
+// packages/schemas/src/orders.ts
+export const updateOrderSchema = z.strictObject({
+  status: z.string().optional(),
+  version: z.number().int().min(1), // ← requerido para detectar conflictos
+});
 
-  @IsInt()
-  @Min(1)
-  version: number; // ← requerido para detectar conflictos
-}
+// modules/orders/dto/update-order.dto.ts
+export class UpdateOrderDto extends createZodDto(updateOrderSchema) {}
 ```
 
 ### Manejo del error en el frontend
