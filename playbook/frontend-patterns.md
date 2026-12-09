@@ -3,21 +3,20 @@
 > **Propósito:** Referencia única de patrones de código para proyectos React admin/dashboard.
 > Agnóstica al dominio — los ejemplos usan `Item`/`User` como placeholder.
 > Cada patrón incluye implementación lista para copiar, justificación y gotchas.
-> Stack: React 19 · Vite · TypeScript strict · **shadcn/ui + Radix UI** · Zustand · TanStack Query v5 · Axios · RHF v7 · Zod · React Router v6.
-> Ver `frontend-stack.md` para decisiones de stack con justificaciones.
+> Stack: React · Vite · TypeScript strict · **shadcn/ui + Radix UI** · TanStack Query · cliente fetch tipado · React Hook Form + zodResolver · Zod · Zustand (último escalón de la escalera de estado) · React Router.
+> Sin versiones fijas: se usa la última estable al iniciar el proyecto y la versión vive en el lockfile (`.agent/rules/playbook.md`).
+> Ver `frontend-stack.md` para decisiones de stack con justificaciones; si este documento lo contradice, gana `frontend-stack.md`.
 > Ver `api-contract.md` para el contrato de integración con el backend.
 >
-> **Fuentes verificadas** (fetched directo, 2026-03-19):
+> **Fuentes:**
 >
-> - TkDodo blog #31 "Creating Query Abstractions" (Feb 2026) — `queryOptions` como abstracción preferida sobre custom hooks
+> - TkDodo blog #31 "Creating Query Abstractions" — `queryOptions` como abstracción preferida sobre custom hooks
 > - TkDodo blog #30 "React Query Selectors, Supercharged" — `select` type-safe
-> - TkDodo blog "Building Type-Safe Compound Components" (Jan 2026) — Component Factory Pattern
-> - React 19 blog oficial — `ref` como prop, `useActionState`, `useOptimistic`, `use()`
-> - react-hook-form v7 docs — `useForm` options, `values` prop, `disabled` prop
-> - MSW v2 docs — setup con `setupServer` + Vitest
-> - TanStack Query v5 docs — `queryOptions` API
->
-> Última actualización: 2026-03-19
+> - TkDodo blog "Building Type-Safe Compound Components" — Component Factory Pattern
+> - Blog oficial de React — `ref` como prop, `useActionState`, `useOptimistic`, `use()`
+> - Docs de React Hook Form — `useForm` options, `values` prop, `disabled` prop
+> - Docs de MSW — setup con `setupServer` + Vitest
+> - Docs de TanStack Query — `queryOptions` API
 
 ---
 
@@ -29,8 +28,8 @@
 4. [TanStack Query — Server State](#4-tanstack-query--server-state)
 5. [Zustand — Client State](#5-zustand--client-state)
 6. [Formularios — react-hook-form + Zod](#6-formularios--react-hook-form--zod)
-7. [Axios — HTTP Client](#7-axios--http-client)
-8. [Routing — React Router v6](#8-routing--react-router-v6)
+7. [Cliente HTTP — fetch tipado](#7-cliente-http--fetch-tipado)
+8. [Routing — React Router](#8-routing--react-router)
 9. [Error Handling](#9-error-handling)
 10. [TypeScript Patterns](#10-typescript-patterns)
 11. [Performance](#11-performance)
@@ -41,7 +40,7 @@
 16. [Accesibilidad](#16-accesibilidad)
 17. [Bootstrap — main.tsx](#17-bootstrap--maintsx)
 18. [Checklist de Setup Inicial](#18-checklist-de-setup-inicial)
-19. [Real-time: SSE y WebSockets](#19-real-time-sse-y-websockets)
+19. [Real-time: SSE y WebSockets](#19-real-time-sse-y-websockets-tier-2)
 20. [RBAC en UI: Permisos granulares en componentes](#20-rbac-en-ui-permisos-granulares-en-componentes-tier-2)
 
 ---
@@ -78,7 +77,9 @@ src/
 │       └── index.ts            # Re-export público del feature (barrel selectivo)
 ├── hooks/                      # Hooks globales (useDebounce, useLocalStorage)
 ├── lib/                        # Configuración de librerías externas
-│   ├── api-client.ts           # Instancia Axios + interceptors
+│   ├── api-client.ts           # Cliente fetch tipado + ApiError
+│   ├── auth-client.ts          # Cliente de la librería de autenticación
+│   ├── search-params.ts        # toSearchParams()
 │   ├── query-client.ts         # QueryClient + configuración global
 │   └── sentry.ts               # Inicialización Sentry
 ├── pages/                      # Solo routing — delegan a features
@@ -90,11 +91,10 @@ src/
 ├── router/                     # Definición de rutas
 │   ├── routes.tsx
 │   └── guards.tsx
-├── store/                      # Stores Zustand globales
-│   ├── auth.store.ts
+├── stores/                     # Stores Zustand globales (solo estado del cliente)
 │   └── ui.store.ts
 ├── types/                      # Tipos globales compartidos
-│   └── api.types.ts            # ApiEnvelope, PaginatedMeta, ApiError
+│   └── api.types.ts            # ApiEnvelope, PaginatedMeta
 ├── utils/                      # Funciones puras reutilizables
 │   └── format.utils.ts
 ├── env.ts                      # Variables de entorno tipadas con @t3-oss/env-core
@@ -113,7 +113,7 @@ src/
       "@features/*": ["./src/features/*"],
       "@components/*": ["./src/components/*"],
       "@hooks/*": ["./src/hooks/*"],
-      "@store/*": ["./src/store/*"],
+      "@stores/*": ["./src/stores/*"],
       "@lib/*": ["./src/lib/*"],
       "@types/*": ["./src/types/*"]
     }
@@ -135,7 +135,7 @@ export default defineConfig({
       '@features': path.resolve(__dirname, './src/features'),
       '@components': path.resolve(__dirname, './src/components'),
       '@hooks': path.resolve(__dirname, './src/hooks'),
-      '@store': path.resolve(__dirname, './src/store'),
+      '@stores': path.resolve(__dirname, './src/stores'),
       '@lib': path.resolve(__dirname, './src/lib'),
     },
   },
@@ -254,7 +254,7 @@ function Tab({ id, label }: { id: string; label: string }) {
 Tabs.Tab = Tab;
 ```
 
-### Component Factory Pattern — Type-Safe Compound Components (TkDodo Jan 2026)
+### Component Factory Pattern — Type-Safe Compound Components (TkDodo)
 
 Cuando los sub-componentes necesitan compartir un tipo genérico con el padre (ej. `RadioGroup<T>` + `RadioGroupItem<T>`), el Compound Component estándar no puede propagar los type params a los children en JSX.
 
@@ -320,14 +320,14 @@ function ThemeSwitcher({
 
 > **Cuándo usar**: Compound Components con tipos genéricos compartidos entre padre e hijo.
 > **No usar para**: Selects con opciones dinámicas (usar `options` prop), layouts fijos (usar slots/props).
-> **Fuente**: TkDodo "Building Type-Safe Compound Components" (Jan 2026) — verificado.
+> **Fuente**: TkDodo "Building Type-Safe Compound Components".
 
-### ref como prop — React 19 (forwardRef deprecado)
+### ref como prop (forwardRef deprecado)
 
-> **Fuente verificada**: React 19 blog oficial (dic 2024) — `ref` ahora es una prop regular en function components.
+> **Fuente**: blog oficial de React — `ref` ahora es una prop regular en function components.
 
 ```tsx
-// ✅ React 19 — ref como prop directa (ya no se necesita forwardRef)
+// ✅ ref como prop directa (ya no se necesita forwardRef)
 import { Input as ShadcnInput } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 
@@ -347,7 +347,7 @@ function Input({ label, error, ref, ...props }: InputProps) {
   );
 }
 
-// ✅ Cleanup functions en ref callbacks (React 19)
+// ✅ Cleanup functions en ref callbacks
 <input
   ref={(node) => {
     // setup
@@ -357,12 +357,12 @@ function Input({ label, error, ref, ...props }: InputProps) {
   }}
 />;
 
-// ⚠️ forwardRef todavía funciona en React 19 pero está DEPRECADO
+// ⚠️ forwardRef todavía funciona pero está DEPRECADO
 // Un codemod oficial migrará automáticamente los componentes existentes
 // En proyectos nuevos: usar ref como prop directa
 ```
 
-### React 19 — Nuevas APIs verificadas
+### React — APIs actuales
 
 ```tsx
 // useActionState — manejo de estado en form Actions (reemplaza useFormState)
@@ -434,7 +434,7 @@ function Heading({ children }: { children?: React.ReactNode }) {
 const ThemeContext = React.createContext('light');
 function App() {
   return (
-    // ✅ React 19 — sin .Provider
+    // ✅ sin .Provider
     <ThemeContext value="dark">
       <AppContent />
     </ThemeContext>
@@ -442,7 +442,7 @@ function App() {
 }
 ```
 
-> **Nota importante**: `useActionState` + `useOptimistic` son nativos de React 19.
+> **Nota importante**: `useActionState` + `useOptimistic` son nativos de React.
 > Con TanStack Query ya tenemos `useMutation` + optimistic updates — en proyectos con TanStack Query, preferir los patrones de TQ sobre `useActionState`. Las APIs nativas son útiles en proyectos sin TanStack Query o en Server Components.
 
 ### memo, useMemo, useCallback — cuándo SÍ y cuándo NO
@@ -483,7 +483,7 @@ const name = React.useMemo(() => user.firstName + ' ' + user.lastName, [user]); 
 const Component = React.memo(SimpleText); // sin props o re-renders costosos
 ```
 
-> **Regla**: memoizar solo cuando hay evidencia de problema de performance (Profiler). El compilador de React 19 memoiza automáticamente — en proyectos nuevos con RC/React Compiler, `memo` es menos necesario.
+> **Regla**: memoizar solo cuando hay evidencia de problema de performance (Profiler). El React Compiler memoiza automáticamente — en proyectos que lo usan, `memo` es menos necesario.
 
 ---
 
@@ -554,11 +554,11 @@ useMediaQuery(); // hook de infraestructura
 
 `[Base]`
 
-### queryOptions factory — patrón TkDodo #24/#31 (verificado Feb 2026)
+### queryOptions factory — patrón TkDodo #24/#31
 
-**El patrón más importante de TanStack Query v5** — y va más allá de lo que se pensaba antes.
+**El patrón más importante de TanStack Query** — y va más allá de lo que se pensaba antes.
 
-TkDodo #31 "Creating Query Abstractions" (Feb 2026) establece que **custom hooks ya NO son la abstracción correcta para queries**. Las razones:
+TkDodo #31 "Creating Query Abstractions" establece que **custom hooks ya NO son la abstracción correcta para queries**. Las razones:
 
 1. Los custom hooks solo funcionan en componentes/hooks — no en route loaders, server-side, prefetch en event handlers.
 2. Los custom hooks comparten lógica, pero aquí solo se comparte configuración (queryKey + queryFn).
@@ -575,7 +575,8 @@ TkDodo #31 "Creating Query Abstractions" (Feb 2026) establece que **custom hooks
 ```typescript
 // src/features/items/api/items.api.ts
 import { queryOptions } from '@tanstack/react-query';
-import { apiClient } from '@lib/api-client';
+import { api } from '@lib/api-client';
+import { toSearchParams } from '@lib/search-params';
 import type { PaginatedMeta } from '@/types/api.types';
 
 export interface Item {
@@ -586,14 +587,15 @@ export interface Item {
   createdAt: string;
 }
 
-export interface ItemFilters {
+// type (no interface) para que sea asignable a toSearchParams
+export type ItemFilters = {
   page?: number;
   limit?: number;
   search?: string;
   status?: string;
   sortBy?: string;
   sortDirection?: 'asc' | 'desc';
-}
+};
 
 // queryOptions factory — tipo-safe, reutilizable en hooks Y en loaders de React Router
 export const itemQueries = {
@@ -602,9 +604,7 @@ export const itemQueries = {
     queryOptions({
       queryKey: ['items', 'list', filters],
       queryFn: () =>
-        apiClient
-          .get<{ data: Item[]; meta: PaginatedMeta }>('/api/v1/items', { params: filters })
-          .then((res) => res.data),
+        api.get<{ data: Item[]; meta: PaginatedMeta }>(`/api/v1/items?${toSearchParams({ ...filters })}`),
       staleTime: 5 * 60 * 1000, // 5 min — los listados cambian con moderación
     }),
 
@@ -613,7 +613,7 @@ export const itemQueries = {
     queryOptions({
       queryKey: ['items', 'detail', id],
       queryFn: () =>
-        apiClient.get<{ data: Item }>(`/api/v1/items/${id}`).then((res) => res.data), // retorna el envelope completo
+        api.get<{ data: Item }>(`/api/v1/items/${id}`), // retorna el envelope completo
       staleTime: 10 * 60 * 1000, // 10 min — los detalles cambian menos
       enabled: !!id, // no ejecutar si no hay id
     }),
@@ -653,9 +653,8 @@ export function useGetItem(id: string) {
 // src/features/items/hooks/useCreateItem.ts
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { apiClient } from '@lib/api-client';
+import { api, type ApiError } from '@lib/api-client';
 import { itemQueries } from '../api/items.api';
-import type { ApiError } from '@/types/api.types';
 
 export interface CreateItemDto {
   name: string;
@@ -668,7 +667,7 @@ export function useCreateItem() {
 
   return useMutation({
     mutationFn: (dto: CreateItemDto) =>
-      apiClient.post<{ data: Item }>('/api/v1/items', dto).then((res) => res.data.data),
+      api.post<{ data: Item }>('/api/v1/items', dto).then((envelope) => envelope.data),
 
     onSuccess: (newItem) => {
       // Invalidar la lista — el próximo useGetItems re-fetcha
@@ -693,7 +692,7 @@ export function useDeleteItem() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: (id: string) => apiClient.delete(`/api/v1/items/${id}`),
+    mutationFn: (id: string) => api.delete<void>(`/api/v1/items/${id}`),
 
     onSuccess: (_data, deletedId) => {
       // Remover del cache de detalle inmediatamente
@@ -717,7 +716,7 @@ export function useUpdateItem() {
 
   return useMutation({
     mutationFn: ({ id, dto }: { id: string; dto: Partial<Item> }) =>
-      apiClient.patch<{ data: Item }>(`/api/v1/items/${id}`, dto).then((res) => res.data.data),
+      api.patch<{ data: Item }>(`/api/v1/items/${id}`, dto).then((envelope) => envelope.data),
 
     // Actualización optimista — UI responde antes de que el servidor confirme
     onMutate: async ({ id, dto }) => {
@@ -757,27 +756,24 @@ export function useUpdateItem() {
 // src/lib/query-client.ts
 import { MutationCache, QueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import type { ApiError } from '@/types/api.types';
+import { ApiError } from '@lib/api-client';
 
 export const queryClient = new QueryClient({
   mutationCache: new MutationCache({
     // Error handler global — evita duplicar onError en cada mutation
     onError: (error: unknown) => {
-      const apiError = error as ApiError;
-      if (!apiError.code) return; // error no normalizado, ignorar
-      toast.error(apiError.message ?? 'An error occurred', {
-        description: apiError.requestId ? `ID: ${apiError.requestId}` : undefined,
+      if (!(error instanceof ApiError)) return; // error no normalizado, ignorar
+      if (error.code === 'VAL_001') return; // el formulario lo muestra por campo (§6)
+      toast.error(error.message, {
+        description: error.requestId ? `ID: ${error.requestId}` : undefined,
       });
     },
   }),
   defaultOptions: {
     queries: {
       staleTime: 5 * 60 * 1000,
-      retry: (failureCount, error: unknown) => {
-        const apiError = error as ApiError;
-        if (apiError.statusCode >= 400 && apiError.statusCode < 500) return false;
-        return failureCount < 2;
-      },
+      retry: (failureCount, error) =>
+        !(error instanceof ApiError && error.status < 500) && failureCount < 2,
       refetchOnWindowFocus: false,
     },
     mutations: {
@@ -797,11 +793,9 @@ export function useInfiniteItems(filters: Omit<ItemFilters, 'page'> = {}) {
   return useInfiniteQuery({
     queryKey: ['items', 'infinite', filters],
     queryFn: ({ pageParam }) =>
-      apiClient
-        .get<{ data: Item[]; meta: PaginatedMeta }>('/api/v1/items', {
-          params: { ...filters, page: pageParam, limit: 20 },
-        })
-        .then((res) => res.data),
+      api.get<{ data: Item[]; meta: PaginatedMeta }>(
+        `/api/v1/items?${toSearchParams({ ...filters, page: pageParam, limit: 20 })}`,
+      ),
     initialPageParam: 1,
     getNextPageParam: (lastPage) =>
       lastPage.meta.hasNextPage ? lastPage.meta.page + 1 : undefined,
@@ -927,13 +921,13 @@ const STALE_TIME = {
 } as const;
 ```
 
-> **Gotchas verificados (TanStack Query v5 docs + TkDodo blog)**
+> **Gotchas (docs de TanStack Query + TkDodo blog)**
 >
-> - TanStack Query v5 eliminó `onError` en `useQuery` — usar `QueryCache.onError` o el `MutationCache` global.
+> - TanStack Query ya no tiene `onError` en `useQuery` — usar `QueryCache.onError` o el `MutationCache` global.
 > - `queryOptions()` habilita `getQueryData<T>()` con tipo correcto via `dataTagSymbol` — usar siempre en lugar de key arrays sueltos.
 > - `staleTime: Infinity` + invalidación manual es el patrón más predecible para datos controlados por mutations.
 > - `enabled: !!id` en queries de detalle — evita requests con id vacío.
-> - **queryOptions > custom hooks** (TkDodo #31, Feb 2026): custom hooks solo funcionan en React. `queryOptions` funciona en loaders, server-side, prefetch en event handlers, y con cualquier hook (`useQuery`, `useSuspenseQuery`, `useQueries`).
+> - **queryOptions > custom hooks** (TkDodo #31): custom hooks solo funcionan en React. `queryOptions` funciona en loaders, server-side, prefetch en event handlers, y con cualquier hook (`useQuery`, `useSuspenseQuery`, `useQueries`).
 > - `queryOptions` a runtime es solo `function queryOptions(options) { return options }` — zero overhead.
 > - Las mejores abstractions NO son configurables — `invoiceOptions(id)` sin parámetros extra. Si un uso necesita `staleTime` diferente, pásalo directamente en el hook, no al factory.
 
@@ -943,76 +937,16 @@ const STALE_TIME = {
 
 `[Base]`
 
+Zustand es el **último escalón** de la escalera de estado (`frontend-stack.md` §6): `useState` → URL → TanStack Query → Context → Zustand. Solo guarda estado del cliente compartido entre pantallas, que cambia seguido o tiene que persistir (preferencias de la interfaz, un carrito local, la barra lateral).
+
+- **Nunca datos del servidor en Zustand**: ni el usuario, ni la sesión, ni los permisos. La sesión la lee el hook de la librería de autenticación (§13); los permisos y el tenant vienen de la API por TanStack Query.
+- **Los stores no llaman al servidor**: el lint prohíbe importar el cliente HTTP y usar `fetch` en `src/**/stores/` (`frontend-stack.md` §14).
+- Un store por responsabilidad, en `src/stores/` o `features/<name>/stores/`.
+
 ### Store tipado con devtools + persist + immer
 
 ```typescript
-// src/store/auth.store.ts
-import { create } from 'zustand';
-import { devtools, persist } from 'zustand/middleware';
-import { immer } from 'zustand/middleware/immer';
-
-interface JwtPayload {
-  sub: string;
-  email: string;
-  roles?: string[];
-  iss: string;
-  aud: string;
-  exp: number;
-  iat: number;
-}
-
-interface AuthState {
-  accessToken: string | null;
-  user: { sub: string; email: string; roles: string[] } | null;
-  isAuthenticated: boolean;
-}
-
-interface AuthActions {
-  setAuth: (token: string, payload: JwtPayload) => void;
-  logout: () => void;
-  hasRole: (role: string) => boolean;
-}
-
-// devtools siempre como wrapper más externo — regla de Zustand
-// Ver nota sobre orden de middlewares más abajo
-export const useAuthStore = create<AuthState & AuthActions>()(
-  devtools(
-    // persist solo para UI state sin datos sensibles
-    // El accessToken NO se persiste en localStorage (seguridad)
-    immer((set, get) => ({
-      accessToken: null,
-      user: null,
-      isAuthenticated: false,
-
-      setAuth: (token, payload) =>
-        set((state) => {
-          state.accessToken = token;
-          state.user = { sub: payload.sub, email: payload.email, roles: payload.roles ?? [] };
-          state.isAuthenticated = true;
-        }),
-
-      logout: () =>
-        set((state) => {
-          state.accessToken = null;
-          state.user = null;
-          state.isAuthenticated = false;
-        }),
-
-      hasRole: (role: string) => get().user?.roles.includes(role) ?? false,
-    })),
-    { name: 'auth-store' },
-  ),
-);
-
-// Acceso fuera de React (Axios interceptor, utils)
-// useAuthStore.getState().accessToken
-// useAuthStore.getState().logout()
-```
-
-### UI Store con persist
-
-```typescript
-// src/store/ui.store.ts
+// src/stores/ui.store.ts
 import { create } from 'zustand';
 import { devtools, persist } from 'zustand/middleware';
 import { immer } from 'zustand/middleware/immer';
@@ -1080,53 +1014,54 @@ export const useUiStore = create<UiState & UiActions>()(
 ### Selectores granulares — evitar re-renders innecesarios
 
 ```typescript
-// ✅ Selector granular — el componente solo re-renderiza si cambia user.email
-function UserEmail() {
-  const email = useAuthStore((state) => state.user?.email);
-  return <span>{email}</span>;
+// ✅ Selector granular — el componente solo re-renderiza si cambia sidebarOpen
+function SidebarToggle() {
+  const sidebarOpen = useUiStore((state) => state.sidebarOpen);
+  const toggleSidebar = useUiStore((state) => state.toggleSidebar);
+  return <Button aria-expanded={sidebarOpen} onClick={toggleSidebar}>Menú</Button>;
 }
 
 // ❌ Sin selector — re-renderiza en cualquier cambio del store
-function UserEmail() {
-  const { user } = useAuthStore(); // re-renderiza si cambia accessToken, isAuthenticated, etc.
-  return <span>{user?.email}</span>;
+function SidebarToggle() {
+  const { sidebarOpen, toggleSidebar } = useUiStore(); // re-renderiza si cambia colorMode, tablePageSize, etc.
+  return <Button aria-expanded={sidebarOpen} onClick={toggleSidebar}>Menú</Button>;
 }
 
 // ✅ Selector estable con shallow para objetos
 import { useShallow } from 'zustand/react/shallow';
 
-function UserInfo() {
-  const { sub, email } = useAuthStore(
-    useShallow((state) => ({ sub: state.user?.sub, email: state.user?.email })),
+function TablePreferences() {
+  const { colorMode, tablePageSize } = useUiStore(
+    useShallow((state) => ({ colorMode: state.colorMode, tablePageSize: state.tablePageSize })),
   );
-  return <span>{email}</span>;
+  return <span>{tablePageSize}</span>;
 }
 ```
 
 ### Reset pattern
 
 ```typescript
-// Útil en logout o cuando se cambia de contexto (multi-tenant)
-const initialState: AuthState = {
-  accessToken: null,
-  user: null,
-  isAuthenticated: false,
+// Útil al cerrar sesión o al cambiar de tenant: los stores no deben arrastrar estado de otra cuenta
+const initialUiState: UiState = {
+  sidebarOpen: true,
+  colorMode: 'light',
+  tablePageSize: 10,
 };
 
 // Agregar reset action al store
-reset: () => set(initialState),
+reset: () => set(initialUiState),
 
-// O resetear todos los stores desde el interceptor de logout
-export function resetAllStores() {
-  useAuthStore.getState().logout();
-  useUiStore.setState({ sidebarOpen: true }); // opciones específicas
+// Resetear todos los stores y la caché del servidor al cerrar sesión (ver §13)
+export function resetClientState() {
+  useUiStore.getState().reset();
+  queryClient.clear();
 }
 ```
 
 > **Gotchas**
 >
-> - `devtools` siempre más externo que `persist` — si se invierte, el nombre en Redux DevTools no aparece correctamente.
-> - Nunca persistir `accessToken` en localStorage — XSS puede leerlo. Solo en memoria.
+> - `devtools` siempre más externo que `persist` — si se invierte, el nombre en las DevTools no aparece correctamente.
+> - Nunca guardar tokens ni datos de la sesión en un store ni en `localStorage`: la sesión viaja en una cookie `httpOnly` y la lee la librería de autenticación.
 > - `immer` permite mutaciones directas en los setters — más legible que spread operators anidados.
 > - `useShallow` para seleccionar múltiples campos de un store — evita re-renders cuando el objeto reference cambia pero los valores no.
 
@@ -1167,6 +1102,7 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { createItemSchema, type CreateItemFormData } from '../schemas/item.schema';
 import { useCreateItem } from '../hooks/useCreateItem';
+import { ApiError } from '@lib/api-client';
 
 interface ItemFormProps {
   onSuccess?: () => void;
@@ -1180,6 +1116,7 @@ export function ItemForm({ onSuccess }: ItemFormProps) {
     handleSubmit,
     formState: { errors },
     reset,
+    setError,
   } = useForm<CreateItemFormData>({
     resolver: zodResolver(createItemSchema),
     defaultValues: { status: 'active' },
@@ -1191,7 +1128,16 @@ export function ItemForm({ onSuccess }: ItemFormProps) {
         reset(); // limpiar formulario después del submit exitoso
         onSuccess?.();
       },
-      // onError se maneja en el MutationCache global — no duplicar aquí
+      onError: (error) => {
+        // VAL_001 (422) trae details.fields: se muestra en cada campo (error-catalog.md)
+        if (error instanceof ApiError && error.code === 'VAL_001') {
+          const fields = (error.details?.fields ?? []) as { field: string; message: string }[];
+          for (const { field, message } of fields) {
+            setError(field as keyof CreateItemFormData, { message });
+          }
+        }
+        // El resto lo muestra el MutationCache global — no duplicar aquí
+      },
     });
   };
 
@@ -1391,38 +1337,45 @@ export function OnboardingWizard() {
 }
 ```
 
-> **Gotchas verificados (RHF v7 docs)**
+> **Gotchas (docs de React Hook Form)**
 >
 > - `zodResolver` + schema-first es la única fuente de verdad de tipos — no duplicar interfaces.
 > - `noValidate` en el `<form>` — deshabilita validación nativa del browser (RHF la reemplaza).
 > - `reset()` después de submit exitoso — sin esto el formulario mantiene el estado del último submit.
 > - `mode: 'onTouched'` — mostrar errores cuando el usuario toca el campo, no en cada keystroke.
 > - `key={field.id}` en useFieldArray — si se usa `key={index}`, React reutiliza el DOM node incorrecto al eliminar items del medio.
-> - **`values` prop (no `defaultValues`)**: si el form debe reaccionar a datos externos del servidor, usar `values` en lugar de `defaultValues`. `defaultValues` se cachea; `values` reacciona a cambios externos. Verificado en docs RHF v7.
-> - **`disabled` prop en `useForm`**: deshabilitar el formulario completo durante submit async con `disabled: isPending`. Verificado en docs RHF v7.
-> - **Nunca poner `methods` de `useForm` entero en un `useEffect` dependency array** — causa infinite loops. Desestructurar solo los métodos necesarios: `const { reset } = useForm()` → `useEffect(() => { reset(...) }, [reset])`. Documentado en RHF v7 docs como warning explícito.
+> - **`values` prop (no `defaultValues`)**: si el form debe reaccionar a datos externos del servidor, usar `values` en lugar de `defaultValues`. `defaultValues` se cachea; `values` reacciona a cambios externos.
+> - **`disabled` prop en `useForm`**: deshabilitar el formulario completo durante submit async con `disabled: isPending`.
+> - **Nunca poner `methods` de `useForm` entero en un `useEffect` dependency array** — causa infinite loops. Desestructurar solo los métodos necesarios: `const { reset } = useForm()` → `useEffect(() => { reset(...) }, [reset])`. Documentado en las docs de React Hook Form como warning explícito.
 
 ---
 
-## 7. Axios — HTTP Client
+## 7. Cliente HTTP — fetch tipado
 
 `[Base]`
 
-Ver `api-contract.md` §11 para la implementación completa del cliente con refresh token y mutex.
+Un **solo cliente `fetch` tipado** en `src/lib/api-client.ts`, sin dependencias. El esqueleto (`api`, `ApiError`, `credentials: 'include'`, timeout, `401`) está en `frontend-stack.md` §8 y el contrato completo en `api-contract.md` §11. Acá van los patrones de uso.
 
-### Instancia con tipos
+- Devuelve el envelope `{ data, meta }` tal como llega; los hooks lo desenvuelven con `select`.
+- Un error de la API llega como `ApiError` con `status`, `code`, `message`, `requestId` y `details`.
+- La sesión viaja en la cookie: el cliente **no maneja tokens**.
+- Solo lo importan `features/<name>/api/`: los componentes, las páginas y los stores no (regla de lint, `frontend-stack.md` §14).
+
+**Desvío:** Axios, si el proyecto lo justifica, con ADR. Sigue siendo un solo cliente, con la misma forma de `ApiError`.
+
+### Query params tipados
 
 ```typescript
-// src/lib/api-client.ts — resumen del patrón completo
-import axios from 'axios';
-import { useAuthStore } from '@store/auth.store';
-import { env } from '@/env';
+// src/lib/search-params.ts — arma el query string sin valores vacíos
+export function toSearchParams(params: Record<string, string | number | boolean | undefined>): string {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== '') search.set(key, String(value));
+  }
+  return search.toString();
+}
 
-export const apiClient = axios.create({
-  baseURL: env.VITE_API_BASE_URL,
-  timeout: 30_000,
-  withCredentials: true, // necesario para HttpOnly cookie del refresh token
-});
+// Uso: api.get<...>(`/api/v1/items?${toSearchParams(filters)}`)
 ```
 
 ### Request cancellation con AbortController
@@ -1437,12 +1390,11 @@ function useSearch(query: string) {
     queryFn: (
       { signal }, // TanStack Query pasa signal automáticamente
     ) =>
-      apiClient
-        .get('/api/v1/items', {
-          params: { search: debouncedQuery },
-          signal, // AbortController signal — cancela si el componente se desmonta
+      api
+        .get<{ data: Item[] }>(`/api/v1/items?${toSearchParams({ search: debouncedQuery })}`, {
+          signal, // cancela si el componente se desmonta o cambia la búsqueda
         })
-        .then((res) => res.data.data),
+        .then((envelope) => envelope.data),
     enabled: debouncedQuery.length > 2,
   });
 }
@@ -1450,7 +1402,7 @@ function useSearch(query: string) {
 
 ---
 
-## 8. Routing — React Router v6
+## 8. Routing — React Router
 
 `[Base]`
 
@@ -1656,7 +1608,7 @@ export function FeatureErrorBoundary({ children }: { children: React.ReactNode }
 // Si necesitás acción específica en un error (ej: redirigir en 403)
 const { mutate } = useDeleteItem({
   onError: (error: ApiError) => {
-    if (error.statusCode === 403) {
+    if (error.status === 403) {
       navigate('/forbidden');
     }
     // El MutationCache global ya mostró el toast — no duplicar
@@ -1737,32 +1689,21 @@ const theme = {
 ### Type guards
 
 ```typescript
-// src/types/api.types.ts
-export interface ApiError {
-  code: string;
-  message: string;
-  statusCode: number;
-  requestId?: string;
-}
+// ApiError es una clase (src/lib/api-client.ts, ver frontend-stack.md §8):
+// instanceof alcanza como type guard, sin chequear propiedades a mano.
+import { api, ApiError } from '@lib/api-client';
 
-// Type guard — narrowing seguro
-export function isApiError(error: unknown): error is ApiError {
-  return (
-    typeof error === 'object' &&
-    error !== null &&
-    'code' in error &&
-    'message' in error &&
-    'statusCode' in error
-  );
-}
-
-// Uso en catch:
 try {
-  await apiClient.get('/items');
+  await api.get('/api/v1/items');
 } catch (error) {
-  if (isApiError(error)) {
-    console.log(error.code); // tipado correctamente
+  if (error instanceof ApiError) {
+    console.log(error.code, error.status); // tipado correctamente
   }
+}
+
+// Type guard propio para datos que no controlás (mensajes de un socket, postMessage)
+function isNotificationEvent(value: unknown): value is { id: string; message: string } {
+  return typeof value === 'object' && value !== null && 'id' in value && 'message' in value;
 }
 ```
 
@@ -1880,9 +1821,9 @@ export function VirtualItemList({ items }: { items: Item[] }) {
 
 `[Tier 1]`
 
-shadcn/ui + TanStack Table v8 es el enfoque recomendado para tablas en proyectos React admin. Ver `frontend-stack.md` §5 para la decisión completa.
+shadcn/ui + TanStack Table es el enfoque recomendado para tablas en proyectos React admin. Ver `frontend-stack.md` §5 para la decisión completa.
 
-### shadcn Table + TanStack Table v8 (server-side)
+### shadcn Table + TanStack Table (server-side)
 
 Para tablas server-side con sorting, filtering y paginación.
 
@@ -2042,82 +1983,128 @@ export function ItemsTable() {
 
 `[Base]`
 
+La sesión es de la **librería de autenticación** (hoy Better Auth, `frontend-stack.md` §11): viaja en una cookie `httpOnly` y el frontend **no guarda tokens** ni en `localStorage`, ni en memoria, ni en Zustand. El **tenant activo** y los **permisos** son del producto: los devuelve `GET /api/v1/me` (`api-contract.md` §7) y se leen con TanStack Query. La interfaz oculta lo que el usuario no puede hacer, pero **el backend es quien autoriza**.
+
+### Sesión y permisos
+
+```typescript
+// src/lib/auth-client.ts
+import { createAuthClient } from 'better-auth/react';
+import { env } from '@/env';
+
+export const authClient = createAuthClient({ baseURL: env.VITE_API_BASE_URL });
+// authClient.signIn.email(...), authClient.signOut(), authClient.useSession()
+```
+
+```typescript
+// src/features/auth/api/me.api.ts
+import { queryOptions, useQuery } from '@tanstack/react-query';
+import { api } from '@lib/api-client';
+
+export type Permission = `${string}:${'read' | 'create' | 'update' | 'delete'}`; // 'items:delete'
+
+export interface Me {
+  user: { id: string; email: string; name: string };
+  tenant: { id: string; slug: string };
+  permissions: Permission[];
+}
+
+export const meQueries = {
+  me: () =>
+    queryOptions({
+      queryKey: ['me'],
+      queryFn: () => api.get<{ data: Me }>('/api/v1/me'),
+      staleTime: 5 * 60 * 1000,
+    }),
+};
+
+export function useMe(enabled = true) {
+  return useQuery({ ...meQueries.me(), select: (envelope) => envelope.data, enabled });
+}
+```
+
 ### ProtectedRoute component
 
 ```tsx
 // src/components/layout/ProtectedRoute.tsx
 import { Navigate, useLocation } from 'react-router-dom';
-import { useAuthStore } from '@store/auth.store';
+import { authClient } from '@lib/auth-client';
+import { useMe, type Permission } from '@features/auth';
 
 interface ProtectedRouteProps {
   children: React.ReactNode;
-  requiredRole?: string;
+  permission?: Permission;
 }
 
-export function ProtectedRoute({ children, requiredRole }: ProtectedRouteProps) {
-  const { isAuthenticated, hasRole } = useAuthStore();
+export function ProtectedRoute({ children, permission }: ProtectedRouteProps) {
+  const { data: session, isPending } = authClient.useSession();
+  const me = useMe(!!session);
   const location = useLocation();
 
-  if (!isAuthenticated) {
+  if (isPending || (session && me.isPending)) return <PageSkeleton />;
+
+  if (!session) {
     // Guardar la URL para redirigir después del login
     return <Navigate to="/login" state={{ from: location }} replace />;
   }
 
-  if (requiredRole && !hasRole(requiredRole)) {
-    return <Navigate to="/forbidden" replace />;
+  if (permission && !me.data?.permissions.includes(permission)) {
+    return <AccessDenied />; // estado de acceso denegado, no una página en blanco
   }
 
   return <>{children}</>;
 }
 ```
 
-### RBAC — renderizado condicional por rol
+### Permisos en la interfaz
+
+Los checks de permisos dentro de los componentes (`usePermissions`, `<Can>`) están en §20.
+
+### Login, logout y sesión vencida
 
 ```tsx
-// src/components/ui/RoleGuard.tsx
-interface RoleGuardProps {
-  roles: string[];
-  children: React.ReactNode;
-  fallback?: React.ReactNode;
-}
-
-export function RoleGuard({ roles, children, fallback = null }: RoleGuardProps) {
-  const hasRole = useAuthStore((state) => state.hasRole);
-  const hasAccess = roles.some(hasRole);
-  return hasAccess ? <>{children}</> : <>{fallback}</>;
-}
-
-// Hook para uso programático
-export function useHasRole(role: string) {
-  return useAuthStore((state) => state.hasRole(role));
-}
-
-// Uso:
-// <RoleGuard roles={[Role.ADMIN, Role.ROOT]}>
-//   <DeleteButton />
-// </RoleGuard>
-//
-// const canDelete = useHasRole(Role.ADMIN);
-```
-
-### Redirect a la URL original después del login
-
-```tsx
-// src/pages/auth/LoginPage.tsx
+// src/pages/auth/LoginPage.tsx — el login es del cliente de la librería, nunca del cliente HTTP
 import { useNavigate, useLocation } from 'react-router-dom';
+import { authClient } from '@lib/auth-client';
 
 export function LoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const from = (location.state as { from?: Location })?.from?.pathname ?? '/dashboard';
 
-  const { mutate: login } = useLogin({
-    onSuccess: () => navigate(from, { replace: true }),
-  });
+  async function onSubmit({ email, password }: LoginInput) {
+    const { error } = await authClient.signIn.email({ email, password });
+    if (error) {
+      form.setError('root', { message: loginErrorMessage(error) }); // ver error-catalog.md §3
+      return;
+    }
+    navigate(from, { replace: true });
+  }
 
   // ...
 }
 ```
+
+```typescript
+// Logout: la librería invalida la sesión y borra la cookie; el cliente limpia su estado
+export async function logout(navigate: NavigateFunction) {
+  await authClient.signOut();
+  resetClientState(); // stores + queryClient.clear() (§5)
+  navigate('/login', { replace: true });
+}
+
+// src/lib/api-client.ts — el cliente HTTP llama a esto ante un 401 (AUTH_001)
+function onUnauthorized() {
+  resetClientState();
+  window.location.assign('/login?reason=session_expired');
+}
+```
+
+> **Gotchas**
+>
+> - Las rutas `/api/auth/*` son del handler de la librería: se llaman solo con `authClient`, nunca con `api` (`api-contract.md` §7).
+> - No copiar la sesión ni `me` a un store: `useSession()` y `useMe()` ya son la fuente de verdad.
+> - Al cambiar de tenant, `resetClientState()` evita mostrar datos cacheados del tenant anterior.
 
 ---
 
@@ -2132,7 +2119,7 @@ import { z } from 'zod';
 
 export const env = createEnv({
   client: {
-    VITE_API_BASE_URL: z.string().url('API base URL must be a valid URL'),
+    VITE_API_BASE_URL: z.url(),
     VITE_SENTRY_DSN: z.string().optional(),
     VITE_APP_ENV: z.enum(['development', 'staging', 'production']).default('development'),
   },
@@ -2189,12 +2176,12 @@ export default defineConfig({
 ```
 
 ```typescript
-// src/test/setup.ts — setup verificado contra docs MSW v2 (nov 2025)
+// src/test/setup.ts — setup según las docs de MSW
 import '@testing-library/jest-dom';
 import { beforeAll, afterEach, afterAll } from 'vitest';
 import { server } from './msw/node'; // MSW node server
 
-// Orden exacto según docs MSW v2: beforeAll → afterEach → afterAll
+// Orden exacto según las docs de MSW: beforeAll → afterEach → afterAll
 beforeAll(() => server.listen());
 afterEach(() => server.resetHandlers()); // resetear handlers entre tests
 afterAll(() => server.close());
@@ -2243,7 +2230,7 @@ export * from '@testing-library/react';
 export { userEvent } from '@testing-library/user-event';
 ```
 
-### MSW v2 — setup verificado (docs nov 2025)
+### MSW — setup
 
 ```typescript
 // src/mocks/handlers.ts — handlers por feature
@@ -2299,7 +2286,7 @@ import { handlers } from './handlers';
 export const worker = setupWorker(...handlers);
 ```
 
-> **Gotcha MSW v2**: Los archivos `node.ts` y `browser.ts` son separados pero usan los mismos `handlers`.
+> **Gotcha MSW**: Los archivos `node.ts` y `browser.ts` son separados pero usan los mismos `handlers`.
 > El `server` de `msw/node` intercepta en Node (Vitest); el `worker` de `msw/browser` intercepta en el browser (dev tool).
 
 ### Test de componente con TanStack Query
@@ -2532,14 +2519,15 @@ import { Toaster } from 'sonner';
 import * as Sentry from '@sentry/react';
 import { queryClient } from '@lib/query-client';
 import { router } from '@/router/routes';
+import { env } from '@/env';
 
 // Inicializar Sentry antes de todo
 Sentry.init({
-  dsn: import.meta.env.VITE_SENTRY_DSN,
-  environment: import.meta.env.VITE_APP_ENV,
+  dsn: env.VITE_SENTRY_DSN,
+  environment: env.VITE_APP_ENV,
   integrations: [Sentry.browserTracingIntegration()],
-  tracesSampleRate: import.meta.env.VITE_APP_ENV === 'production' ? 0.1 : 1.0,
-  enabled: !!import.meta.env.VITE_SENTRY_DSN,
+  tracesSampleRate: env.VITE_APP_ENV === 'production' ? 0.1 : 1.0,
+  enabled: !!env.VITE_SENTRY_DSN,
 });
 
 // Providers cascade — el orden importa
@@ -2566,22 +2554,24 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
 
 ### Estructura y configuración
 
-- [ ] Estructura feature-based: `src/features/`, `src/components/`, `src/store/`, `src/lib/`, `src/pages/`, `src/types/`
+- [ ] Estructura feature-based: `src/features/`, `src/components/`, `src/stores/`, `src/lib/`, `src/pages/`, `src/types/`
 - [ ] Path aliases en `tsconfig.app.json` + `vite.config.ts` (`@/*`, `@features/*`, etc.)
 - [ ] `src/env.ts` con `@t3-oss/env-core` + Zod — variables tipadas y validadas al startup
 - [ ] `.env.example` completo con todas las variables
 
 ### HTTP y Server State
 
-- [ ] `src/lib/api-client.ts` — instancia Axios con interceptors de auth + refresh token (mutex) + normalización de errores
+- [ ] `src/lib/api-client.ts` — cliente fetch tipado: `credentials: 'include'`, timeout, `ApiError`, `onUnauthorized()` ante `401`, con pruebas MSW
+- [ ] `src/lib/auth-client.ts` — cliente de la librería de autenticación (login, logout, `useSession()`)
+- [ ] ESLint: en componentes, páginas y stores, `no-restricted-imports` del cliente HTTP y `no-restricted-globals` de `fetch` (`frontend-stack.md` §14)
 - [ ] `src/lib/query-client.ts` — `QueryClient` con `MutationCache` global para errores + `defaultOptions`
-- [ ] `src/types/api.types.ts` — `ApiEnvelope<T>`, `PaginatedMeta`, `ApiError`
+- [ ] `src/types/api.types.ts` — `ApiEnvelope<T>`, `PaginatedMeta`
 - [ ] Pattern `queryOptions` factory en cada feature (`src/features/{name}/api/{name}.api.ts`)
 
 ### Client State
 
-- [ ] `src/store/auth.store.ts` — Zustand con `devtools` + `immer` (NO persist para accessToken)
-- [ ] `src/store/ui.store.ts` — Zustand con `devtools` + `persist` + `immer`
+- [ ] Escalera de estado: `useState` → URL → TanStack Query → Context → Zustand; nunca datos del servidor ni la sesión en un store
+- [ ] `src/stores/ui.store.ts` — Zustand con `devtools` + `persist` + `immer`
 
 ### Formularios
 
@@ -2590,8 +2580,8 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
 
 ### Routing y Auth
 
-- [ ] `src/components/layout/ProtectedRoute.tsx` — redirect a `/login` si no autenticado
-- [ ] `src/components/ui/RoleGuard.tsx` — renderizado condicional por rol
+- [ ] `src/components/layout/ProtectedRoute.tsx` — sin sesión redirige a `/login`; sin permiso muestra acceso denegado
+- [ ] `useMe()` y `usePermissions()` — tenant y permisos desde `GET /api/v1/me`
 - [ ] Lazy loading en todas las rutas con `React.lazy()` + `<Suspense>`
 - [ ] `useItemFilters` pattern — URL como estado para filtros de listados
 
@@ -2607,6 +2597,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
 - [ ] `src/test/msw/server.ts` + handlers por feature
 - [ ] `src/test/setup.ts` — MSW server lifecycle + `@testing-library/jest-dom`
 - [ ] Factories con `@faker-js/faker` por feature
+- [ ] Playwright en los flujos críticos (login y el alta principal del producto)
 
 ### Bootstrap
 
@@ -2621,30 +2612,30 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
 
 ## 19. Real-time: SSE y WebSockets [Tier 2]
 
+La conexión en tiempo real usa la **misma cookie de sesión** que el resto de la API: nunca un token en la URL ni en el handshake. Lo que llega del servidor son **datos del servidor**: se escribe en la caché de TanStack Query (`setQueryData` o `invalidateQueries`), nunca en Zustand.
+
 ### Opción A: Server-Sent Events con hook personalizado
 
 ```typescript
-// hooks/useSSE.ts
+// src/hooks/useSSE.ts
 import { useEffect, useRef, useCallback } from 'react';
-import { useAuthStore } from '@/store/auth.store';
+import { env } from '@/env';
 
 interface SSEOptions<T> {
-  url: string;
+  path: string;
   onMessage: (data: T) => void;
   onError?: (error: Event) => void;
   enabled?: boolean;
 }
 
-export function useSSE<T>({ url, onMessage, onError, enabled = true }: SSEOptions<T>) {
+export function useSSE<T>({ path, onMessage, onError, enabled = true }: SSEOptions<T>) {
   const eventSourceRef = useRef<EventSource | null>(null);
-  const accessToken = useAuthStore((s) => s.accessToken);
 
   const connect = useCallback(() => {
-    if (!enabled || !accessToken) return;
+    if (!enabled) return;
 
-    // Pasar el token como query param (SSE no soporta headers custom)
-    const sseUrl = `${url}?token=${accessToken}`;
-    const eventSource = new EventSource(sseUrl, { withCredentials: true });
+    // withCredentials manda la cookie de sesión; no hace falta token
+    const eventSource = new EventSource(`${env.VITE_API_BASE_URL}${path}`, { withCredentials: true });
 
     eventSource.onmessage = (event) => {
       try {
@@ -2663,7 +2654,7 @@ export function useSSE<T>({ url, onMessage, onError, enabled = true }: SSEOption
     };
 
     eventSourceRef.current = eventSource;
-  }, [url, accessToken, onMessage, onError, enabled]);
+  }, [path, onMessage, onError, enabled]);
 
   useEffect(() => {
     connect();
@@ -2672,22 +2663,16 @@ export function useSSE<T>({ url, onMessage, onError, enabled = true }: SSEOption
     };
   }, [connect]);
 }
-
-// Uso:
-// useSSE<Notification>({
-//   url: '/api/v1/notifications/stream',
-//   onMessage: (notification) => addNotification(notification),
-// });
 ```
 
-### Integración SSE con Zustand (notificaciones globales)
+### Integración SSE con TanStack Query (notificaciones globales)
 
 ```typescript
-// store/notifications.store.ts
-import { create } from 'zustand';
-import { immer } from 'zustand/middleware/immer';
+// src/features/notifications/api/notifications.api.ts
+import { queryOptions } from '@tanstack/react-query';
+import { api } from '@lib/api-client';
 
-interface Notification {
+export interface AppNotification {
   id: string;
   type: string;
   message: string;
@@ -2695,54 +2680,41 @@ interface Notification {
   createdAt: string;
 }
 
-interface NotificationsStore {
-  notifications: Notification[];
-  unreadCount: number;
-  addNotification: (notification: Notification) => void;
-  markAsRead: (id: string) => void;
-  markAllAsRead: () => void;
-}
-
-export const useNotificationsStore = create<NotificationsStore>()(
-  immer((set) => ({
-    notifications: [],
-    unreadCount: 0,
-
-    addNotification: (notification) =>
-      set((state) => {
-        state.notifications.unshift(notification);
-        if (!notification.read) state.unreadCount += 1;
+export const notificationQueries = {
+  list: () =>
+    queryOptions({
+      queryKey: ['notifications', 'list'],
+      queryFn: () => api.get<{ data: AppNotification[] }>('/api/v1/notifications'),
+      select: (envelope) => ({
+        notifications: envelope.data,
+        unreadCount: envelope.data.filter((n) => !n.read).length,
       }),
+    }),
+};
 
-    markAsRead: (id) =>
-      set((state) => {
-        const n = state.notifications.find((n) => n.id === id);
-        if (n && !n.read) {
-          n.read = true;
-          state.unreadCount -= 1;
-        }
-      }),
-
-    markAllAsRead: () =>
-      set((state) => {
-        state.notifications.forEach((n) => (n.read = true));
-        state.unreadCount = 0;
-      }),
-  })),
-);
+// markAsRead / markAllAsRead son mutations normales (§4) que invalidan ['notifications']
 ```
 
 ```typescript
 // Conectar SSE en el layout principal (una sola vez)
-// app/dashboard/layout.tsx o similar
 export function DashboardLayout({ children }: { children: React.ReactNode }) {
-  const addNotification = useNotificationsStore((s) => s.addNotification);
-  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  const queryClient = useQueryClient();
+  const { data: session } = authClient.useSession();
 
-  useSSE<Notification>({
-    url: '/api/v1/notifications/stream',
-    onMessage: addNotification,
-    enabled: isAuthenticated,
+  const onMessage = useCallback(
+    (notification: AppNotification) => {
+      // El evento actualiza la caché del servidor: la lista se re-renderiza sola
+      queryClient.setQueryData(notificationQueries.list().queryKey, (old) =>
+        old ? { ...old, data: [notification, ...old.data] } : old,
+      );
+    },
+    [queryClient],
+  );
+
+  useSSE<AppNotification>({
+    path: '/api/v1/notifications/stream',
+    onMessage,
+    enabled: !!session,
   });
 
   return <>{children}</>;
@@ -2752,15 +2724,16 @@ export function DashboardLayout({ children }: { children: React.ReactNode }) {
 ### Opción B: WebSockets con socket.io-client
 
 ```typescript
-// lib/socket.ts — singleton de la conexión
+// src/lib/socket.ts — singleton de la conexión
 import { io, Socket } from 'socket.io-client';
+import { env } from '@/env';
 
 let socket: Socket | null = null;
 
-export function getSocket(token: string): Socket {
+export function getSocket(): Socket {
   if (!socket) {
-    socket = io(`${process.env.NEXT_PUBLIC_API_URL}/ws`, {
-      auth: { token },
+    socket = io(`${env.VITE_API_BASE_URL}/ws`, {
+      withCredentials: true, // la cookie de sesión autentica el handshake
       reconnection: true,
       reconnectionDelay: 1000,
     });
@@ -2775,155 +2748,90 @@ export function disconnectSocket() {
 ```
 
 ```typescript
-// hooks/useSocket.ts
-import { useEffect, useRef } from 'react';
-import { Socket } from 'socket.io-client';
-import { getSocket } from '@/lib/socket';
-import { useAuthStore } from '@/store/auth.store';
+// src/hooks/useSocket.ts
+import { useEffect } from 'react';
+import { getSocket } from '@lib/socket';
+import { authClient } from '@lib/auth-client';
 
 export function useSocket<T>(event: string, handler: (data: T) => void) {
-  const accessToken = useAuthStore((s) => s.accessToken);
-  const socketRef = useRef<Socket | null>(null);
+  const { data: session } = authClient.useSession();
 
   useEffect(() => {
-    if (!accessToken) return;
+    if (!session) return;
 
-    socketRef.current = getSocket(accessToken);
-    socketRef.current.on(event, handler);
+    const socket = getSocket();
+    socket.on(event, handler);
 
     return () => {
-      socketRef.current?.off(event, handler);
+      socket.off(event, handler);
     };
-  }, [event, handler, accessToken]);
+  }, [event, handler, session]);
 }
 
-// Uso:
-// useSocket<Message>('message', (msg) => addMessage(msg));
+// Uso: el handler escribe en la caché de TanStack Query, como en la Opción A
+// useSocket<Message>('message', (msg) => queryClient.invalidateQueries({ queryKey: ['messages'] }));
+// Al cerrar sesión, llamar a disconnectSocket()
 ```
 
-> 📌 **SSE vs WebSockets en el cliente**: SSE usa `EventSource` nativo del browser — sin dependencias extra. WebSockets requiere `socket.io-client` (~45KB). Para notificaciones unidireccionales, preferir SSE siempre.
+> 📌 **SSE vs WebSockets en el cliente**: SSE usa `EventSource` nativo del browser — sin dependencias extra. WebSockets requiere `socket.io-client`. Para notificaciones unidireccionales, preferir SSE siempre.
 
 ---
 
 ## 20. RBAC en UI: Permisos granulares en componentes [Tier 2]
 
 > Complemento del RBAC del backend. El frontend debe ocultar/deshabilitar elementos según los permisos del usuario — no como seguridad (la seguridad real está en el backend), sino como UX.
+> Los permisos **no se escriben en el frontend**: los calcula el backend y llegan en `GET /api/v1/me` (§13). Una matriz de roles copiada en el cliente se desincroniza con la del backend.
 
 ### Hook usePermissions
 
 ```typescript
-// hooks/usePermissions.ts
-import { useAuthStore } from '@/store/auth.store';
-
-type Role = 'ROOT' | 'ADMIN' | 'USER';
-type Action = 'read' | 'create' | 'update' | 'delete' | 'manage';
-type Resource = 'orders' | 'users' | 'products' | 'reports' | string;
-
-// Matriz de permisos por rol
-const PERMISSIONS: Record<Role, Record<Resource, Action[]>> = {
-  ROOT: {
-    orders: ['read', 'create', 'update', 'delete', 'manage'],
-    users: ['read', 'create', 'update', 'delete', 'manage'],
-    products: ['read', 'create', 'update', 'delete', 'manage'],
-    reports: ['read', 'manage'],
-  },
-  ADMIN: {
-    orders: ['read', 'create', 'update', 'delete'],
-    users: ['read', 'create', 'update'],
-    products: ['read', 'create', 'update'],
-    reports: ['read'],
-  },
-  USER: {
-    orders: ['read', 'create'],
-    users: ['read'],
-    products: ['read'],
-    reports: [],
-  },
-};
+// src/features/auth/hooks/usePermissions.ts
+import { useMe, type Permission } from '../api/me.api';
 
 export function usePermissions() {
-  const role = useAuthStore((s) => s.user?.role as Role);
+  const { data: me } = useMe();
 
-  const can = (action: Action, resource: Resource): boolean => {
-    if (!role) return false;
-    const permissions = PERMISSIONS[role]?.[resource] ?? [];
-    return permissions.includes(action) || permissions.includes('manage');
-  };
+  const can = (permission: Permission): boolean => me?.permissions.includes(permission) ?? false;
+  const cannot = (permission: Permission): boolean => !can(permission);
 
-  const cannot = (action: Action, resource: Resource): boolean => !can(action, resource);
-
-  return { can, cannot, role };
+  return { can, cannot };
 }
 ```
 
 ### Componente Can
 
 ```typescript
-// components/ui/can.tsx
-import { usePermissions } from '@/hooks/usePermissions';
-
-type Action = 'read' | 'create' | 'update' | 'delete' | 'manage';
+// src/components/ui/can.tsx
+import { usePermissions, type Permission } from '@features/auth';
 
 interface CanProps {
-  action: Action;
-  resource: string;
+  permission: Permission;
   children: React.ReactNode;
   fallback?: React.ReactNode;
 }
 
-export function Can({ action, resource, children, fallback = null }: CanProps) {
+export function Can({ permission, children, fallback = null }: CanProps) {
   const { can } = usePermissions();
-  return can(action, resource) ? <>{children}</> : <>{fallback}</>;
+  return can(permission) ? <>{children}</> : <>{fallback}</>;
 }
 
 // Uso:
-// <Can action="delete" resource="orders">
+// <Can permission="orders:delete">
 //   <Button variant="destructive">Eliminar orden</Button>
 // </Can>
 //
 // Con fallback:
-// <Can action="create" resource="users" fallback={<Tooltip content="Sin permisos"><Button disabled>Agregar usuario</Button></Tooltip>}>
+// <Can permission="users:create" fallback={<Tooltip content="Sin permisos"><Button disabled>Agregar usuario</Button></Tooltip>}>
 //   <Button>Agregar usuario</Button>
 // </Can>
 ```
 
 ### Integración con rutas protegidas
 
-```typescript
-// components/protected-route.tsx — extender el existente con roles
-interface ProtectedRouteProps {
-  children: React.ReactNode;
-  requiredRole?: Role;
-  requiredPermission?: { action: Action; resource: string };
-  redirectTo?: string;
-}
+`ProtectedRoute` (§13) recibe el permiso que exige la ruta:
 
-export function ProtectedRoute({
-  children,
-  requiredRole,
-  requiredPermission,
-  redirectTo = '/login',
-}: ProtectedRouteProps) {
-  const { isAuthenticated, user } = useAuthStore();
-  const { can } = usePermissions();
-
-  if (!isAuthenticated) {
-    return <Navigate to={redirectTo} replace />;
-  }
-
-  if (requiredRole && !hasRole(user?.role, requiredRole)) {
-    return <Navigate to="/403" replace />;
-  }
-
-  if (requiredPermission && !can(requiredPermission.action, requiredPermission.resource)) {
-    return <Navigate to="/403" replace />;
-  }
-
-  return <>{children}</>;
-}
-
-// Uso en el router:
-// <ProtectedRoute requiredPermission={{ action: 'manage', resource: 'users' }}>
+```tsx
+// <ProtectedRoute permission="users:update">
 //   <UsersManagementPage />
 // </ProtectedRoute>
 ```
@@ -2935,7 +2843,7 @@ export function ProtectedRoute({
 // — da contexto al usuario de que existe la funcionalidad pero no tiene acceso
 
 const { can } = usePermissions();
-const canDelete = can('delete', 'orders');
+const canDelete = can('orders:delete');
 
 // ✅ Deshabilitar con tooltip explicativo
 <TooltipProvider>
@@ -2961,4 +2869,3 @@ const canDelete = can('delete', 'orders');
 ---
 
 _Mantener actualizado al establecer nuevos patrones en el proyecto._
-_Última actualización: 2026-03-19_
