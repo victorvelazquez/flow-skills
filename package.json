@@ -84,6 +84,7 @@
     "scripts/lib/helpers.mjs",
     "scripts/lib/process-control.mjs",
     "scripts/lib/scope.mjs",
+    "scripts/lib/secret-scan.mjs",
     "skills/flow-audit-fix/**",
     "skills/flow-audit/**",
     "skills/flow-avance/**",
