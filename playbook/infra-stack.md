@@ -1,9 +1,11 @@
 # Infra Stack Reference
 
 > Referencia de infraestructura, DevOps y despliegue para proyectos backend NestJS.
-> Tecnologías seleccionadas por adopción en mercado 2025-2026, costo-beneficio y compatibilidad con el stack.
+> Sin versiones: se instala la última estable al iniciar y la versión vive en el proyecto (lockfile, `.nvmrc`,
+> las imágenes de `.env` y el SHA de cada acción), no en este documento.
+> Un proyecto que se aparta de este documento lo deja escrito en un ADR propio; sin ADR, vale este documento
+> (ver `.agent/rules/playbook.md`).
 > Ver `backend-stack.md` para el stack de aplicación. Ver `backend-patterns.md` para patrones de código.
-> Última actualización: 2026-03-28
 
 ---
 
@@ -24,30 +26,36 @@
 13. [Checklist de Setup](#13-checklist-de-setup)
 14. [Frontend Deployment](#14-frontend-deployment)
 15. [Monorepo Setup (pnpm workspaces + Turborepo)](#15-monorepo-setup-pnpm-workspaces--turborepo)
+16. [Estándares de Deployment por Tier](#16--estándares-de-deployment-por-tier)
 
 ---
 
 ## 1. Stack de Infraestructura
 
-| Categoría          | Tecnología                                     | Versión | Tier   |
-| ------------------ | ---------------------------------------------- | ------- | ------ |
-| Containerización   | Docker multi-stage                             | 27.x    | Base   |
-| Orquestación local | Docker Compose v2                              | 2.x     | Base   |
-| Registry           | GitHub Container Registry (GHCR)               | —       | Base   |
-| CI/CD              | GitHub Actions                                 | —       | Tier 1 |
-| Secrets en CI      | GitHub Actions Secrets + Environments          | —       | Tier 1 |
-| Migraciones        | Prisma migrate deploy (step separado)          | —       | Base   |
-| DB en prod         | PostgreSQL 17 (managed: RDS / Supabase / Neon) | 17      | Base   |
-| Redis en prod      | Redis 7 (managed: Upstash / ElastiCache)       | 7.x     | Tier 2 |
-| Orquestación prod  | Kubernetes (EKS / GKE / DigitalOcean)          | 1.30+   | Tier 2 |
-| Ingress            | Nginx Ingress Controller                       | —       | Tier 2 |
-| TLS                | cert-manager + Let's Encrypt                   | —       | Tier 2 |
-| Secrets en prod    | Kubernetes Secrets (base) / Vault / AWS SSM    | —       | Tier 2 |
-| Monitoring         | Grafana + Loki (logs) + Prometheus (métricas)  | —       | Tier 3 |
-| Tracing            | Grafana Tempo + OpenTelemetry                  | —       | Tier 3 |
-| Alerting           | Grafana Alerting / PagerDuty                   | —       | Tier 3 |
-| CDN / WAF          | Cloudflare                                     | —       | Tier 2 |
-| Feature flags      | Unleash self-hosted                            | —       | Tier 3 |
+| Categoría              | Tecnología                                         | Tier   |
+| ---------------------- | -------------------------------------------------- | ------ |
+| Containerización       | Docker multi-stage                                 | Base   |
+| Orquestación local     | Docker Compose                                     | Base   |
+| Registry               | GitHub Container Registry (GHCR)                   | Base   |
+| Monitoreo de errores   | Sentry, con alerta por error nuevo                 | Base   |
+| Alertas de dependencias | Dependabot o Renovate + `pnpm audit` en CI        | Base   |
+| CI/CD                  | GitHub Actions                                     | Tier 1 |
+| Secrets en CI          | GitHub Actions Secrets + Environments              | Tier 1 |
+| Migraciones            | Prisma migrate deploy (step separado)              | Base   |
+| DB en prod             | PostgreSQL (managed: RDS / Supabase / Neon)        | Base   |
+| Redis en prod          | Redis (managed: Upstash / ElastiCache)             | Tier 2 |
+| Orquestación prod      | Kubernetes (EKS / GKE / DigitalOcean)              | Tier 2 |
+| Ingress                | Nginx Ingress Controller                           | Tier 2 |
+| TLS                    | cert-manager + Let's Encrypt                       | Tier 2 |
+| Secrets en prod        | Kubernetes Secrets (base) / Vault / AWS SSM        | Tier 2 |
+| Monitoring             | Grafana + Loki (logs) + Prometheus (métricas)      | Tier 3 |
+| Tracing                | Grafana Tempo + OpenTelemetry                      | Tier 3 |
+| Alerting               | Grafana Alerting / PagerDuty                       | Tier 3 |
+| CDN / WAF              | Cloudflare                                         | Tier 2 |
+| Feature flags          | Unleash self-hosted                                | Tier 3 |
+
+> PostgreSQL y Redis usan en desarrollo, en CI y en las pruebas la **misma versión mayor que producción**, fijada una
+> sola vez en el proyecto (`POSTGRES_IMAGE` y `REDIS_IMAGE` de `.env.example`).
 
 ---
 
@@ -56,10 +64,12 @@
 ### 🟢 Base — Todo proyecto desde el día 1
 
 - Docker multi-stage (imagen de producción sin devDependencies, non-root user)
-- Docker Compose local con PostgreSQL 17 + pgAdmin (o Adminer)
+- Docker Compose local con PostgreSQL + Adminer, en la misma mayor que producción
 - `.env.example` completo y documentado
 - GitHub Container Registry para imágenes
 - Migraciones como step explícito, nunca dentro de la app
+- Sentry con alerta por error nuevo (ver §10)
+- Alertas de dependencias (Dependabot o Renovate) y `pnpm audit` en CI (ver §5)
 
 ### 🟡 Tier 1 — CI/CD básico
 
@@ -97,32 +107,31 @@
 > 📌 **Fuente de verdad**: Este es el Dockerfile canónico del proyecto. `backend-stack.md` referencia esta sección.
 
 ```dockerfile
-# Stage 1: instalar dependencias
-FROM node:22-alpine AS deps
-WORKDIR /app
-COPY package*.json ./
-RUN npm ci --frozen-lockfile
+# La versión de Node sale de .nvmrc: docker build --build-arg NODE_VERSION="$(cat .nvmrc)" .
+ARG NODE_VERSION
 
-# Stage 2: compilar TypeScript
-FROM node:22-alpine AS builder
+# Stage 1: instalar dependencias (pnpm llega con corepack, según `packageManager` de package.json)
+FROM node:${NODE_VERSION}-alpine AS deps
 WORKDIR /app
+RUN corepack enable
+COPY package.json pnpm-lock.yaml ./
+RUN pnpm install --frozen-lockfile
+
+# Stage 2: generar Prisma client y compilar TypeScript
+FROM node:${NODE_VERSION}-alpine AS builder
+WORKDIR /app
+RUN corepack enable
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
-RUN npm run build
-# Generar Prisma client en el builder
-RUN npx prisma generate
+RUN pnpm prisma generate
+RUN pnpm build
 
-# Stage 3: podar devDependencies
-FROM node:22-alpine AS pruner
-WORKDIR /app
-COPY --from=builder /app/dist ./dist
-COPY --from=builder /app/node_modules ./node_modules
-COPY --from=builder /app/prisma ./prisma
-COPY package*.json ./
-RUN npm ci --omit=dev --frozen-lockfile
+# Stage 3: podar devDependencies (conserva el client generado)
+FROM builder AS pruner
+RUN pnpm prune --prod
 
 # Stage 4: runtime mínimo — non-root user
-FROM node:22-alpine AS runtime
+FROM node:${NODE_VERSION}-alpine AS runtime
 WORKDIR /app
 
 # Non-root user para seguridad
@@ -193,10 +202,10 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-    command: npm run start:dev
+    command: pnpm start:dev
 
   postgres:
-    image: postgres:17-alpine
+    image: ${POSTGRES_IMAGE:?definir en .env, misma mayor que producción}
     ports:
       - '5432:5432'
     environment:
@@ -212,7 +221,7 @@ services:
       retries: 5
 
   redis:
-    image: redis:7-alpine
+    image: ${REDIS_IMAGE:?definir en .env, misma mayor que producción}
     ports:
       - '6379:6379'
     command: redis-server --appendonly yes
@@ -239,6 +248,7 @@ volumes:
 
 > **Gotchas**
 >
+> - `POSTGRES_IMAGE` y `REDIS_IMAGE` viven en `.env` (y en `.env.example`): CI y Testcontainers usan las mismas.
 > - `condition: service_healthy` — espera que la DB esté lista antes de iniciar la API.
 > - `target: builder` en dev para tener TypeScript disponible para hot reload.
 > - Redis con `--appendonly yes` — persistencia en disco para no perder jobs al reiniciar.
@@ -272,38 +282,45 @@ jobs:
       packages: write
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@<sha>
 
-      - uses: actions/setup-node@v4
+      - uses: pnpm/action-setup@<sha> # versión de pnpm: `packageManager` de package.json
+
+      - uses: actions/setup-node@<sha>
         with:
-          node-version: '22'
-          cache: 'npm'
+          node-version-file: .nvmrc
+          cache: pnpm
 
       - name: Install dependencies
-        run: npm ci --frozen-lockfile
+        run: pnpm install --frozen-lockfile
 
       - name: Lint
-        run: npm run lint
+        run: pnpm lint
 
       - name: Type check
-        run: npm run typecheck
+        run: pnpm typecheck
 
       - name: Unit tests + coverage
-        run: npm run test:cov
-        # Falla si coverage < threshold configurado en jest.config
+        run: pnpm test:cov
+        # Falla si coverage < thresholds de vitest.config.ts (testing-strategy.md §14)
 
       - name: Security audit
-        run: npm audit --audit-level=high
+        run: pnpm audit --audit-level high
 
       - name: Build
-        run: npm run build
+        run: pnpm build
+
+      - name: Node version
+        id: node
+        run: echo "version=$(cat .nvmrc)" >> "$GITHUB_OUTPUT"
 
       - name: Build Docker image
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@<sha>
         with:
           context: .
           push: ${{ github.ref == 'refs/heads/main' }}
           tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
+          build-args: "NODE_VERSION=${{ steps.node.outputs.version }}"
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -316,7 +333,7 @@ jobs:
     steps:
       - name: Run migrations
         run: |
-          npx prisma migrate deploy
+          pnpm prisma migrate deploy
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
 
@@ -343,10 +360,10 @@ jobs:
     environment: production
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@<sha>
 
       - name: Run migrations (production)
-        run: npx prisma migrate deploy
+        run: pnpm prisma migrate deploy
         env:
           DATABASE_URL: ${{ secrets.PROD_DATABASE_URL }}
 
@@ -354,18 +371,40 @@ jobs:
         run: echo "Deploy tag ${{ github.ref_name }} to production"
 ```
 
+### Alertas de dependencias (Base)
+
+Desde el día 1, aunque todavía no haya pipeline de deploy: el bot abre un PR por cada actualización y por cada
+vulnerabilidad, incluidas las acciones del workflow.
+
+```yaml
+# .github/dependabot.yml
+version: 2
+updates:
+  - package-ecosystem: npm # cubre pnpm-lock.yaml
+    directory: /
+    schedule: { interval: weekly }
+    groups:
+      auth: { patterns: ['better-auth*'] } # PR propio: el parche de la librería de auth entra en 7 días (backend-stack.md)
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+```
+
+> Renovate es el desvío equivalente (`renovate.json`); el control es el mismo: el bot está activo y sus PR se revisan.
+
 > **Reglas de CI**
 >
 > - Tests y audit **antes** del build — si fallan, no se gasta tiempo buildeando.
-> - Coverage threshold en `jest.config` — no en el pipeline (falla desde la herramienta).
+> - Coverage threshold en `vitest.config.ts` — no en el pipeline (falla desde la herramienta).
 > - `--frozen-lockfile` en CI — garantiza que nadie instaló una versión diferente localmente.
 > - Migraciones como step explícito **antes** del deploy, nunca dentro de la app.
 > - Usar `cache-from/cache-to: type=gha` en Docker build — reduce tiempo de build un 50-70%.
 
 > **Gotchas de workflows de GitHub Actions**
 >
-> - **Siempre usar `actions/checkout@v4`** — v3 usa Node 16 (EOL desde sept 2023). v4 usa Node 20 LTS. Aplica a TODOS los jobs del workflow, no solo al primero.
-> - **`BUILD_ARGS` siempre entre comillas** — si el valor contiene `+`, `-` u otros caracteres especiales (ej. versiones semver con metadata `1.3.2-dev+abc123`), el parser de GitHub Actions puede romper el argumento silenciosamente. Siempre: `BUILD_ARGS: "APP_VERSION=${{ steps.version.outputs.version }}"`.
+> - **Acciones fijadas por SHA** (`uses: actions/checkout@<sha> # vN`), en TODOS los jobs: un tag se puede mover, un
+>   SHA no. Dependabot (`github-actions`) o Renovate las actualiza; nunca una rama ni un tag móvil.
+> - **`build-args` siempre entre comillas** — si el valor contiene `+`, `-` u otros caracteres especiales (ej. versiones semver con metadata `1.3.2-dev+abc123`), el parser de GitHub Actions puede romper el argumento silenciosamente. Siempre: `build-args: "APP_VERSION=${{ steps.version.outputs.version }}"`.
 > - **No excluir `.github/workflows/**`en`paths-ignore`** — es el error más común y peligroso: los cambios al workflow mergean a `main`sin disparar el pipeline, van "ciegos" a producción sin ninguna validación. Solo tiene sentido excluir workflows si el workflow hace`git push`de vuelta al branch disparador (loop). En el 99% de los casos no lo hace — no uses`paths-ignore` para workflows.
 >
 > ```yaml
@@ -409,7 +448,7 @@ spec:
       initContainers:
         - name: run-migrations
           image: ghcr.io/org/api:latest
-          command: ['npx', 'prisma', 'migrate', 'deploy']
+          command: ['pnpm', 'prisma', 'migrate', 'deploy']
           envFrom:
             - secretRef:
                 name: api-secrets
@@ -577,17 +616,17 @@ const pool = new Pool({
 
 ```bash
 # Desarrollo: crear y aplicar migración
-npx prisma migrate dev --name add_item_status
+pnpm prisma migrate dev --name add_item_status
 
 # CI/CD y producción: solo aplicar migraciones existentes (no crea nuevas)
-npx prisma migrate deploy
+pnpm prisma migrate deploy
 
 # Verificar estado de migraciones
-npx prisma migrate status
+pnpm prisma migrate status
 
 # Nunca en producción:
-# npx prisma db push      ← bypasea el historial de migraciones
-# npx prisma migrate reset ← DESTRUCTIVO
+# pnpm prisma db push      ← bypasea el historial de migraciones
+# pnpm prisma migrate reset ← DESTRUCTIVO
 ```
 
 ### Backup automático
@@ -717,10 +756,13 @@ Output en producción (JSON por línea, parseable por Loki/CloudWatch):
 }
 ```
 
-### Tier 2 — Error tracking (Sentry)
+### Base — Error tracking (Sentry)
+
+Desde el día 1, con una alerta por error nuevo; en Tier 2 se suman alertas por umbral de error rate. Se inicializa en
+`src/instrumentation.ts`, importado antes que cualquier módulo (ver `backend-stack.md` §Configuración Base).
 
 ```typescript
-// src/main.ts
+// src/instrumentation.ts
 import * as Sentry from '@sentry/nestjs';
 import { nodeProfilingIntegration } from '@sentry/profiling-node';
 
@@ -757,7 +799,7 @@ sdk.start();
 
 ```typescript
 // src/main.ts
-import './instrumentation'; // PRIMERO — antes que NestJS
+import './instrumentation'; // PRIMERO — Sentry y OTel antes que NestJS
 ```
 
 ### Stack de observabilidad self-hosted (Tier 3)
@@ -851,8 +893,10 @@ spec:
 ### HTTPS / TLS
 
 ```bash
-# cert-manager con Let's Encrypt (en K8s)
-kubectl apply -f https://github.com/cert-manager/cert-manager/releases/download/v1.14.0/cert-manager.yaml
+# cert-manager con Let's Encrypt (en K8s); la versión del chart la fija el repo de infra (--version)
+helm repo add jetstack https://charts.jetstack.io
+helm install cert-manager jetstack/cert-manager \
+  --namespace cert-manager --create-namespace --set crds.enabled=true
 
 # ClusterIssuer
 kubectl apply -f - <<EOF
@@ -882,7 +926,7 @@ EOF
 ```typescript
 // ❌ Race condition en rolling updates — múltiples pods migran simultáneamente
 async onModuleInit() {
-  await exec('npx prisma migrate deploy');
+  await exec('pnpm prisma migrate deploy');
 }
 
 // ✅ Init Container en K8s (corre antes del pod, una sola vez por deploy)
@@ -983,7 +1027,7 @@ on:
       - '*.md'
 ```
 
-> **Por qué es peligroso**: si el único cambio en un PR es el workflow (ej. actualizar `checkout@v3 → v4` o agregar un step de audit), el pipeline **no se ejecuta** al mergear. El cambio llega a producción sin lint, sin tests, sin validación. La mayoría de los pipelines no hacen `git push` de vuelta al branch disparador, por lo que no existe riesgo de loop — no hay razón para excluir los propios workflows.
+> **Por qué es peligroso**: si el único cambio en un PR es el workflow (ej. actualizar el SHA de una acción o agregar un step de audit), el pipeline **no se ejecuta** al mergear. El cambio llega a producción sin lint, sin tests, sin validación. La mayoría de los pipelines no hacen `git push` de vuelta al branch disparador, por lo que no existe riesgo de loop — no hay razón para excluir los propios workflows.
 
 ---
 
@@ -996,10 +1040,12 @@ on:
 - [ ] Dockerfile multi-stage con non-root user y `HEALTHCHECK`
 - [ ] `.dockerignore` configurado (excluye `node_modules`, `.env*`, `dist`)
 - [ ] `.env.example` completo con todas las variables y valores de ejemplo
-- [ ] Docker Compose local con PostgreSQL 17 + Redis 7 + health checks
-- [ ] `npm run docker:up` alias en `package.json`
-- [ ] Migraciones como comando explícito (`npx prisma migrate deploy`) — NUNCA en la app
+- [ ] Docker Compose local con PostgreSQL + Redis + health checks, imágenes desde `POSTGRES_IMAGE` y `REDIS_IMAGE`
+- [ ] `pnpm docker:up` alias en `package.json`
+- [ ] Migraciones como comando explícito (`pnpm prisma migrate deploy`) — NUNCA en la app
 - [ ] GHCR configurado como registry
+- [ ] Sentry (`@sentry/nestjs` y `@sentry/react`) con alerta por error nuevo
+- [ ] Dependabot o Renovate activo (`npm` + `github-actions`), con PR propio para la librería de auth
 
 #### `.gitattributes` recomendado
 
@@ -1029,7 +1075,7 @@ on:
 
 Equivalentes en otros package managers:
 
-- **npm**: campo `"overrides"` en `package.json` (npm 8.3+)
+- **npm**: campo `"overrides"` en `package.json`
 - **yarn**: campo `"resolutions"` en `package.json`
 
 > **Cuándo usarlo**: cuando `pnpm audit` reporta una vulnerabilidad en una dependencia transitiva que el owner directo no ha actualizado aún. Documentar siempre el motivo en un comentario o en el PR. Revisar periódicamente si ya no es necesario (el owner pudo haber actualizado).
@@ -1070,14 +1116,15 @@ Separar los patrones por workspace para que cada app use su propia config de ESL
 ### 🟡 Tier 1 — CI/CD básico
 
 - [ ] GitHub Actions: `lint → typecheck → test:cov → audit → build → push`
-- [ ] **`actions/checkout@v4`** en TODOS los jobs — v3 usa Node 16 (EOL); v4 usa Node 20 LTS
-- [ ] Coverage threshold configurado en `jest.config` (mínimo 70% lines)
-- [ ] `npm audit --audit-level=high` — falla el pipeline si hay vulnerabilidades altas
+- [ ] **Acciones fijadas por SHA** en TODOS los jobs, actualizadas por el bot de dependencias
+- [ ] Node desde `.nvmrc` (`node-version-file`) y pnpm desde `packageManager`; ninguna versión escrita en el workflow
+- [ ] Coverage threshold configurado en `vitest.config.ts` (según tier, ver `testing-strategy.md` §13)
+- [ ] `pnpm audit --audit-level high` — falla el pipeline si hay vulnerabilidades altas
 - [ ] GitHub Environments: `staging` + `production` con secrets separados
-- [ ] Secrets: `DATABASE_URL`, `REDIS_URL`, `JWT_PUBLIC_KEY`, `SENTRY_DSN`
+- [ ] Secrets: `DATABASE_URL`, `REDIS_URL`, `AUTH_SECRET`, `SENTRY_DSN`
 - [ ] Deploy a staging automático en merge a `main`
 - [ ] Docker layer caching en CI (`cache-from/cache-to: type=gha`)
-- [ ] **`BUILD_ARGS` entre comillas** en workflows — versiones semver con `+` o `-` rompen silenciosamente si no están citadas: `BUILD_ARGS: "APP_VERSION=${{ steps.version.outputs.version }}"`
+- [ ] **`build-args` entre comillas** en workflows — versiones semver con `+` o `-` rompen silenciosamente si no están citadas: `build-args: "APP_VERSION=${{ steps.version.outputs.version }}"`
 - [ ] **`paths-ignore` no incluye `.github/workflows/**`\*\* — ver anti-pattern ❌ 7
 
 ### 🟠 Tier 2 — Producción K8s
@@ -1094,7 +1141,7 @@ Separar los patrones por workspace para que cada app use su propia config de ESL
 - [ ] Cloudflare con proxy habilitado (no DNS only)
 - [ ] Redis managed (Upstash / ElastiCache) con TLS
 - [ ] PostgreSQL managed con backups automáticos habilitados
-- [ ] `@sentry/nestjs` configurado con DSN de producción
+- [ ] Alertas de Sentry por umbral de error rate, con el DSN de producción
 
 ### 🔴 Tier 3 — Observabilidad completa
 
@@ -1111,7 +1158,7 @@ Separar los patrones por workspace para que cada app use su propia config de ESL
 
 ## 14. Frontend Deployment
 
-El frontend React/Next.js se puede desplegar en dos plataformas según el contexto del proyecto.
+El frontend React + Vite (ver `frontend-stack.md`) es estático y se puede desplegar en dos plataformas según el contexto del proyecto.
 
 ---
 
@@ -1142,23 +1189,24 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@<sha>
+      - uses: pnpm/action-setup@<sha>
+      - uses: actions/setup-node@<sha>
         with:
-          node-version: '22'
-      - run: npm ci
-      - run: npm run build
-      - uses: cloudflare/pages-action@v1
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - uses: cloudflare/wrangler-action@<sha>
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          projectName: my-project
-          directory: out  # o .next para Next.js
+          command: pages deploy dist --project-name=my-project
 ```
 
 **Variables de entorno:**
-Configuradas en el dashboard de Cloudflare Pages → Settings → Environment Variables.
-Prefijo `NEXT_PUBLIC_` para variables expuestas al cliente.
+Configuradas como secrets del workflow (se hornean en el build).
+Prefijo `VITE_` para variables expuestas al cliente.
 
 ---
 
@@ -1185,22 +1233,24 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@<sha>
+      - uses: pnpm/action-setup@<sha>
+      - uses: actions/setup-node@<sha>
         with:
-          node-version: '22'
-      - run: npm ci
-      - run: npm run build
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
       
       - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@v4
+        uses: aws-actions/configure-aws-credentials@<sha>
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-region: us-east-1
           
       - name: Deploy to S3
-        run: aws s3 sync ./out s3://${{ secrets.S3_BUCKET }} --delete
+        run: aws s3 sync ./dist s3://${{ secrets.S3_BUCKET }} --delete
         
       - name: Invalidate CloudFront cache
         run: |
@@ -1211,7 +1261,7 @@ jobs:
 
 **Variables de entorno:**
 - Build time: configuradas como secrets en GitHub Actions
-- Prefijo `NEXT_PUBLIC_` o `VITE_` para variables expuestas al cliente
+- Prefijo `VITE_` para variables expuestas al cliente
 - Las variables se hornean en el bundle en build time — un cambio requiere rebuild
 
 > ⚠️ **Next.js en AWS S3**: S3 no soporta SSR. Para Next.js con SSR en AWS usar **AWS Amplify** o desplegar el servidor Next.js en **EC2/ECS/Railway**.
@@ -1243,10 +1293,9 @@ jobs:
 my-project/
 ├── apps/
 │   ├── backend/          ← NestJS + Fastify
-│   └── frontend/         ← Next.js o Vite + React
+│   └── frontend/         ← React + Vite
 ├── packages/
-│   ├── types/            ← Tipos compartidos (ApiEnvelope, DTOs, etc.)
-│   ├── zod-schemas/      ← Schemas Zod compartidos (backend + frontend)
+│   ├── schemas/          ← @repo/schemas: esquemas Zod y tipos del envelope (api-contract.md §13)
 │   └── test-utils/       ← Factories y helpers de testing compartidos
 ├── package.json          ← Root workspace
 ├── pnpm-workspace.yaml
@@ -1277,18 +1326,12 @@ packages:
     "lint": "turbo run lint",
     "typecheck": "turbo run typecheck",
     "format": "prettier --write \"**/*.{ts,tsx,json,md}\""
-  },
-  "devDependencies": {
-    "turbo": "^2.0.0",
-    "prettier": "^3.0.0",
-    "typescript": "^5.7.0"
-  },
-  "engines": {
-    "node": ">=22.0.0",
-    "pnpm": ">=9.0.0"
   }
 }
 ```
+
+> `turbo`, `prettier` y `typescript` se instalan con `pnpm add -D -w` en su última estable; el lockfile fija la versión.
+> `packageManager` (pnpm) y `engines.node` (la LTS de `.nvmrc`) los escribe el proyecto al iniciar, no el playbook.
 
 ### turbo.json
 
@@ -1299,7 +1342,7 @@ packages:
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
-      "outputs": ["dist/**", ".next/**", "!.next/cache/**"]
+      "outputs": ["dist/**"]
     },
     "dev": {
       "cache": false,
@@ -1323,16 +1366,14 @@ packages:
 }
 ```
 
-### Package compartido: @repo/types
+### Package compartido: @repo/schemas
 
 ```json
-// packages/types/package.json
+// packages/schemas/package.json
 {
-  "name": "@repo/types",
-  "version": "0.0.1",
+  "name": "@repo/schemas",
   "private": true,
-  "main": "./src/index.ts",
-  "types": "./src/index.ts",
+  "type": "module",
   "exports": {
     ".": "./src/index.ts"
   }
@@ -1340,99 +1381,53 @@ packages:
 ```
 
 ```typescript
-// packages/types/src/index.ts
-export interface PaginatedMeta {
-  total: number;
-  page: number;
-  limit: number;
-  totalPages: number;
-  hasNextPage: boolean;
-  hasPreviousPage: boolean;
-}
+// packages/schemas/src/index.ts
+// Esquemas Zod compartidos entre backend y frontend — un solo lugar para validación
+export * from './envelope'; // Envelope, PaginatedMeta, ErrorEnvelope (api-contract.md §4)
+export * from './item';     // createItemSchema, itemSchema (api-contract.md §13)
 
-export interface SingleEnvelope<T> {
-  data: T;
-  meta: Record<string, unknown>;
-  error: null;
-}
-
-export interface PaginatedEnvelope<T> {
-  data: T[];
-  meta: PaginatedMeta;
-  error: null;
-}
-
-export interface ApiError {
-  code: string;
-  message: string;
-  details?: Record<string, unknown>;
-}
-
-export interface ErrorEnvelope {
-  data: null;
-  meta: Record<string, unknown>;
-  error: ApiError;
-}
-
-export type ApiEnvelope<T> = SingleEnvelope<T> | PaginatedEnvelope<T> | ErrorEnvelope;
+// Backend: export class CreateItemDto extends createZodDto(createItemSchema) {}
+// Frontend: useForm<CreateItemInput>({ resolver: zodResolver(createItemSchema) })
 ```
+
+> El envelope de éxito es `{ data, meta }` y el de error `{ error }`: ninguno lleva el campo del otro
+> (`api-contract.md` §2 y §4). Los tipos se copian de ahí, no se redefinen en cada app.
 
 ```json
 // tsconfig.json en apps/backend y apps/frontend
 {
   "compilerOptions": {
     "paths": {
-      "@repo/types": ["../../packages/types/src/index.ts"],
-      "@repo/zod-schemas": ["../../packages/zod-schemas/src/index.ts"],
+      "@repo/schemas": ["../../packages/schemas/src/index.ts"],
       "@repo/test-utils": ["../../packages/test-utils/src/index.ts"]
     }
   }
 }
 ```
 
-### Package compartido: @repo/zod-schemas
-
-```typescript
-// packages/zod-schemas/src/index.ts
-// Schemas Zod compartidos entre backend y frontend — un solo lugar para validación
-import { z } from 'zod';
-
-export const CreateUserSchema = z.object({
-  email: z.string().email(),
-  password: z.string().min(8).max(100),
-  name: z.string().min(1).max(100),
-});
-
-export type CreateUserDto = z.infer<typeof CreateUserSchema>;
-
-// Backend: export class CreateUserDto extends createZodDto(CreateUserSchema) {}
-// Frontend: useForm<CreateUserDto>({ resolver: zodResolver(CreateUserSchema) })
-```
-
 ### Consumo entre apps
 
 ```typescript
 // apps/backend — instalar el package
-// pnpm add @repo/types --filter=backend
+// pnpm add @repo/schemas --filter=backend --workspace
 
-// apps/backend/src/modules/items/items.controller.ts
-import type { PaginatedEnvelope } from '@repo/types';
-import type { Item } from './domain/item.entity';
+// apps/backend/src/modules/items/dto/create-item.dto.ts
+import { createZodDto } from 'nestjs-zod';
+import { createItemSchema } from '@repo/schemas';
 
-// El tipo del response ahora es compartido con el frontend
-async findAll(): Promise<PaginatedEnvelope<Item>> { ... }
+// El mismo esquema valida el request en el backend y el formulario en el frontend
+export class CreateItemDto extends createZodDto(createItemSchema) {}
 ```
 
 ```typescript
 // apps/frontend — instalar el package
-// pnpm add @repo/types --filter=frontend
+// pnpm add @repo/schemas --filter=frontend --workspace
 
 // apps/frontend/src/api/items.ts
-import type { PaginatedEnvelope } from '@repo/types';
-import type { Item } from '@repo/types';
+import type { Envelope, Item, PaginatedMeta } from '@repo/schemas';
 
 // Si el backend cambia la forma del envelope, el frontend falla en TypeScript inmediatamente
-const response: PaginatedEnvelope<Item> = await api.get('/items');
+const response = await api.get<Envelope<Item[], PaginatedMeta>>('/api/v1/items');
 ```
 
 ### CI/CD con Turborepo (GitHub Actions)
@@ -1450,33 +1445,22 @@ on:
 jobs:
   ci:
     runs-on: ubuntu-latest
-
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_USER: test
-          POSTGRES_PASSWORD: test
-          POSTGRES_DB: test_db
-        ports: ['5432:5432']
-      redis:
-        image: redis:7-alpine
-        ports: ['6379:6379']
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/appdb
+      REDIS_URL: redis://localhost:6379
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@<sha>
 
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 9
+      - uses: pnpm/action-setup@<sha> # versión de pnpm: `packageManager` de package.json
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@<sha>
         with:
-          node-version: '22'
-          cache: 'pnpm'
+          node-version-file: .nvmrc
+          cache: pnpm
 
       # Cache de Turborepo
-      - uses: actions/cache@v4
+      - uses: actions/cache@<sha>
         with:
           path: .turbo
           key: ${{ runner.os }}-turbo-${{ github.sha }}
@@ -1486,6 +1470,9 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Start PostgreSQL and Redis (imágenes de .env.example)
+        run: cp .env.example .env && docker compose up -d --wait postgres redis
+
       - name: Typecheck
         run: pnpm turbo typecheck
 
@@ -1494,9 +1481,6 @@ jobs:
 
       - name: Test
         run: pnpm turbo test
-        env:
-          DATABASE_URL: postgresql://test:test@localhost:5432/test_db
-          REDIS_URL: redis://localhost:6379
 
       - name: Build
         run: pnpm turbo build
@@ -1515,7 +1499,7 @@ pnpm turbo dev --filter=backend --filter=frontend
 pnpm add @nestjs/core --filter=backend
 
 # Agregar dependencia compartida
-pnpm add zod --filter=@repo/zod-schemas
+pnpm add zod --filter=@repo/schemas
 
 # Correr tests solo en packages afectados por cambios (desde main)
 pnpm turbo test --filter=...[origin/main]
@@ -1526,16 +1510,14 @@ pnpm turbo build --graph
 
 > 📌 **Turborepo cache**: Turborepo cachea los outputs de cada tarea. Si el código no cambió, reutiliza el cache — los builds subsiguientes son 10x más rápidos. En CI, configurar `TURBO_TOKEN` y `TURBO_TEAM` para cache remoto en Vercel.
 
-> ⚠️ **Path aliases en monorepo**: Los paths `@repo/*` deben estar configurados en el `tsconfig.json` de cada app. Si usás Jest en el backend, también en `jest.config.ts` via `moduleNameMapper`. Si usás Vitest, en `vite.config.ts` via `resolve.alias`.
-
----
+> ⚠️ **Path aliases en monorepo**: Los paths `@repo/*` deben estar configurados en el `tsconfig.json` de cada app. Vitest los toma de ahí con `vite-tsconfig-paths` (ver `testing-strategy.md` §3); no se repiten a mano.
 
 ---
 
 ## §16 — Estándares de Deployment por Tier
 
 > Esta sección define las decisiones de infraestructura por defecto para `/flow-build` modo playbook.
-> El proyecto puede documentar excepciones en su `.agent/rules/playbook.md`.
+> El proyecto documenta sus desvíos en un ADR propio (ver `.agent/rules/playbook.md`).
 
 ### Environments por Tier
 
@@ -1569,7 +1551,7 @@ initContainers:
 
 # CI/CD: Step explícito antes del deploy
 - name: Run migrations
-  run: npx prisma migrate deploy
+  run: pnpm prisma migrate deploy
   env:
     DATABASE_URL: ${{ secrets.DATABASE_URL }}
 ```
@@ -1594,6 +1576,8 @@ Para cambios breaking en el schema sin downtime:
 - [ ] Health check `/health` responde 200
 - [ ] Variables de entorno configuradas en destino
 - [ ] Migrations aplicadas antes del primer deploy
+- [ ] Sentry recibiendo errores, con alerta por error nuevo
+- [ ] Dependabot o Renovate activo
 
 **Tier 1 (Producto):**
 - Todo lo de Base +
@@ -1615,4 +1599,3 @@ Para cambios breaking en el schema sin downtime:
 - [ ] Runbook de incidentes documentado
 
 _Actualizar este documento al cambiar herramientas de infraestructura o establecer nuevos patrones de despliegue._
-_Última actualización: 2026-03-28_

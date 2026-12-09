@@ -1,11 +1,16 @@
 # Testing Strategy
 
-> Última actualización: 2026-03-28
+> Estrategia de pruebas para proyectos full-stack NestJS + React.
+> Sin versiones: se instala la última estable al iniciar y la versión vive en el lockfile.
+> Un proyecto que se aparta de este documento lo deja escrito en un ADR propio; sin ADR, vale este documento
+> (ver `.agent/rules/playbook.md`).
+> Las herramientas por defecto salen de `backend-stack.md` §Pruebas y `frontend-stack.md`: **Vitest** en los dos lados,
+> Testing Library + MSW en el frontend, `supertest` en el backend y Playwright para los flujos críticos.
 
 ## Tabla de Contenidos
 1. Filosofía de Testing
 2. Pirámide de Testing
-3. Backend — Jest
+3. Backend — Vitest (NestJS)
 4. Frontend — Vitest + RTL
 5. E2E — Playwright
 6. Contract Testing
@@ -15,6 +20,8 @@
 10. Factories y Fixtures
 11. Monorepo vs Repos Separados
 12. Anti-patterns
+13. Coverage Targets por Tier
+14. Configuración de Coverage en Vitest
 
 ---
 
@@ -38,9 +45,9 @@ Principios:
          /\
         /E2E\          ~10% — Playwright — flujos críticos de usuario
        /------\
-      / Integr. \      ~30% — Jest/Vitest — módulos integrados, APIs, DB
+      / Integr. \      ~30% — Vitest — módulos integrados, APIs, DB
      /------------\
-    /   Unit Tests  \  ~60% — Jest/Vitest — servicios, utils, hooks, transformaciones
+    /   Unit Tests  \  ~60% — Vitest — servicios, utils, hooks, transformaciones
    /----------------\
 ```
 
@@ -48,61 +55,52 @@ Principios:
 
 ---
 
-## §3 — Backend: Jest (NestJS)
+## §3 — Backend: Vitest (NestJS)
 
 ### Setup
 
+Vitest con el plugin de SWC (`unplugin-swc`): esbuild no emite la metadata de decoradores que necesita la
+inyección de dependencias de NestJS, SWC sí (ver `backend-stack.md` §Pruebas).
+
 ```typescript
-// jest.config.ts
-import type { Config } from 'jest';
+// vitest.config.ts
+import swc from 'unplugin-swc';
+import tsconfigPaths from 'vite-tsconfig-paths';
+import { defineConfig } from 'vitest/config';
 
-const config: Config = {
-  moduleFileExtensions: ['js', 'json', 'ts'],
-  rootDir: 'src',
-  testRegex: '.*\\.spec\\.ts$',
-  transform: {
-    '^.+\\.(t|j)s$': 'ts-jest',
+export default defineConfig({
+  plugins: [tsconfigPaths(), swc.vite({ module: { type: 'es6' } })],
+  test: {
+    globals: true,
+    root: './',
+    environment: 'node',
+    include: ['src/**/*.spec.ts', 'test/**/*.e2e-spec.ts'],
+    coverage: { provider: 'v8', reportsDirectory: './coverage' },
   },
-  collectCoverageFrom: ['**/*.(t|j)s'],
-  coverageDirectory: '../coverage',
-  testEnvironment: 'node',
-  moduleNameMapper: {
-    '^@core/(.*)$': '<rootDir>/core/$1',
-    '^@modules/(.*)$': '<rootDir>/modules/$1',
-    '^@common/(.*)$': '<rootDir>/common/$1',
-  },
-};
-
-export default config;
+});
 ```
+
+> Los alias (`@/...`) salen de `tsconfig.json` con `vite-tsconfig-paths`; no se repiten a mano en la config.
 
 ### Unit Tests — Services
 
 ```typescript
 // items.service.spec.ts
+import { Test } from '@nestjs/testing';
+import { mockDeep, type DeepMockProxy } from 'vitest-mock-extended';
+
 describe('ItemsService', () => {
   let service: ItemsService;
-  let repository: jest.Mocked<ItemsRepository>;
+  let repository: DeepMockProxy<ItemsRepository>;
 
   beforeEach(async () => {
+    repository = mockDeep<ItemsRepository>();
+
     const module = await Test.createTestingModule({
-      providers: [
-        ItemsService,
-        {
-          provide: ItemsRepository,
-          useValue: {
-            findAll: jest.fn(),
-            findById: jest.fn(),
-            create: jest.fn(),
-            update: jest.fn(),
-            delete: jest.fn(),
-          },
-        },
-      ],
+      providers: [ItemsService, { provide: ItemsRepository, useValue: repository }],
     }).compile();
 
-    service = module.get<ItemsService>(ItemsService);
-    repository = module.get(ItemsRepository);
+    service = module.get(ItemsService);
   });
 
   it('should return paginated items', async () => {
@@ -121,22 +119,33 @@ describe('ItemsService', () => {
 
 ### Integration Tests — Repositories (con base de datos real)
 
+La base de pruebas es PostgreSQL real, nunca un mock del ORM: hasta Tier 1, la del `docker-compose.yml` del
+proyecto (`DATABASE_URL` de `.env.test`); desde Tier 2, un contenedor propio por corrida con **Testcontainers**.
+La imagen es la misma que usa producción y se fija en un solo lugar del proyecto, no en el playbook.
+
 ```typescript
-// items.repository.spec.ts — usa Testcontainers o base de datos de test
+// items.repository.spec.ts — Tier 2: Testcontainers
+import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
+import { execSync } from 'node:child_process';
+
 describe('ItemsRepository (integration)', () => {
+  let container: StartedPostgreSqlContainer;
   let repository: ItemsRepository;
   let prisma: PrismaService;
 
   beforeAll(async () => {
-    // Usar la DB de test definida en .env.test
+    container = await new PostgreSqlContainer(process.env.POSTGRES_IMAGE!).start();
+    process.env.DATABASE_URL = container.getConnectionUri();
+    execSync('pnpm prisma migrate deploy', { env: process.env });
+
     const module = await Test.createTestingModule({
       imports: [PrismaModule],
       providers: [ItemsRepository],
     }).compile();
 
-    repository = module.get<ItemsRepository>(ItemsRepository);
-    prisma = module.get<PrismaService>(PrismaService);
-  });
+    repository = module.get(ItemsRepository);
+    prisma = module.get(PrismaService);
+  }, 60_000);
 
   afterEach(async () => {
     // Limpiar datos entre tests
@@ -145,6 +154,7 @@ describe('ItemsRepository (integration)', () => {
 
   afterAll(async () => {
     await prisma.$disconnect();
+    await container.stop();
   });
 
   it('should create and find an item', async () => {
@@ -157,34 +167,56 @@ describe('ItemsRepository (integration)', () => {
 
 ### E2E Tests — Controllers (con Supertest)
 
+La app corre sobre Fastify, como en producción, y la sesión es la **cookie de la librería de auth**
+(`api-contract.md` §6): el test inicia sesión por `/api/auth/*` y manda esa cookie, nunca un `Bearer`.
+
 ```typescript
-// items.controller.e2e.spec.ts
+// test/items.e2e-spec.ts
+import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
+import request from 'supertest';
+
 describe('ItemsController (e2e)', () => {
-  let app: INestApplication;
+  let app: NestFastifyApplication;
+  let cookie: string[];
 
   beforeAll(async () => {
     const module = await Test.createTestingModule({
       imports: [AppModule],
     }).compile();
 
-    app = module.createNestApplication();
+    app = module.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
     await app.init();
+    await app.getHttpAdapter().getInstance().ready();
+
+    // Usuario sembrado por el seed de test (backend-patterns.md §27)
+    const login = await request(app.getHttpServer())
+      .post('/api/auth/sign-in/email')
+      .send({ email: 'test@example.com', password: 'test-password-123' })
+      .expect(200);
+    cookie = login.get('Set-Cookie') ?? [];
   });
 
   afterAll(async () => {
     await app.close();
   });
 
-  it('GET /items returns 200 with envelope', async () => {
-    return request(app.getHttpServer())
-      .get('/v1/items')
-      .set('Authorization', `Bearer ${getTestToken()}`)
+  it('GET /api/v1/items returns 200 with envelope', async () => {
+    await request(app.getHttpServer())
+      .get('/api/v1/items')
+      .set('Cookie', cookie)
       .expect(200)
       .expect((res) => {
         expect(res.body.data).toBeInstanceOf(Array);
         expect(res.body.meta).toHaveProperty('total');
-        expect(res.body.error).toBeNull();
+        expect(res.body).not.toHaveProperty('error');
       });
+  });
+
+  it('GET /api/v1/items without session returns 401 AUTH_001', async () => {
+    await request(app.getHttpServer())
+      .get('/api/v1/items')
+      .expect(401)
+      .expect((res) => expect(res.body.error.code).toBe('AUTH_001'));
   });
 });
 ```
@@ -217,7 +249,7 @@ export default defineConfig({
 
 ```typescript
 // src/test/setup.ts
-import '@testing-library/jest-dom';
+import '@testing-library/jest-dom/vitest';
 import { server } from './msw/node';
 
 beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
@@ -266,7 +298,6 @@ describe('ItemList', () => {
         HttpResponse.json({
           data: [{ id: '1', name: 'Test Item' }],
           meta: { total: 1, page: 1, limit: 10, totalPages: 1, hasNextPage: false, hasPreviousPage: false },
-          error: null,
         }),
       ),
     );
@@ -299,7 +330,6 @@ export const handlers = [
     HttpResponse.json({
       data: [],
       meta: { total: 0, page: 1, limit: 10, totalPages: 0, hasNextPage: false, hasPreviousPage: false },
-      error: null,
     }),
   ),
 ];
@@ -325,7 +355,7 @@ export default defineConfig({
     { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
   ],
   webServer: {
-    command: 'npm run dev',
+    command: 'pnpm dev',
     url: 'http://localhost:3001',
     reuseExistingServer: !process.env.CI,
   },
@@ -364,34 +394,55 @@ test.describe('Authentication', () => {
 
 Para garantizar que frontend y backend cumplen el mismo contrato definido en `api-contract.md`:
 
-### Estrategia: Shared Types + Integration Tests
+### Estrategia: esquemas Zod compartidos + pruebas de integración
 
-La forma más pragmática (sin Pact) es:
+La forma por defecto (sin Pact) sale de `api-contract.md` §13:
 
-1. **Tipos compartidos**: Si es monorepo, crear un package `@repo/types` con los tipos de `ApiEnvelope`, `PaginatedMeta`, etc.
-2. **Integration tests de contrato**: En el backend E2E, verificar que el response shape matchea exactamente el contrato.
-3. **MSW handlers tipados**: En el frontend, los handlers de MSW usan los mismos tipos — si el contrato cambia, los handlers y los tests del frontend fallan.
+1. **Esquemas compartidos**: en monorepo, el paquete `@repo/schemas` (`packages/schemas`) con los esquemas Zod de
+   cada recurso y los tipos del envelope (`Envelope`, `PaginatedMeta`, `ErrorEnvelope`); entre repos, el paquete
+   versionado o la spec OpenAPI que genera el backend.
+2. **Pruebas de contrato en el backend**: el e2e parsea la respuesta con el mismo esquema que usa el frontend.
+3. **MSW handlers tipados**: en el frontend, los handlers de MSW usan los mismos tipos — si el contrato cambia, los
+   handlers y las pruebas del frontend fallan en el typecheck.
 
 ```typescript
-// Backend — verifica el contrato en E2E
-it('GET /items matches API contract', async () => {
+// Backend — verifica el contrato en E2E con el esquema compartido
+import { itemSchema } from '@repo/schemas';
+import { z } from 'zod';
+
+const paginatedItems = z
+  .object({
+    data: z.array(itemSchema),
+    meta: z.object({
+      total: z.number().int(),
+      page: z.number().int(),
+      limit: z.number().int(),
+      totalPages: z.number().int(),
+      hasNextPage: z.boolean(),
+      hasPreviousPage: z.boolean(),
+      timestamp: z.iso.datetime(),
+      requestId: z.string(),
+    }),
+  })
+  .strict(); // el envelope de éxito nunca lleva `error` (api-contract.md §2)
+
+it('GET /api/v1/items matches API contract', async () => {
   const res = await request(app.getHttpServer())
-    .get('/v1/items')
+    .get('/api/v1/items?page=1&limit=10')
+    .set('Cookie', cookie)
     .expect(200);
 
-  // Verifica estructura del envelope
-  expect(res.body).toMatchObject({
-    data: expect.any(Array),
-    meta: expect.objectContaining({
-      total: expect.any(Number),
-      page: expect.any(Number),
-      limit: expect.any(Number),
-      totalPages: expect.any(Number),
-      hasNextPage: expect.any(Boolean),
-      hasPreviousPage: expect.any(Boolean),
-    }),
-    error: null,
-  });
+  expect(() => paginatedItems.parse(res.body)).not.toThrow();
+});
+
+it('POST /api/v1/items with an invalid body returns 422 VAL_001', async () => {
+  const res = await request(app.getHttpServer())
+    .post('/api/v1/items')
+    .set('Cookie', cookie)
+    .send({ name: '' })
+    .expect(422);
+
+  expect(res.body.error.code).toBe('VAL_001');
 });
 ```
 
@@ -401,10 +452,10 @@ it('GET /items matches API contract', async () => {
 
 | Capa | Tipo de test | Tool | Qué testear |
 |------|-------------|------|-------------|
-| Domain / Entities | Unit | Jest | Validaciones, transformaciones, reglas de negocio |
-| Services | Unit | Jest | Lógica de negocio con mocks de repositories |
-| Repositories | Integration | Jest + DB real | Queries, transacciones, índices |
-| Controllers | E2E | Jest + Supertest | Request/response, auth, validación |
+| Domain / Entities | Unit | Vitest | Validaciones, transformaciones, reglas de negocio |
+| Services | Unit | Vitest + `vitest-mock-extended` | Lógica de negocio con mocks de repositories |
+| Repositories | Integration | Vitest + DB real (Testcontainers desde Tier 2) | Queries, transacciones, índices |
+| Controllers | E2E | Vitest + Supertest | Request/response, auth, validación |
 | Custom Hooks | Unit | Vitest + renderHook | Lógica del hook aislada |
 | Componentes | Integration | Vitest + RTL + MSW | Comportamiento UI con API mockeada |
 | Flujos completos | E2E | Playwright | Rutas críticas de usuario |
@@ -427,67 +478,64 @@ it('GET /items matches API contract', async () => {
 
 ## §9 — CI/CD Integration
 
+Sin versiones en el workflow: Node sale de `.nvmrc`, pnpm del campo `packageManager` de `package.json`, y las
+imágenes de PostgreSQL y Redis del `docker-compose.yml` del proyecto (las mismas que producción). Las acciones se
+fijan por SHA y las actualiza Dependabot o Renovate (ver `infra-stack.md` §5).
+
 ```yaml
 # .github/workflows/test.yml
 name: Tests
 
 on:
   pull_request:
-    branches: [main, develop]
+    branches: [main]
 
 jobs:
   backend-tests:
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_USER: test
-          POSTGRES_PASSWORD: test
-          POSTGRES_DB: test_db
-        ports:
-          - 5432:5432
-      redis:
-        image: redis:7-alpine
-        ports:
-          - 6379:6379
-
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/appdb
+      REDIS_URL: redis://localhost:6379
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@<sha>
+      - uses: pnpm/action-setup@<sha>
+      - uses: actions/setup-node@<sha>
         with:
-          node-version: '22'
-      - run: npm ci
-      - run: npx prisma migrate deploy
-        env:
-          DATABASE_URL: postgresql://test:test@localhost:5432/test_db
-      - run: npm run test:cov
-        env:
-          DATABASE_URL: postgresql://test:test@localhost:5432/test_db
-          REDIS_URL: redis://localhost:6379
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: cp .env.example .env && docker compose up -d --wait postgres redis
+      - run: pnpm prisma migrate deploy
+      - run: pnpm test:cov
 
   frontend-tests:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@<sha>
+      - uses: pnpm/action-setup@<sha>
+      - uses: actions/setup-node@<sha>
         with:
-          node-version: '22'
-      - run: npm ci
-      - run: npm run test:cov
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test:cov
 
   e2e-tests:
     runs-on: ubuntu-latest
     needs: [backend-tests, frontend-tests]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@<sha>
+      - uses: pnpm/action-setup@<sha>
+      - uses: actions/setup-node@<sha>
         with:
-          node-version: '22'
-      - run: npm ci
-      - run: npx playwright install --with-deps chromium
-      - run: npm run test:e2e
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm test:e2e
 ```
+
+> `<sha>` es el commit completo de la acción, con el tag como comentario (`# vN`); nunca una rama ni un tag móvil.
 
 ---
 
@@ -545,21 +593,21 @@ export function createWrapper() {
 ```
 apps/
   backend/         ← NestJS
-  frontend/        ← Next.js
+  frontend/        ← React + Vite
 packages/
-  types/           ← Tipos compartidos (ApiEnvelope, etc.)
+  schemas/         ← Esquemas Zod compartidos (@repo/schemas, api-contract.md §13)
   test-utils/      ← Factories, helpers compartidos
 ```
 
 **Ventajas:**
-- Tipos compartidos entre backend y frontend — un cambio de contrato rompe los dos en el mismo PR
+- Esquemas compartidos entre backend y frontend — un cambio de contrato rompe los dos en el mismo PR
 - Un solo CI pipeline con cache de Turborepo
-- `pnpm run test --filter=*` corre todos los tests
+- `pnpm turbo run test` corre todas las pruebas; `--filter=...[origin/main]` solo las afectadas
 
-```yaml
-# turbo.json
+```json
+// turbo.json (configuración completa en infra-stack.md §15)
 {
-  "pipeline": {
+  "tasks": {
     "test": {
       "dependsOn": ["^build"],
       "outputs": ["coverage/**"]
@@ -570,10 +618,11 @@ packages/
 
 ### Repos Separados
 
-**Estrategia de contrato**: Los tipos de `api-contract.md` se duplican en ambos repos. Para detectar drift:
-- El backend tiene tests E2E que verifican el shape del response
-- El frontend tiene MSW handlers con los mismos tipos
-- Si el backend cambia el contrato, el E2E del backend falla primero → el dev actualiza ambos repos
+**Estrategia de contrato** (`api-contract.md` §13): un contrato versionado — el paquete de esquemas Zod publicado
+con semver, o la spec OpenAPI que genera el backend con tipos generados en el frontend. Para detectar drift:
+- El backend tiene tests E2E que parsean la respuesta con el esquema del contrato (§6)
+- En CI, el backend genera la spec y la compara con la publicada; un cambio que rompe sin versión mayor falla
+- El frontend regenera los tipos, corre el typecheck y sus MSW handlers usan esos mismos tipos
 
 > **Riesgo en repos separados**: El drift de contrato puede no detectarse hasta runtime si los tests E2E del backend no verifican el shape completo. Siempre testear el envelope completo, no solo el status code.
 
@@ -596,7 +645,7 @@ expect(result.data).toHaveLength(3);
 const mockRepo = {} as any;
 
 // BIEN — mock tipado
-const mockRepo: jest.Mocked<ItemsRepository> = { findAll: jest.fn(), ... };
+const mockRepo = mockDeep<ItemsRepository>(); // vitest-mock-extended
 ```
 
 **No compartir estado entre tests**
@@ -659,28 +708,33 @@ E2E es lento y frágil. Si podés testear el comportamiento con RTL + MSW, es me
 
 ---
 
-## §14 — Configuración de Coverage en Jest/Vitest
+## §14 — Configuración de Coverage en Vitest
+
+Los dos lados usan Vitest con el proveedor `v8`; el umbral sale de §13 según el tier del proyecto.
 
 ```typescript
-// jest.config.ts — Backend NestJS
-const config: Config = {
-  // ...setup base (ver §3)
-  coverageThreshold: {
-    global: {
-      lines: 70,      // Ajustar según tier del proyecto
-      branches: 70,
-      functions: 70,
-      statements: 70,
+// vitest.config.ts — Backend NestJS (setup base en §3)
+export default defineConfig({
+  plugins: [tsconfigPaths(), swc.vite({ module: { type: 'es6' } })],
+  test: {
+    coverage: {
+      provider: 'v8',
+      thresholds: {
+        lines: 70,      // Ajustar según tier del proyecto
+        branches: 70,
+        functions: 70,
+        statements: 70,
+      },
+      exclude: [
+        '**/*.module.ts',   // Módulos NestJS — solo wiring
+        '**/*.dto.ts',      // DTOs de createZodDto — el esquema se prueba en @repo/schemas
+        'src/main.ts',      // Bootstrap
+        'src/instrumentation.ts',
+        'prisma/**',
+      ],
     },
   },
-  coveragePathIgnorePatterns: [
-    '/node_modules/',
-    '\\.module\\.ts$',    // Módulos NestJS — solo wiring
-    '\\.dto\\.ts$',       // DTOs — cubiertos por integration tests
-    '\\.entity\\.ts$',    // Entidades Prisma — no testear el ORM
-    'main\\.ts$',         // Bootstrap
-  ],
-};
+});
 ```
 
 ```typescript

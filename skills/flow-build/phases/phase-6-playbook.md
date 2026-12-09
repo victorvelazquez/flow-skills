@@ -4,12 +4,13 @@
 > ya está definida en el playbook.
 > Esta fase captura las decisiones CONCRETAS de deployment de este proyecto específico.
 
-> **Asumido por defecto del playbook** (ver `infra-stack.md §16`):
-> - CI/CD: GitHub Actions (lint → test → audit → build → push → deploy)
-> - Containerización: Docker multi-stage, non-root user
-> - Migrations: step separado antes del deploy (nunca en onModuleInit)
-> - Testing en CI: cobertura mínima según tier, bloquea merge si baja
-> - Secrets: GitHub Actions Secrets (Tier 1) / K8s Secrets o Vault (Tier 2+)
+> **Asumido por defecto del playbook** (ver `infra-stack.md`):
+> - CI/CD: GitHub Actions (lint → test → audit → build → push → deploy) → `infra-stack.md §5`
+> - Containerización: Docker multi-stage, non-root user → `infra-stack.md §3`
+> - Migrations: step separado antes del deploy (nunca en onModuleInit) → `infra-stack.md §16`
+> - Testing en CI: cobertura mínima según tier (bloquea merge desde Tier 1) → `testing-strategy.md §13`
+> - Secrets: GitHub Actions Secrets (Tier 1) / K8s Secrets (Tier 2) / Vault o AWS Secrets Manager (Tier 3) → `infra-stack.md §9`
+> - Monitoreo y dependencias: Sentry + alertas de dependencias (Dependabot o Renovate) desde Base → `infra-stack.md §10` + `§5`
 
 ---
 
@@ -76,10 +77,11 @@ Tiempo máximo de rollback aceptable: __ minutos
 Lista las variables de entorno que este proyecto necesita.
 (No los valores — solo los nombres y para qué sirven)
 
-El playbook ya asume (ver `backend-stack.md §JWT` + `api-contract.md §6-7`):
+El playbook ya asume (ver `backend-stack.md §Validación de Variables de Entorno` + `api-contract.md §6-7`):
 - DATABASE_URL
-- JWT_PRIVATE_KEY   ← RS256: clave privada para firmar tokens
-- JWT_PUBLIC_KEY    ← RS256: clave pública para verificar tokens
+- AUTH_SECRET       ← secreto de la librería de autenticación (sesión en cookie, sin JWT)
+- AUTH_BASE_URL     ← URL base de la librería de autenticación
+- SENTRY_DSN
 - REDIS_URL (Tier 2+)
 - CORS_ORIGINS
 - NODE_ENV
@@ -160,7 +162,7 @@ Asumido del playbook:
 
 ---
 
-> **Nota**: En Playbook Mode no hay Phase 7 — las decisiones de DevOps e infra (Docker, K8s, CI/CD pipelines, monitoring, alertas, scaling) ya están definidas en `infra-stack.md §16`. El flujo va directo a Phase 8 (versión playbook).
+> **Nota**: En Playbook Mode no hay Phase 7 — las decisiones de DevOps e infra (Docker, K8s, CI/CD pipelines, monitoring, alertas, scaling) ya están definidas en `infra-stack.md` (§3 Docker, §5 CI/CD, §6 Kubernetes, §10 observabilidad, §16 deployment por tier). El flujo va directo a Phase 8 (versión playbook).
 
 **Next Phase:** Phase 8 (Playbook) — Final Documentation & Project Setup
 
