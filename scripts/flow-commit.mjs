@@ -7,6 +7,8 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
+import { addedSecrets, isBinary } from "./lib/secret-scan.mjs";
+
 const PROTECTED_BRANCHES = new Set([
   "main",
   "master",
@@ -25,6 +27,13 @@ const LEGACY_HANDLE = /^[a-f0-9]{64}\.[a-f0-9]{64}(?:\.[a-f0-9]{64})?$/;
 const STORE_PREFIX = "flow-commit-";
 const LOCK_PREFIX = "flow-commit-lock-";
 const TTL_MS = 30 * 60 * 1000;
+const SECRET_HINT =
+  "Remove each secret from the file, or stop tracking the file, then run /flow-commit again.";
+const ENV_WARNING = {
+  code: "env-not-ignored",
+  message:
+    ".gitignore does not cover .env: add it so local secrets never reach a commit.",
+};
 // 6000 Base64URL characters leave room for the executable path, handle, and
 // flags under Windows' conservative 8191-character command-line boundary.
 const MAX_PAYLOAD_B64URL_CHARS = 6000;
@@ -1034,7 +1043,10 @@ export function prepareRepository({
   if (unstage) ({ state, unstaged } = unstageIndex(context));
   else state = currentState(context);
   ensureReady(state, { hint: UNSTAGE_HINT });
+  ensureNoSecrets(state);
   const unstagedField = unstaged ? { unstaged } : {};
+  const warnings = envWarnings(state.root);
+  const warningsField = warnings.length ? { warnings } : {};
   if (state.changes.length === 0)
     return {
       schema: PREPARE_SCHEMA,
@@ -1044,6 +1056,7 @@ export function prepareRepository({
       protected: state.protected,
       changes: [],
       ...unstagedField,
+      ...warningsField,
     };
   const handleId = crypto.randomBytes(32).toString("hex");
   const prepared = {
@@ -1079,7 +1092,49 @@ export function prepareRepository({
     changes: state.changes,
     handle,
     ...unstagedField,
+    ...warningsField,
   };
+}
+
+// Seal and execute re-check these same content digests, so scanning the
+// prepared bytes covers exactly what can be committed.
+function ensureNoSecrets(state) {
+  const locations = [];
+  for (const fact of state.contentFacts) {
+    if (fact.kind !== "file") continue;
+    const bytes = fs.readFileSync(path.resolve(state.root, ...fact.path.split("/")));
+    if (digest(bytes) !== fact.content)
+      throw new FlowError(
+        `Changed file was modified during preparation: ${fact.path}`,
+        "blocked",
+        "content-drift",
+      );
+    if (isBinary(bytes)) continue;
+    const base = git(["show", `HEAD:${fact.originalPath || fact.path}`], {
+      cwd: state.root,
+    });
+    for (const { rule, line } of addedSecrets(
+      bytes.toString("utf8"),
+      base.ok ? base.stdout : "",
+      fact.path,
+    ))
+      locations.push(`${fact.path}:${line} (${rule})`);
+  }
+  if (locations.length)
+    throw new FlowError(
+      `Secrets detected in the prepared changes (values are not shown): ${locations.join(", ")}.`,
+      "blocked",
+      "secret-detected",
+      SECRET_HINT,
+    );
+}
+
+function envWarnings(root) {
+  const result = spawnSync("git", ["check-ignore", "-q", "--no-index", ".env"], {
+    cwd: root,
+    shell: false,
+  });
+  return result.status === 1 ? [ENV_WARNING] : [];
 }
 
 function authorState(prepared) {
