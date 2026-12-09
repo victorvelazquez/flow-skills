@@ -1,7 +1,7 @@
 # Roadmap
 
-**Dónde está:** FS1–FS12 están hechas (FS12 entregada en PR #86); FS13 (`testing-strategy.md` e `infra-stack.md` sin versiones ni Jest, Sentry y alertas de dependencias desde Base, referencias de las fases de `flow-build` corregidas) está hecha y pendiente de entrega; con ella se cierra el playbook por principios.
-**Qué sigue:** entregar FS13 con `/flow-commit` y `/flow-pr`; después no quedan filas pendientes.
+**Dónde está:** FS1–FS13 están hechas y entregadas (la última, FS13, en PR #87); el playbook por principios quedó cerrado.
+**Qué sigue:** no quedan filas pendientes; la próxima tarea se agrega como fila `Pendiente` (candidata: el mapeo MVP/Product/Enterprise de phase-6 §6.2-6.3 contra los tiers de `infra-stack.md` §16, que FS13 dejó abierto).
 **Qué lo bloquea:** nada.
 
 | ID | Entrega | Depende de | Estado | Notas |
