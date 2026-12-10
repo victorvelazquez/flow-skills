@@ -24,6 +24,14 @@ test("every pack is valid data and each pattern detects its example and ignores 
       const ignored = scanAddedLines([pack], { "x.js": [[1, pattern.examples.ignore]] });
       assert.equal(ignored.some((finding) => finding.pattern === pattern.id), false, `${pack.id}/${pattern.id} flags its ignore example`);
     }
+    for (const pattern of pack.review?.patterns ?? []) {
+      assert.match(pattern.checklist, /^\d+\.\d+$/, `${pack.id}/review/${pattern.id} checklist`);
+      const reviewPack = { ...pack, patterns: pack.review.patterns };
+      const detected = scanAddedLines([reviewPack], { "x.js": [[1, pattern.examples.detect]] });
+      assert.ok(detected.some((finding) => finding.pattern === pattern.id), `${pack.id}/review/${pattern.id} misses its detect example`);
+      const ignored = scanAddedLines([reviewPack], { "x.js": [[1, pattern.examples.ignore]] });
+      assert.equal(ignored.some((finding) => finding.pattern === pattern.id), false, `${pack.id}/review/${pattern.id} flags its ignore example`);
+    }
   }
 });
 
@@ -36,6 +44,29 @@ test("validatePack rejects malformed packs", () => {
   const badRegex = structuredClone(node);
   badRegex.patterns[0].regex = "(";
   assert.notDeepEqual(validatePack(badRegex), []);
+});
+
+test("the review section is optional, and a malformed one is rejected", () => {
+  const [node] = loadPacks().filter((pack) => pack.id === "node");
+  const without = structuredClone(node);
+  delete without.review;
+  assert.deepEqual(validatePack(without), []);
+  const breakages = [
+    (review) => (review.files.docs = "*.md"),
+    (review) => delete review.codeExtensions,
+    (review) => (review.blocks = ["three"]),
+    (review) => (review.highRisk[0] = { id: "auth" }),
+    (review) => (review.highRisk[1].fileClass = "sources"),
+    (review) => delete review.highRisk[0].globs,
+    (review) => (review.patterns[0].regex = "("),
+    (review) => delete review.patterns[0].examples.detect,
+  ];
+  for (const breakage of breakages) {
+    const broken = structuredClone(node);
+    breakage(broken.review);
+    assert.notDeepEqual(validatePack(broken), [], String(breakage));
+  }
+  assert.notDeepEqual(validatePack({ ...node, review: [] }), []);
 });
 
 test("patterns skip generated files and files outside their extensions", () => {
@@ -56,7 +87,7 @@ test("classifyFiles uses only the pack data", () => {
 
 test("the engine and the core name no language or tool", () => {
   const banned = /\b(node|npm|pnpm|yarn|bun|eslint|prettier|tsc|typescript|dotnet|python|pytest|cargo|golang|ruby)\b/i;
-  for (const file of ["scripts/flow-check.mjs", "scripts/lib/flow-check-packs.mjs"]) {
+  for (const file of ["scripts/flow-check.mjs", "scripts/lib/flow-check-packs.mjs", "scripts/flow-review.mjs", "scripts/lib/git-scope.mjs"]) {
     const source = fs.readFileSync(path.join(root, file), "utf8");
     const hit = source.split("\n").findIndex((line) => !line.startsWith("#!") && banned.test(line.replace(/["'`]node:[a-z_/]+["'`]/g, "").replace(/process\.execPath/g, "")));
     assert.equal(hit, -1, `${file}:${hit + 1} names a language or tool`);

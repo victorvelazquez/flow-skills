@@ -3,7 +3,8 @@
  *
  * A pack (`packs/<id>.json`, schema `flow-check-pack/v1`) is data only: how to
  * recognise an ecosystem, which files are manifests, lockfiles, migrations or
- * generated, which check commands to propose, and which line patterns to flag.
+ * generated, which check commands to propose, and which line patterns to flag;
+ * an optional `review` section feeds the review prefilter.
  * Nothing here knows any ecosystem by name; every decision comes from the data.
  */
 
@@ -13,6 +14,7 @@ import { fileURLToPath } from "node:url";
 
 export const PACK_SCHEMA = "flow-check-pack/v1";
 export const FILE_CLASSES = ["manifests", "lockfiles", "migrations", "generated"];
+export const REVIEW_CLASSES = ["docs", "tests", "data"];
 export const DEFAULT_PACKS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "packs");
 
 const SEVERITIES = new Set(["error", "warning"]);
@@ -45,6 +47,56 @@ function regexError(source, flags) {
   } catch (err) {
     return err.message;
   }
+}
+
+function patternErrors(pattern, where) {
+  if (!isObject(pattern)) return [`${where} must be an object`];
+  const errors = [];
+  for (const key of ["id", "checklist", "message", "regex"]) if (typeof pattern[key] !== "string") errors.push(`${where}.${key} must be a string`);
+  if (!SEVERITIES.has(pattern.severity)) errors.push(`${where}.severity must be error or warning`);
+  if (!isStringArray(pattern.extensions)) errors.push(`${where}.extensions must be a list`);
+  if (typeof pattern.regex === "string") {
+    const problem = regexError(pattern.regex, pattern.flags);
+    if (problem) errors.push(`${where}.regex: ${problem}`);
+  }
+  if (!isObject(pattern.examples) || typeof pattern.examples.detect !== "string" || typeof pattern.examples.ignore !== "string") {
+    errors.push(`${where}.examples needs detect and ignore`);
+  }
+  return errors;
+}
+
+const patternListErrors = (patterns, where) =>
+  Array.isArray(patterns) ? patterns.flatMap((pattern, index) => patternErrors(pattern, `${where}[${index}]`)) : [`${where} must be a list`];
+
+/**
+ * The optional `review` section: which files are docs, tests or data, which
+ * extensions are code, the checklist blocks to review, the high-risk signals
+ * and the review-only line patterns.
+ */
+function reviewErrors(review) {
+  if (review === undefined) return [];
+  if (!isObject(review)) return ["review must be an object"];
+  const errors = [];
+  if (!isObject(review.files)) errors.push("review.files must be an object");
+  else for (const name of REVIEW_CLASSES) if (!isStringArray(review.files[name])) errors.push(`review.files.${name} must be a list of globs`);
+  if (!isStringArray(review.codeExtensions)) errors.push("review.codeExtensions must be a list");
+  if (!isStringArray(review.blocks) || !review.blocks.every((block) => /^\d+$/.test(block))) errors.push("review.blocks must list checklist block numbers");
+  if (!Array.isArray(review.highRisk)) errors.push("review.highRisk must be a list");
+  else {
+    review.highRisk.forEach((signal, index) => {
+      const where = `review.highRisk[${index}]`;
+      if (!isObject(signal) || typeof signal.id !== "string" || typeof signal.reason !== "string") {
+        errors.push(`${where} needs id and reason`);
+        return;
+      }
+      if (signal.checklist !== undefined && typeof signal.checklist !== "string") errors.push(`${where}.checklist must be a string`);
+      if (signal.globs !== undefined && !isStringArray(signal.globs)) errors.push(`${where}.globs must be a list of globs`);
+      if (signal.fileClass !== undefined && !FILE_CLASSES.includes(signal.fileClass)) errors.push(`${where}.fileClass must be one of ${FILE_CLASSES.join(", ")}`);
+      if (signal.globs === undefined && signal.fileClass === undefined) errors.push(`${where} needs globs or fileClass`);
+    });
+  }
+  errors.push(...patternListErrors(review.patterns, "review.patterns"));
+  return errors;
 }
 
 /** Returns the list of problems of a pack; an empty list means valid. */
@@ -83,26 +135,8 @@ export function validatePack(pack) {
       errors.push(...conditionErrors(proposal.when, where));
     });
   }
-  if (!Array.isArray(pack.patterns)) errors.push("patterns must be a list");
-  else {
-    pack.patterns.forEach((pattern, index) => {
-      const where = `patterns[${index}]`;
-      if (!isObject(pattern)) {
-        errors.push(`${where} must be an object`);
-        return;
-      }
-      for (const key of ["id", "checklist", "message", "regex"]) if (typeof pattern[key] !== "string") errors.push(`${where}.${key} must be a string`);
-      if (!SEVERITIES.has(pattern.severity)) errors.push(`${where}.severity must be error or warning`);
-      if (!isStringArray(pattern.extensions)) errors.push(`${where}.extensions must be a list`);
-      if (typeof pattern.regex === "string") {
-        const problem = regexError(pattern.regex, pattern.flags);
-        if (problem) errors.push(`${where}.regex: ${problem}`);
-      }
-      if (!isObject(pattern.examples) || typeof pattern.examples.detect !== "string" || typeof pattern.examples.ignore !== "string") {
-        errors.push(`${where}.examples needs detect and ignore`);
-      }
-    });
-  }
+  errors.push(...patternListErrors(pack.patterns, "patterns"));
+  errors.push(...reviewErrors(pack.review));
   return errors;
 }
 
@@ -204,7 +238,7 @@ export function globToRegExp(glob) {
   return new RegExp(anchored ? `^${source}$` : `(?:^|/)${source}$`);
 }
 
-const matchesAny = (globs, file) => globs.some((glob) => globToRegExp(glob).test(file));
+export const matchesAny = (globs, file) => globs.some((glob) => globToRegExp(glob).test(file));
 
 /** Groups files into the pack file classes; a file can belong to several classes. */
 export function classifyFiles(packs, files) {
