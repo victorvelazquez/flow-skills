@@ -359,6 +359,96 @@ test("intent.dependencyReasons is optional and lists one motive per dependency",
     assert.throws(() => validateIntent({ ...intent, dependencyReasons: bad }), ContractError, JSON.stringify(bad));
 });
 
+// ─── S8: a feat or fix that changes code without docs warns ────────────────────
+
+test("a feat that changes code without touching docs warns and never blocks", () => {
+  const repo = branchRepo({ "src/a.js": "a\n" });
+  commit(repo, { "src/a.js": "b\n", "src/b.js": "c\n" });
+  assert.deepEqual(gate(repo).docs, { status: "WARN", code: 2, docs: [] });
+});
+
+test("a README, a nested *.md or a file under docs/ documents the change", () => {
+  for (const doc of ["README.md", "pkg/NOTES.md", "docs/guide.txt"]) {
+    const repo = branchRepo({ "src/a.js": "a\n" });
+    commit(repo, { "src/a.js": "b\n", [doc]: "new\n" });
+    assert.deepEqual(gate(repo).docs, { status: "DOCUMENTED", code: 1, docs: [doc] }, doc);
+  }
+});
+
+test("a fix title or a fix commit also asks for docs", () => {
+  const repo = branchRepo({ "src/a.js": "a\n" });
+  commit(repo, { "src/a.js": "b\n", "test/a.test.mjs": "t\n" }, "chore: tidy");
+  assert.equal(gate(repo, { title: "fix: wrong value" }).docs.status, "WARN");
+  commit(repo, { "src/a.js": "c\n" }, "fix: wrong value");
+  assert.equal(gate(repo, { title: "chore: tidy" }).docs.status, "WARN");
+});
+
+test("a branch with no feat or fix is NOT_APPLICABLE, even when code changes", () => {
+  const repo = branchRepo({ "src/a.js": "a\n" });
+  commit(repo, { "src/a.js": "b\n" }, "refactor: split");
+  assert.deepEqual(gate(repo, { title: "refactor: split" }).docs, { status: "NOT_APPLICABLE", code: 1, docs: [] });
+});
+
+test("tests, lockfiles, generated files and docs alone are NO_CODE", () => {
+  const repo = branchRepo({ "package.json": manifest() });
+  commit(repo, { "test/a.test.mjs": "t\n", "package-lock.json": "{}\n", "dist/app.js": "x\n", "src/app.js.map": "{}\n" });
+  assert.deepEqual(gate(repo).docs, { status: "NO_CODE", code: 0, docs: [] });
+});
+
+test("deleting a doc does not document the change", () => {
+  const repo = branchRepo({ "src/a.js": "a\n", "docs/old.md": "old\n" });
+  commit(repo, { "src/a.js": "b\n" }, "feat: change", ["docs/old.md"]);
+  assert.deepEqual(gate(repo).docs, { status: "WARN", code: 1, docs: [] });
+});
+
+test("the pack's doc patterns count only when the pack covers the project", () => {
+  const covered = branchRepo({ "package.json": manifest(), "src/a.js": "a\n" });
+  commit(covered, { "src/a.js": "b\n", "guide.rst": "g\n" });
+  assert.deepEqual(gate(covered).docs, { status: "DOCUMENTED", code: 1, docs: ["guide.rst"] });
+  const bare = branchRepo({ "src/a.js": "a\n" });
+  commit(bare, { "src/a.js": "b\n", "guide.rst": "g\n" });
+  assert.deepEqual(gate(bare).docs, { status: "WARN", code: 2, docs: [] });
+});
+
+// ─── S9: a breaking change without ## Migración warns ────────────────────────────
+
+test("a ! in the title without ## Migración warns; the section silences it", () => {
+  const repo = branchRepo({ "src/a.js": "a\n" });
+  commit(repo, { "src/a.js": "b\n", "README.md": "r\n" });
+  assert.deepEqual(gate(repo, { title: "feat(api)!: drop v1", body: "## Resumen\n\nDrops v1." }).migration, { status: "WARN" });
+  assert.deepEqual(
+    gate(repo, { title: "feat(api)!: drop v1", body: "## Resumen\n\nx\n\n## Migración\n\nUse v2." }).migration,
+    { status: "DOCUMENTED" },
+  );
+});
+
+test("a ! in a commit subject or a BREAKING CHANGE: footer is a breaking change", () => {
+  const bang = branchRepo({ "src/a.js": "a\n" });
+  commit(bang, { "src/a.js": "b\n" }, "refactor!: rename option");
+  assert.equal(gate(bang, { body: "x" }).migration.status, "WARN");
+  const footer = branchRepo({ "src/a.js": "a\n" });
+  commit(footer, { "src/a.js": "b\n" }, "feat: new flag\n\nBREAKING CHANGE: --old is gone");
+  assert.equal(gate(footer, { body: "x" }).migration.status, "WARN");
+});
+
+test("no breaking signal is NOT_BREAKING, and only a ## Migración heading counts", () => {
+  const repo = branchRepo({ "src/a.js": "a\n" });
+  commit(repo, { "src/a.js": "b\n" }, "feat: mentions BREAKING CHANGE: in the subject");
+  assert.deepEqual(gate(repo, { body: "x" }).migration, { status: "NOT_BREAKING" });
+  assert.equal(gate(repo, { title: "feat!: x", body: "See ## Migración later\n### Migración" }).migration.status, "WARN");
+});
+
+test("the warnings never block, never write a body section, and leave the repository alone", () => {
+  const repo = branchRepo({ "src/a.js": "a\n" });
+  commit(repo, { "src/a.js": "b\n" }, "feat!: drop");
+  const before = git(repo.dir, "status", "--porcelain");
+  const rules = gate(repo, { title: "feat!: drop", body: "## Resumen" });
+  assert.equal(rules.docs.status, "WARN");
+  assert.equal(rules.migration.status, "WARN");
+  assert.equal(withRules("## Resumen", rules), "## Resumen");
+  assert.equal(git(repo.dir, "status", "--porcelain"), before);
+});
+
 // ─── CLI: finalize runs the gate ─────────────────────────────────────────────
 
 function pathToFileUrl(dir) {
@@ -451,4 +541,23 @@ test("finalize blocks a new dependency without its reason with dependency-unjust
   assert.equal(out.json.blocker.code, "dependency-unjustified");
   assert.equal(out.json.recovery.code, "justify-dependencies");
   assert.equal(pushedBranches(repo), "");
+});
+
+test("finalize reports the docs and migration warnings in approval.rules and still passes", () => {
+  const repo = cliRepo({ "src/a.txt": "a\n" }, { "src/a.txt": "b\n" }, "feat!: drop the old load");
+  const out = finalize(repo, { title: "feat!: drop the old load" });
+  assert.equal(out.code, 0, JSON.stringify(out.json));
+  assert.deepEqual(out.json.approval.rules.docs, { status: "WARN", code: 1, docs: [] });
+  assert.deepEqual(out.json.approval.rules.migration, { status: "WARN" });
+  const { request } = out.json.diagnostics;
+  // The warnings write no body section of their own.
+  assert.equal(request.pr.body.includes("flow-pr:rules"), false);
+  assert.equal(request.pr.body.includes("Migración"), false);
+  assert.doesNotThrow(() => validateRequest(request));
+  const tampered = (rules) => () => validateRequest({ ...request, rules });
+  assert.throws(tampered({ ...request.rules, docs: { ...request.rules.docs, status: "OK" } }), /request.rules/);
+  assert.throws(tampered({ ...request.rules, docs: { ...request.rules.docs, code: -1 } }), /request.rules/);
+  assert.throws(tampered({ ...request.rules, migration: { status: "SKIPPED" } }), /request.rules/);
+  const { migration: _omitted, ...withoutMigration } = request.rules;
+  assert.throws(tampered(withoutMigration), /request.rules/);
 });

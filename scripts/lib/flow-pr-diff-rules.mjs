@@ -2,19 +2,24 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
-import { TEST_PATTERNS } from "./diff-size.mjs";
+import { DEFAULT_EXCLUDE, TEST_PATTERNS } from "./diff-size.mjs";
 import { detectPacks, loadPacks, matchesAny } from "./flow-check-packs.mjs";
-import { parseConventionalSubject } from "./flow-pr-drafting.mjs";
+import { hasBreakingFooter, parseConventionalSubject } from "./flow-pr-drafting.mjs";
 
 // Rules of /flow-pr over the diff of the branch: a `fix` brings a new test, and
 // every new dependency brings the person's reason. Manifests, lockfiles and the
 // dependency sections come from the packs as data; a project no pack covers is
-// UNCOVERED for dependencies, never a pass.
+// UNCOVERED for dependencies, never a pass. Two more rules only warn: a `feat`
+// or `fix` that changes code without docs, and a breaking change without a
+// `## Migración` section in the body.
 
 const START = "<!-- flow-pr:rules -->";
 const END = "<!-- /flow-pr:rules -->";
 const MAX_OUTPUT = 64 * 1024 * 1024;
 const CONTROL = /[\u0000-\u001f\u007f]/;
+// Docs for every project; the packs add their own `review.files.docs`.
+const DOC_PATTERNS = ["*.md", "docs/**"];
+const MIGRATION = /^##[ \t]+Migración[ \t]*$/m;
 
 const gateError = (message, code) => Object.assign(new Error(message), { code });
 
@@ -47,16 +52,22 @@ function changedFiles(root, mergeBase, headOid) {
   return files;
 }
 
-function isFix(root, baseOid, headOid, title) {
-  const subjects = must(root, ["log", "--format=%s%x00", `${baseOid}..${headOid}`])
+// Subject and body of every commit of the branch.
+function commits(root, baseOid, headOid) {
+  return must(root, ["log", "--format=%s%x1f%b%x00", `${baseOid}..${headOid}`])
     .split("\0")
-    .map((subject) => subject.trim())
-    .filter(Boolean);
-  return [title, ...subjects].some((subject) => parseConventionalSubject(subject)?.type === "fix");
+    .map((entry) => entry.replace(/^\n+/, ""))
+    .filter(Boolean)
+    .map((entry) => {
+      const [subject, ...body] = entry.split("\x1f");
+      return { subject: subject.trim(), body: body.join("\x1f") };
+    });
 }
+// The parsed Conventional title and commit subjects; the rest are ignored.
+const subjects = (title, log) => [title, ...log.map((entry) => entry.subject)].map(parseConventionalSubject).filter(Boolean);
 
-function regression({ root, baseOid, headOid, title, files, exception }) {
-  const fix = isFix(root, baseOid, headOid, title);
+function regression({ title, log, files, exception }) {
+  const fix = subjects(title, log).some((subject) => subject.type === "fix");
   const tests = files
     // A deleted test, or one only moved, is not a new test.
     .filter((file) => !["D", "R"].includes(file.status) && matchesAny(TEST_PATTERNS, file.path))
@@ -114,8 +125,8 @@ function license(root, manifest, name, rule) {
   return null;
 }
 
-function dependencies({ root, mergeBase, headOid, files, reasons }) {
-  const packs = detectPacks(loadPacks(), root).filter((pack) => pack.dependencies);
+function dependencies({ root, mergeBase, headOid, files, reasons, packs: detected }) {
+  const packs = detected.filter((pack) => pack.dependencies);
   if (!packs.length) return { status: "UNCOVERED", added: [], lockfile: [], uncovered: [] };
   const changed = files.filter((file) => file.status !== "D");
   // A manifest's lockfile sits next to it, or at the root for workspaces.
@@ -168,20 +179,52 @@ function dependencies({ root, mergeBase, headOid, files, reasons }) {
   return { status: "COVERED", added, lockfile: [...new Set(lockfile)].sort(), uncovered: [...new Set(uncovered)].sort() };
 }
 
+// A feat or fix that changes code (any file that is not docs, a test, a
+// lockfile or generated) and adds or changes no doc only warns.
+function docs({ title, log, files, packs }) {
+  const docGlobs = [...DOC_PATTERNS, ...packs.flatMap((pack) => pack.review?.files.docs ?? [])];
+  const skip = [
+    ...TEST_PATTERNS,
+    ...DEFAULT_EXCLUDE,
+    ...packs.flatMap((pack) => [...(pack.files?.lockfiles ?? []), ...(pack.files?.generated ?? [])]),
+  ];
+  const isDoc = (file) => matchesAny(docGlobs, file);
+  const code = files.filter((file) => !isDoc(file.path) && !matchesAny(skip, file.path)).length;
+  // A deleted doc documents nothing.
+  const touched = files.filter((file) => file.status !== "D" && isDoc(file.path)).map((file) => file.path).sort();
+  const applies = subjects(title, log).some((subject) => ["feat", "fix"].includes(subject.type));
+  const status = !applies ? "NOT_APPLICABLE" : !code ? "NO_CODE" : touched.length ? "DOCUMENTED" : "WARN";
+  return { status, code, docs: touched };
+}
+
+// A breaking change (`!` in the title or a commit, or a BREAKING CHANGE footer)
+// whose intent body has no `## Migración` heading only warns.
+function migration({ title, log, body }) {
+  const breaking =
+    subjects(title, log).some((subject) => subject.breaking) || log.some((entry) => hasBreakingFooter(entry.body));
+  if (!breaking) return { status: "NOT_BREAKING" };
+  return { status: MIGRATION.test(String(body).replace(/\r\n/g, "\n")) ? "DOCUMENTED" : "WARN" };
+}
+
 /**
  * The rules gate of /flow-pr over `baseOid..headOid`: throws
  * `regression-test-missing` for a fix without a new test (unless the person's
  * `regressionException`) and `dependency-unjustified` for a new dependency
- * without the person's reason in `dependencyReasons`.
+ * without the person's reason in `dependencyReasons`. The `docs` and
+ * `migration` results are warnings only.
  */
-export function rulesGate({ root, baseOid, headOid, title, regressionException = null, dependencyReasons = null }) {
+export function rulesGate({ root, baseOid, headOid, title, body = "", regressionException = null, dependencyReasons = null }) {
   const mergeBase = must(root, ["merge-base", baseOid, headOid]).trim();
   const files = changedFiles(root, mergeBase, headOid);
+  const log = commits(root, baseOid, headOid);
+  const packs = detectPacks(loadPacks(), root);
   const reasons = new Map((dependencyReasons ?? []).map((item) => [item.name, item.reason]));
   return {
     head: headOid,
-    regression: regression({ root, baseOid, headOid, title, files, exception: regressionException }),
-    dependencies: dependencies({ root, mergeBase, headOid, files, reasons }),
+    regression: regression({ title, log, files, exception: regressionException }),
+    dependencies: dependencies({ root, mergeBase, headOid, files, reasons, packs }),
+    docs: docs({ title, log, files, packs }),
+    migration: migration({ title, log, body }),
   };
 }
 
