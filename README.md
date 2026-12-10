@@ -65,7 +65,7 @@ Model routing (`model:` and `thinking:` lines) is local configuration added to t
 | `flow-check-fix` | Separately invoked, host-approved configured check fixes |
 | `flow-review` | Deterministic review prefilter: classifies the changed files, lists candidate lines with checklist IDs, infers the risk from the packs and records one verdict (`ok`, `fixed`, `accepted` with motive) per item, bound to the tree in `.git/flow/review-evidence.json`; «no cubierto» without a review pack |
 | `flow-avance` | Progress report for the whole project, including the `/flow-debt` inventory (pending, promoted and done), with an optional confirmed next step; no parameters |
-| `flow-base` | Return to the updated, clean base branch to start a new cycle; also safe branch selection and guarded cleanup |
+| `flow-base` | Return to the updated, clean base branch to start a new cycle; also safe branch selection and guarded cleanup; at cycle start it offers to insert missing or update outdated `AGENTS.md` blocks from `templates/agents/` (`panel:*`, `orquestacion:*`, `panel:calidad`) |
 | `flow-build` | Guided project documentation generation |
 | `flow-commit` | Prepared, sealed, and verified semantic commits; reports the handwritten-line total of the branch (`branchTotal`) |
 | `flow-debt` | Project-local technical-debt lifecycle guidance |

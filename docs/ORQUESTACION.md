@@ -11,6 +11,9 @@ Este repositorio adopta el perfil de Orquestación (versión 1.0) para trabajar 
 | `panel:tareas` | 1.3 | Único mecanismo de tareas: filas de `docs/ROADMAP.md` |
 | `panel:entrega` | 1.0 | Entrega por `/flow-base`, `/flow-commit` y `/flow-pr` |
 | `panel:estado` | 1.0 | Estado del trabajo en `.panel/state.json` |
+| `panel:calidad` | 1.0 | Reglas para escribir código, pruebas y documentación |
+
+Las plantillas de estos bloques viven en `templates/agents/`; `/flow-base --agents-blocks` las compara con el `AGENTS.md` de cada proyecto y ofrece insertar los que faltan y actualizar los viejos.
 
 ## Decisiones
 

@@ -11,15 +11,33 @@
  *   --checkout --branch <name> [--pull]           Checkout local/remote branch → JSON
  *   --delete --branch <name>                      Delete local branch → JSON
  *   --delete --branch <name> --force              Force delete local branch → JSON
+ *   --agents-blocks                               Compare AGENTS.md blocks with templates/agents/ → JSON (read-only)
+ *   --agents-blocks --apply --block <a,b>         Insert missing / update outdated AGENTS.md blocks → JSON
  */
 
 import { execFileSync } from "child_process";
+import fs from "fs";
+import path from "path";
 import process from "process";
+import { fileURLToPath } from "url";
 
+import {
+  applyBlocks,
+  compareBlocks,
+  loadTemplates,
+  offeredBlocks,
+} from "./lib/agents-blocks.mjs";
 import {
   parseArgs,
   PROTECTED_BRANCHES as PROTECTED_BRANCH_NAMES,
 } from "./lib/helpers.mjs";
+
+const TEMPLATES_DIR = path.join(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "..",
+  "templates",
+  "agents",
+);
 
 const PROTECTED_BRANCHES = new Set(PROTECTED_BRANCH_NAMES);
 const DEVELOPMENT_FALLBACK = ["dev", "develop", "development"];
@@ -822,6 +840,72 @@ function checkoutDirectBranch(
   });
 }
 
+function agentsBlocks(flags) {
+  const mode = flags["apply"] ? "agents-blocks-apply" : "agents-blocks";
+  const toplevel = runGitSafe(["rev-parse", "--show-toplevel"]);
+  if (!toplevel.ok) failJson(mode, `Not inside a Git repository: ${toplevel.output}`);
+  const file = path.join(toplevel.output, "AGENTS.md");
+  const templates = loadTemplates(TEMPLATES_DIR);
+  // Strict decoding: a lenient one would turn other encodings into U+FFFD outside the markers.
+  const read = () => {
+    if (!fs.existsSync(file)) return null;
+    try {
+      return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(fs.readFileSync(file));
+    } catch (error) {
+      if (error instanceof TypeError) failJson(mode, `${file} is not valid UTF-8; convert it before comparing its blocks`);
+      throw error;
+    }
+  };
+  const report = (text) => {
+    const blocks = compareBlocks(text, templates);
+    const offer = offeredBlocks(blocks);
+    return { agentsFile: file, exists: text !== null, blocks, offer };
+  };
+
+  if (!flags["apply"]) {
+    const result = report(read());
+    output({
+      success: true,
+      mode,
+      dryRun: true,
+      ...result,
+      nextAction: result.offer.length > 0 ? "ask-agents-blocks" : "done",
+    });
+    return;
+  }
+
+  const requested =
+    typeof flags["block"] === "string"
+      ? flags["block"].split(",").map((name) => name.trim()).filter(Boolean)
+      : [];
+  // A link could point outside the repository, and the rename below would replace it.
+  if (fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink())
+    failJson(mode, `${file} is a symbolic link; update its blocks by hand`);
+  let applied;
+  try {
+    applied = applyBlocks(read(), templates, requested);
+  } catch (error) {
+    failJson(mode, error.message);
+  }
+  // Write next to the target and rename, so a failure never leaves a half-written AGENTS.md.
+  const temporary = `${file}.flow-base-${process.pid}.tmp`;
+  try {
+    fs.writeFileSync(temporary, applied.text, { flag: "wx" });
+    fs.renameSync(temporary, file);
+  } catch (error) {
+    fs.rmSync(temporary, { force: true });
+    throw error;
+  }
+  output({
+    success: true,
+    mode,
+    dryRun: false,
+    applied: applied.applied,
+    ...report(read()),
+    nextAction: "done",
+  });
+}
+
 function printHelp() {
   process.stderr.write(
     [
@@ -836,6 +920,8 @@ function printHelp() {
       "  node flow-base.mjs --stash [<branch-or-alias>]   (carry local changes: stash -u, switch, update, pop; default branch when omitted)",
       "  node flow-base.mjs --checkout --branch <name> [--pull]",
       "  node flow-base.mjs --delete --branch <name> [--force]",
+      "  node flow-base.mjs --agents-blocks",
+      "  node flow-base.mjs --agents-blocks --apply --block <name[,name]>",
     ].join("\n") + "\n",
   );
 }
@@ -857,7 +943,9 @@ const exactBranchArg =
   rawArgs.length === 2 && rawArgs[0] === "--exact-branch" ? rawArgs[1] : null;
 
 try {
-  if (flags["auto-list"] || rawArgs[0] === "list") {
+  if (flags["agents-blocks"]) {
+    agentsBlocks(flags);
+  } else if (flags["auto-list"] || rawArgs[0] === "list") {
     autoList();
   } else if (flags["default"] || (stashMode && rawArgs.length === 0)) {
     checkoutDirectBranch("", { inferDefault: true, stash: stashMode });
@@ -879,8 +967,11 @@ try {
     process.exit(1);
   }
 } catch (error) {
-  const mode =
-    flags["auto-list"] || rawArgs[0] === "list"
+  const mode = flags["agents-blocks"]
+    ? flags["apply"]
+      ? "agents-blocks-apply"
+      : "agents-blocks"
+    : flags["auto-list"] || rawArgs[0] === "list"
       ? "auto-list"
       : flags["default"] || stashMode || directBranchArg || rawArgs[0] === "--exact-branch"
         ? "direct"
