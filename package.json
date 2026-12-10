@@ -33,6 +33,7 @@
       "skills/flow-pr",
       "skills/flow-refactor",
       "skills/flow-request",
+      "skills/flow-review",
       "skills/flow-ship",
       "skills/flow-ui",
       "skills/ui-design-system"
@@ -70,6 +71,7 @@
     "scripts/flow-pr.mjs",
     "scripts/flow-refactor.mjs",
     "scripts/flow-request.mjs",
+    "scripts/flow-review.mjs",
     "scripts/flow-ui.mjs",
     "scripts/lib/detect-tooling.mjs",
     "scripts/lib/dotnet-format.mjs",
@@ -83,6 +85,7 @@
     "scripts/lib/flow-pr-drafting.mjs",
     "scripts/lib/flow-pr-executor.mjs",
     "scripts/lib/flow-pr-inspection.mjs",
+    "scripts/lib/git-scope.mjs",
     "scripts/lib/helpers.mjs",
     "scripts/lib/process-control.mjs",
     "scripts/lib/scope.mjs",
@@ -103,6 +106,7 @@
     "skills/flow-ship/**",
     "skills/flow-refactor/**",
     "skills/flow-request/**",
+    "skills/flow-review/**",
     "skills/flow-ui/**",
     "skills/ui-design-system/**"
   ],

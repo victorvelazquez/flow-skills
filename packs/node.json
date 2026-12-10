@@ -103,5 +103,68 @@
       "extensions": [".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"],
       "examples": { "detect": "await prisma.$queryRawUnsafe(sql);", "ignore": "await prisma.$queryRaw`SELECT 1`;" }
     }
-  ]
+  ],
+  "review": {
+    "files": {
+      "docs": ["*.md", "*.mdx", "*.txt", "*.rst", "docs/**"],
+      "tests": ["*.test.*", "*.spec.*", "**/__tests__/**", "test/**", "tests/**", "e2e/**"],
+      "data": ["*.json", "*.yml", "*.yaml", "*.toml", "*.ini", ".gitignore", ".gitattributes", ".npmrc", ".nvmrc", ".env.example", "Dockerfile", "*.Dockerfile", "*.sql", "*.prisma", "*.css", "*.scss", "*.html", "*.svg"]
+    },
+    "codeExtensions": [".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".vue", ".svelte"],
+    "blocks": ["3", "4", "6", "7"],
+    "highRisk": [
+      {
+        "id": "auth",
+        "reason": "authentication, authorization or session code",
+        "checklist": "6.5",
+        "globs": ["**/auth/**", "*auth.*", "*.guard.*", "*guard.*", "*permission*.*", "*session*.*", "middleware.*"]
+      },
+      {
+        "id": "migrations",
+        "reason": "database migrations or schema",
+        "checklist": "7.1",
+        "fileClass": "migrations",
+        "globs": ["*.prisma"]
+      },
+      {
+        "id": "contracts",
+        "reason": "public API contracts",
+        "globs": ["**/openapi*.json", "**/openapi*.yaml", "**/openapi*.yml", "**/swagger*.json", "*.controller.*", "packages/schemas/**"]
+      },
+      {
+        "id": "delivery",
+        "reason": "CI, build or deployment configuration",
+        "globs": [".github/workflows/**", ".gitlab-ci.yml", "Dockerfile", "*.Dockerfile", "docker-compose*.yml", "**/k8s/**", "**/helm/**"]
+      }
+    ],
+    "patterns": [
+      {
+        "id": "json-parse-unvalidated",
+        "checklist": "4.4",
+        "severity": "warning",
+        "message": "JSON.parse result used without validating it at the edge",
+        "regex": "JSON\\.parse\\s*\\(",
+        "extensions": [".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".vue", ".svelte"],
+        "examples": { "detect": "const body = JSON.parse(raw);", "ignore": "const body = schema.parse(raw);" }
+      },
+      {
+        "id": "empty-catch",
+        "checklist": "4.1",
+        "severity": "warning",
+        "message": "empty catch hides the error; handle it or let it fail",
+        "regex": "catch\\s*(\\([^)]*\\))?\\s*\\{\\s*\\}",
+        "extensions": [".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".vue", ".svelte"],
+        "examples": { "detect": "} catch (err) {}", "ignore": "} catch (err) { logger.error(err); throw err; }" }
+      },
+      {
+        "id": "dangerously-set-inner-html",
+        "checklist": "6.4",
+        "severity": "warning",
+        "message": "dangerouslySetInnerHTML renders unescaped HTML (XSS); sanitize it or render text",
+        "regex": "dangerouslySetInnerHTML",
+        "extensions": [".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".vue", ".svelte"],
+        "examples": { "detect": "<div dangerouslySetInnerHTML={{ __html: html }} />", "ignore": "<div>{html}</div>" }
+      }
+    ]
+  }
 }
