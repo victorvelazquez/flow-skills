@@ -1,0 +1,454 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { rulesGate, withoutRules, withRules } from "../scripts/lib/flow-pr-diff-rules.mjs";
+import { ContractError, validateIntent, validateRequest } from "../scripts/lib/flow-pr-contracts.mjs";
+
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+const flowPr = path.join(root, "scripts", "flow-pr.mjs");
+
+function git(cwd, ...args) {
+  const result = spawnSync(
+    "git",
+    ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args],
+    { cwd, encoding: "utf8" },
+  );
+  assert.equal(result.status, 0, `git ${args.join(" ")}: ${result.stderr}`);
+  return result.stdout.trim();
+}
+function write(dir, file, content) {
+  const full = path.join(dir, file);
+  fs.mkdirSync(path.dirname(full), { recursive: true });
+  fs.writeFileSync(full, content);
+}
+const temp = (prefix) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
+const manifest = (dependencies = {}, devDependencies = {}) =>
+  `${JSON.stringify({ name: "demo", version: "1.0.0", dependencies, devDependencies }, null, 2)}\n`;
+
+// main with one commit (plus `files`), then a task branch.
+function branchRepo(files = {}) {
+  const dir = temp("fprl-");
+  git(dir, "init", "-q", "-b", "main");
+  write(dir, "README.md", "# x\n");
+  for (const [file, content] of Object.entries(files)) write(dir, file, content);
+  git(dir, "add", ".");
+  git(dir, "commit", "-q", "-m", "init");
+  const base = git(dir, "rev-parse", "HEAD");
+  git(dir, "switch", "-q", "-c", "feat/demo");
+  return { dir, base, head: () => git(dir, "rev-parse", "HEAD") };
+}
+function commit(repo, files, message = "feat: change", removed = []) {
+  for (const [file, content] of Object.entries(files)) write(repo.dir, file, content);
+  for (const file of removed) fs.rmSync(path.join(repo.dir, file));
+  git(repo.dir, "add", "-A");
+  git(repo.dir, "commit", "-q", "-m", message);
+}
+function gate(repo, options = {}) {
+  return rulesGate({
+    root: repo.dir,
+    baseOid: repo.base,
+    headOid: repo.head(),
+    title: "feat: change",
+    regressionException: null,
+    dependencyReasons: null,
+    ...options,
+  });
+}
+function gateError(repo, options = {}) {
+  try {
+    gate(repo, options);
+  } catch (error) {
+    return error;
+  }
+  assert.fail("the rules gate did not block");
+}
+
+// ─── S1: a fix without a new test ────────────────────────────────────────────
+
+test("a fix commit without a new test blocks with regression-test-missing", () => {
+  const repo = branchRepo({ "src/a.js": "a\n" });
+  commit(repo, { "src/a.js": "b\n" }, "fix(core): wrong value");
+  const error = gateError(repo);
+  assert.equal(error.code, "regression-test-missing");
+  assert.match(error.message, /regressionException/);
+});
+
+test("a fix title blocks even when every commit is a feat", () => {
+  const repo = branchRepo({ "src/a.js": "a\n" });
+  commit(repo, { "src/a.js": "b\n" });
+  assert.equal(gateError(repo, { title: "fix: wrong value" }).code, "regression-test-missing");
+  assert.equal(gateError(repo, { title: "fix(ui)!: wrong value" }).code, "regression-test-missing");
+});
+
+test("a fix with an added or modified test passes as TESTED", () => {
+  const repo = branchRepo({ "src/a.js": "a\n", "test/a.test.mjs": "old\n" });
+  commit(repo, { "src/a.js": "b\n", "test/a.test.mjs": "new\n", "src/b.spec.ts": "x\n" }, "fix: wrong value");
+  const rules = gate(repo);
+  assert.equal(rules.regression.status, "TESTED");
+  assert.equal(rules.regression.fix, true);
+  assert.deepEqual(rules.regression.tests, ["src/b.spec.ts", "test/a.test.mjs"]);
+});
+
+test("deleting a test is not a new test", () => {
+  const repo = branchRepo({ "src/a.js": "a\n", "test/a.test.mjs": "old\n" });
+  commit(repo, { "src/a.js": "b\n" }, "fix: wrong value", ["test/a.test.mjs"]);
+  assert.equal(gateError(repo).code, "regression-test-missing");
+});
+
+test("a branch without a fix is NOT_FIX and ignores an unused exception", () => {
+  const repo = branchRepo({ "src/a.js": "a\n" });
+  commit(repo, { "src/a.js": "b\n" }, "refactor: tidy");
+  const rules = gate(repo, { regressionException: "Not needed." });
+  assert.deepEqual(rules.regression, { status: "NOT_FIX", fix: false, tests: [], exception: null });
+});
+
+test("fix! and a fix buried among 25 later commits still block", () => {
+  const repo = branchRepo({ "src/a.js": "a\n" });
+  commit(repo, { "src/a.js": "b\n" }, "fix(api)!: x");
+  for (let i = 0; i < 25; i++) commit(repo, { [`src/f${i}.js`]: "x\n" }, `feat: ${i}`);
+  assert.equal(gateError(repo).code, "regression-test-missing");
+});
+
+test("a test only moved is not a new test", () => {
+  const repo = branchRepo({ "src/a.js": "a\n", "test/a.test.js": "same\n" });
+  commit(repo, { "src/a.js": "b\n", "test/b.test.js": "same\n" }, "fix: x", ["test/a.test.js"]);
+  assert.equal(gateError(repo).code, "regression-test-missing");
+});
+
+test("tests the base changed after the branch point are not the branch's tests", () => {
+  const repo = branchRepo({ "src/a.js": "a\n", "test/a.test.js": "old\n" });
+  commit(repo, { "src/a.js": "b\n" }, "fix: x");
+  git(repo.dir, "switch", "-q", "main");
+  commit(repo, { "test/a.test.js": "new on main\n" }, "test: more");
+  const movedBase = git(repo.dir, "rev-parse", "HEAD");
+  git(repo.dir, "switch", "-q", "feat/demo");
+  assert.equal(gateError(repo, { baseOid: movedBase }).code, "regression-test-missing");
+});
+
+// ─── S2: regressionException ─────────────────────────────────────────────────
+
+test("regressionException lets a fix without a test through as EXCEPTION", () => {
+  const repo = branchRepo({ "src/a.js": "a\n" });
+  commit(repo, { "src/a.js": "b\n" }, "fix: wrong value");
+  const rules = gate(repo, { regressionException: "Only a typo in a log line." });
+  assert.deepEqual(rules.regression, {
+    status: "EXCEPTION",
+    fix: true,
+    tests: [],
+    exception: "Only a typo in a log line.",
+  });
+});
+
+// ─── S3-S5: new dependencies ─────────────────────────────────────────────────
+
+test("a new dependency without its reason blocks with dependency-unjustified", () => {
+  const repo = branchRepo({ "package.json": manifest({ old: "^1.0.0" }) });
+  commit(repo, { "package.json": manifest({ old: "^1.0.0", leftpad: "^2.0.0" }, { vitest: "^3.0.0" }) });
+  const error = gateError(repo, { dependencyReasons: [{ name: "leftpad", reason: "Pads." }] });
+  assert.equal(error.code, "dependency-unjustified");
+  assert.match(error.message, /vitest/);
+  assert.match(error.message, /dependencyReasons/);
+  assert.doesNotMatch(error.message, /leftpad/);
+});
+
+test("justified dependencies list their license, offline, or null when not installed", () => {
+  const repo = branchRepo({ "package.json": manifest({ old: "^1.0.0" }) });
+  commit(repo, {
+    "package.json": manifest({ old: "^2.0.0", "@acme/pad": "^2.0.0" }, { vitest: "^3.0.0" }),
+    "package-lock.json": "{}\n",
+  });
+  write(repo.dir, "node_modules/@acme/pad/package.json", JSON.stringify({ name: "@acme/pad", license: "MIT" }));
+  const rules = gate(repo, {
+    dependencyReasons: [
+      { name: "@acme/pad", reason: "Pads text." },
+      { name: "vitest", reason: "Runs the tests." },
+    ],
+  });
+  assert.equal(rules.dependencies.status, "COVERED");
+  assert.deepEqual(rules.dependencies.added, [
+    { manifest: "package.json", section: "dependencies", name: "@acme/pad", version: "^2.0.0", license: "MIT", reason: "Pads text." },
+    { manifest: "package.json", section: "devDependencies", name: "vitest", version: "^3.0.0", license: null, reason: "Runs the tests." },
+  ]);
+  assert.deepEqual(rules.dependencies.lockfile, []);
+});
+
+test("a version bump or a section move is not a new dependency", () => {
+  const repo = branchRepo({ "package.json": manifest({ old: "^1.0.0" }, { moved: "^1.0.0" }), "package-lock.json": "{}\n" });
+  commit(repo, { "package.json": manifest({ old: "^2.0.0", moved: "^1.0.0" }), "package-lock.json": "{ }\n" });
+  assert.deepEqual(gate(repo).dependencies.added, []);
+});
+
+test("dependencies changed without the lockfile warn and never block", () => {
+  const repo = branchRepo({ "package.json": manifest({ old: "^1.0.0" }) });
+  commit(repo, { "package.json": manifest({ old: "^2.0.0" }) });
+  const rules = gate(repo);
+  assert.deepEqual(rules.dependencies.lockfile, ["package.json"]);
+  const scripts = branchRepo({ "package.json": manifest({ old: "^1.0.0" }) });
+  commit(scripts, { "package.json": manifest({ old: "^1.0.0" }).replace('"demo"', '"renamed"') });
+  assert.deepEqual(gate(scripts).dependencies.lockfile, []);
+});
+
+test("only the manifest's own lockfile, or the root one, silences the lockfile warning", () => {
+  const repo = branchRepo({ "package.json": manifest({ old: "^1.0.0" }), "pk/b/package.json": manifest() });
+  commit(repo, { "package.json": manifest({ old: "^2.0.0" }), "pk/b/package-lock.json": "{}\n" });
+  assert.deepEqual(gate(repo).dependencies.lockfile, ["package.json"]);
+  const nested = branchRepo({ "package.json": manifest(), "pk/a/package.json": manifest({ old: "^1.0.0" }) });
+  commit(nested, { "pk/a/package.json": manifest({ old: "^2.0.0" }), "package-lock.json": "{}\n" });
+  assert.deepEqual(gate(nested).dependencies.lockfile, []);
+});
+
+test("a dependency the base dropped after the branch point is not new to the branch", () => {
+  const repo = branchRepo({ "package.json": manifest({ old: "^1.0.0" }) });
+  commit(repo, { "src/a.js": "a\n" });
+  git(repo.dir, "switch", "-q", "main");
+  commit(repo, { "package.json": manifest(), "package-lock.json": "{}\n" }, "chore: drop old");
+  const movedBase = git(repo.dir, "rev-parse", "HEAD");
+  git(repo.dir, "switch", "-q", "feat/demo");
+  assert.deepEqual(gate(repo, { baseOid: movedBase }).dependencies.added, []);
+});
+
+test("prototype-named dependencies are detected and need a reason", () => {
+  const repo = branchRepo({ "package.json": '{"dependencies":{}}' });
+  commit(repo, { "package.json": '{"dependencies":{"__proto__":"1","constructor":"2"}}', "package-lock.json": "{}" });
+  assert.match(gateError(repo).message, /__proto__, constructor/);
+});
+
+test("the dependency-unjustified message names at most 20 dependencies", () => {
+  const many = Object.fromEntries(Array.from({ length: 25 }, (_, i) => [`dep${String(i).padStart(2, "0")}`, "1.0.0"]));
+  const repo = branchRepo({ "package.json": manifest() });
+  commit(repo, { "package.json": manifest(many), "package-lock.json": "{}\n" });
+  const { message } = gateError(repo);
+  assert.match(message, /dep19 and 5 more\./);
+  assert.doesNotMatch(message, /dep20/);
+});
+
+test("a dependency name that leaves node_modules never reads a license", () => {
+  const repo = branchRepo({ "package.json": manifest() });
+  commit(repo, { "package.json": manifest({ "../evil": "1.0.0" }), "package-lock.json": "{}\n" });
+  write(repo.dir, "evil/package.json", JSON.stringify({ license: "PWNED" }));
+  const rules = gate(repo, { dependencyReasons: [{ name: "../evil", reason: "Test." }] });
+  assert.equal(rules.dependencies.added[0].license, null);
+});
+
+test("an unreadable manifest is uncovered, not a pass or a crash", () => {
+  const repo = branchRepo({ "package.json": manifest() });
+  commit(repo, { "package.json": "{ not json" });
+  const rules = gate(repo);
+  assert.deepEqual(rules.dependencies.uncovered, ["package.json"]);
+  assert.deepEqual(rules.dependencies.added, []);
+});
+
+// ─── S6: a project no pack covers ────────────────────────────────────────────
+
+test("without a pack, dependencies are UNCOVERED and the fix rule still applies", () => {
+  const repo = branchRepo({ "app.csproj": "<Project />\n" });
+  commit(repo, { "app.csproj": "<Project><ItemGroup /></Project>\n" });
+  const rules = gate(repo);
+  assert.deepEqual(rules.dependencies, { status: "UNCOVERED", added: [], lockfile: [], uncovered: [] });
+  commit(repo, { "src/a.cs": "class A {}\n" }, "fix: crash");
+  assert.equal(gateError(repo).code, "regression-test-missing");
+});
+
+// ─── S7: a rejection leaves the repo untouched ───────────────────────────────
+
+test("a blocked gate changes nothing in the repository", () => {
+  const repo = branchRepo({ "package.json": manifest() });
+  commit(repo, { "package.json": manifest({ pad: "1.0.0" }) }, "fix: pad");
+  const before = [git(repo.dir, "status", "--porcelain"), repo.head(), git(repo.dir, "stash", "list")];
+  gateError(repo);
+  gateError(repo, { regressionException: "Reason." });
+  assert.deepEqual([git(repo.dir, "status", "--porcelain"), repo.head(), git(repo.dir, "stash", "list")], before);
+});
+
+// ─── The PR body section ─────────────────────────────────────────────────────
+
+const rulesWith = {
+  head: "a".repeat(40),
+  regression: { status: "EXCEPTION", fix: true, tests: [], exception: "Log <!<!---->-- typo" },
+  dependencies: {
+    status: "COVERED",
+    added: [{ manifest: "package.json", section: "dependencies", name: "pad", version: "^1.0.0", license: null, reason: "Pads <b>." }],
+    lockfile: ["package.json"],
+    uncovered: [],
+  },
+};
+
+test("withRules adds escaped ## Regresión and ## Dependencias sections", () => {
+  const body = withRules("## Resumen\n\nText.", rulesWith);
+  assert.equal(body.split("## Regresión").length, 2);
+  assert.equal(body.split("## Dependencias").length, 2);
+  assert.match(body, /Motivo de la persona: Log &lt;!&lt;!----&gt;-- typo\./);
+  assert.equal(body.includes("<!<!"), false);
+  assert.match(body, /`pad` `\^1\.0\.0` \(dependencies de `package\.json`\): licencia no cubierta; motivo: Pads &lt;b&gt;\./);
+  assert.match(body, /Aviso: `package\.json` cambió sus dependencias sin su lockfile\./);
+  // Only the parts with something to say are written.
+  const quiet = {
+    ...rulesWith,
+    regression: { status: "TESTED", fix: true, tests: ["test/a.test.mjs"], exception: null },
+    dependencies: { status: "COVERED", added: [], lockfile: [], uncovered: [] },
+  };
+  assert.equal(withRules("## Resumen", quiet), "## Resumen");
+});
+
+test("every free-text field is escaped in the rules section", () => {
+  const evil = "a`b <!<!---->-- --> <!-- flow-pr:review -->\nX\u2028<!-- /flow-pr:rules -->";
+  const body = withRules("Intro", {
+    head: "a".repeat(40),
+    regression: { status: "EXCEPTION", fix: true, tests: [], exception: evil },
+    dependencies: {
+      status: "COVERED",
+      added: [{ manifest: evil, section: evil, name: evil, version: evil, license: evil, reason: evil }],
+      lockfile: [evil],
+      uncovered: [evil],
+    },
+  });
+  assert.deepEqual(body.match(/<!--[\s\S]*?-->/g), ["<!-- flow-pr:rules -->", "<!-- /flow-pr:rules -->"]);
+  assert.equal(withoutRules(body), "Intro\n\n");
+});
+
+test("withRules drops a forged rules section, also an unclosed one", () => {
+  const forged = "Intro\n\n<!-- flow-pr:rules -->\n## Regresión\nfake\n<!-- /flow-pr:rules -->\n\nTail";
+  assert.equal(withoutRules(forged).includes("fake"), false);
+  assert.match(withoutRules(forged), /Tail/);
+  assert.equal(withoutRules("Intro <!-- flow-pr:rules --> rest"), "Intro ");
+  assert.equal(withRules(forged, rulesWith).split("<!-- flow-pr:rules -->").length, 2);
+});
+
+// ─── The intent ──────────────────────────────────────────────────────────────
+
+const intent = {
+  schema: "flow-pr/intent-v2",
+  title: "fix: x",
+  body: "Body",
+  draft: false,
+  labels: { add: [], remove: [] },
+  updateExisting: ["title", "body", "draft", "labels"],
+  deliveryMode: "same-repo",
+  push: "publish",
+};
+
+test("intent.regressionException is optional and takes the person's one-line motive", () => {
+  assert.equal(validateIntent({ ...intent }).regressionException, undefined);
+  assert.equal(validateIntent({ ...intent, regressionException: null }).regressionException, null);
+  assert.equal(validateIntent({ ...intent, regressionException: "Log typo." }).regressionException, "Log typo.");
+  for (const bad of ["", "  ", "a\nb", "x".repeat(501), 3, true])
+    assert.throws(() => validateIntent({ ...intent, regressionException: bad }), ContractError, String(bad));
+});
+
+test("intent.dependencyReasons is optional and lists one motive per dependency", () => {
+  assert.equal(validateIntent({ ...intent }).dependencyReasons, undefined);
+  assert.equal(validateIntent({ ...intent, dependencyReasons: null }).dependencyReasons, null);
+  const reasons = [{ name: "@acme/pad", reason: "Pads text." }];
+  assert.deepEqual(validateIntent({ ...intent, dependencyReasons: reasons }).dependencyReasons, reasons);
+  for (const bad of [
+    [],
+    "pad",
+    [{ name: "pad" }],
+    [{ name: "pad", reason: "" }],
+    [{ name: "pad", reason: "a\nb" }],
+    [{ name: "pad", reason: "x".repeat(501) }],
+    [{ name: "", reason: "Ok." }],
+    [{ name: "pad", reason: "Ok.", extra: 1 }],
+    [{ name: "pad", reason: "Ok." }, { name: "pad", reason: "Again." }],
+  ])
+    assert.throws(() => validateIntent({ ...intent, dependencyReasons: bad }), ContractError, JSON.stringify(bad));
+});
+
+// ─── CLI: finalize runs the gate ─────────────────────────────────────────────
+
+function pathToFileUrl(dir) {
+  return `file:///${dir.replace(/\\/g, "/").replace(/^\/+/, "")}`;
+}
+// A github.com remote rewritten to a local bare repo, and a fake `gh` with no open PR.
+function cliRepo(baseFiles, files, message) {
+  const repo = branchRepo(baseFiles);
+  commit(repo, files, message);
+  const bare = temp("fprl-bare-");
+  git(bare, "init", "-q", "--bare", "-b", "main");
+  git(repo.dir, "remote", "add", "origin", "https://github.com/acme/demo.git");
+  git(repo.dir, "config", `url.${pathToFileUrl(bare)}.insteadOf`, "https://github.com/acme/demo.git");
+  git(repo.dir, "push", "-q", "origin", "main");
+  const ghScript = path.join(temp("fprl-gh-"), "gh.mjs");
+  fs.writeFileSync(
+    ghScript,
+    `const a = process.argv.slice(2);
+if (a[0] === "pr" && a[1] === "list") { console.log("[]"); process.exit(0); }
+if (a[0] === "repo" && a[1] === "view") { console.log(JSON.stringify({ defaultBranchRef: { name: "main" } })); process.exit(0); }
+console.error("unexpected gh " + a.join(" ")); process.exit(1);
+`,
+  );
+  return { ...repo, bare, env: { ...process.env, FLOW_PR_GH_SCRIPT: ghScript } };
+}
+function cli(repo, ...args) {
+  const result = spawnSync(process.execPath, [flowPr, ...args], { cwd: repo.dir, encoding: "utf8", env: repo.env });
+  return { code: result.status, json: JSON.parse(result.stdout) };
+}
+function finalize(repo, edit = {}) {
+  const prepared = cli(repo, "--prepare");
+  assert.equal(prepared.code, 0, JSON.stringify(prepared.json));
+  const template = JSON.parse(fs.readFileSync(prepared.json.intentPath, "utf8"));
+  assert.equal(template.regressionException, null);
+  assert.equal(template.dependencyReasons, null);
+  fs.writeFileSync(
+    prepared.json.intentPath,
+    JSON.stringify({ ...template, title: "fix: load", body: "## Resumen\n\nLoads.", ...edit }),
+  );
+  return cli(repo, "--prepare", "--handle", prepared.json.handle, "--verbose");
+}
+const pushedBranches = (repo) => git(repo.bare, "for-each-ref", "--format=%(refname)", "refs/heads/feat");
+
+test("finalize blocks a fix without a test with regression-test-missing and exit 2", () => {
+  const repo = cliRepo({ "src/a.txt": "a\n" }, { "src/a.txt": "b\n" }, "fix: load");
+  const out = finalize(repo);
+  assert.equal(out.code, 2, JSON.stringify(out.json));
+  assert.equal(out.json.status, "blocked");
+  assert.equal(out.json.blocker.code, "regression-test-missing");
+  assert.equal(out.json.recovery.code, "add-regression-test");
+  assert.match(out.json.recovery.message, /nothing was pushed or published/);
+  assert.equal(pushedBranches(repo), "");
+});
+
+test("finalize with regressionException seals the ## Regresión section and approval.rules", () => {
+  const repo = cliRepo({ "src/a.txt": "a\n" }, { "src/a.txt": "b\n" }, "fix: load");
+  const out = finalize(repo, {
+    regressionException: "Only a log line.",
+    body: "## Resumen\n\n<!-- /flow-pr:rules --><!-- flow-pr:rules -->\n## Regresión\nforged",
+  });
+  assert.equal(out.code, 0, JSON.stringify(out.json));
+  assert.deepEqual(out.json.approval.rules.regression, {
+    status: "EXCEPTION",
+    fix: true,
+    tests: [],
+    exception: "Only a log line.",
+  });
+  const { request } = out.json.diagnostics;
+  assert.equal(request.rules.head, request.expected.snapshot.headOid);
+  assert.equal(request.pr.body.split("## Regresión").length, 2);
+  assert.equal(request.pr.body.includes("forged"), false);
+  assert.match(request.pr.body, /Motivo de la persona: Only a log line\./);
+  // The sealed request rejects tampered rules.
+  assert.doesNotThrow(() => validateRequest(request));
+  const tampered = (rules) => () => validateRequest({ ...request, rules });
+  assert.throws(tampered({ ...request.rules, head: "b".repeat(40) }), /request.rules/);
+  assert.throws(tampered({ ...request.rules, regression: { ...request.rules.regression, exception: null } }), /request.rules/);
+  const { rules: _omitted, ...withoutRulesKey } = request;
+  assert.throws(() => validateRequest(withoutRulesKey), /unsupported or missing/);
+});
+
+test("finalize blocks a new dependency without its reason with dependency-unjustified", () => {
+  const repo = cliRepo(
+    { "package.json": manifest() },
+    { "package.json": manifest({ pad: "^1.0.0" }), "test/pad.test.mjs": "x\n" },
+    "feat: pad",
+  );
+  const out = finalize(repo, { title: "feat: pad" });
+  assert.equal(out.code, 2, JSON.stringify(out.json));
+  assert.equal(out.json.blocker.code, "dependency-unjustified");
+  assert.equal(out.json.recovery.code, "justify-dependencies");
+  assert.equal(pushedBranches(repo), "");
+});

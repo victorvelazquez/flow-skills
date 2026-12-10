@@ -99,6 +99,25 @@ function reviewErrors(review) {
   return errors;
 }
 
+/**
+ * The optional `dependencies` section: the JSON sections of a manifest that
+ * declare dependencies, and where the license of an installed one is read.
+ */
+function dependencyErrors(dependencies) {
+  if (dependencies === undefined) return [];
+  if (!isObject(dependencies)) return ["dependencies must be an object"];
+  const errors = [];
+  if (!isStringArray(dependencies.sections) || dependencies.sections.length === 0) errors.push("dependencies.sections must list manifest sections");
+  const rule = dependencies.license;
+  if (!isObject(rule) || typeof rule.file !== "string" || !rule.file.includes("{name}") || !isStringArray(rule.key) || rule.key.length === 0 || typeof rule.name !== "string") {
+    errors.push("dependencies.license needs file with {name}, key and name");
+  } else {
+    const problem = regexError(rule.name);
+    if (problem) errors.push(`dependencies.license.name: ${problem}`);
+  }
+  return errors;
+}
+
 /** Returns the list of problems of a pack; an empty list means valid. */
 export function validatePack(pack) {
   if (!isObject(pack)) return ["pack must be an object"];
@@ -137,6 +156,7 @@ export function validatePack(pack) {
   }
   errors.push(...patternListErrors(pack.patterns, "patterns"));
   errors.push(...reviewErrors(pack.review));
+  errors.push(...dependencyErrors(pack.dependencies));
   return errors;
 }
 

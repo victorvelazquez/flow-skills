@@ -8,6 +8,14 @@
     "migrations": ["**/prisma/migrations/**", "**/migrations/**/*.sql", "**/drizzle/**/*.sql"],
     "generated": ["**/dist/**", "**/build/**", "**/coverage/**", "**/.next/**", "**/.nuxt/**", "*.min.js", "*.map"]
   },
+  "dependencies": {
+    "sections": ["dependencies", "devDependencies", "optionalDependencies"],
+    "license": {
+      "file": "node_modules/{name}/package.json",
+      "key": ["license"],
+      "name": "^(@[a-z0-9-~][a-z0-9-._~]*/)?[a-z0-9-~][a-z0-9-._~]*$"
+    }
+  },
   "variables": {
     "run": [
       { "when": { "anyFile": ["pnpm-lock.yaml"] }, "value": "pnpm run" },

@@ -84,6 +84,7 @@
     "scripts/lib/flow-debt-writer.mjs",
     "scripts/lib/flow-pr-checks.mjs",
     "scripts/lib/flow-pr-contracts.mjs",
+    "scripts/lib/flow-pr-diff-rules.mjs",
     "scripts/lib/flow-pr-drafting.mjs",
     "scripts/lib/flow-pr-executor.mjs",
     "scripts/lib/flow-pr-inspection.mjs",

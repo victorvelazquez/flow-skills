@@ -11,6 +11,8 @@ import { matchesAny } from "./flow-check-packs.mjs";
 export const LIMITS = { warn: 450, block: 600 };
 export const CONFIG_FILE = ".flow/size.json";
 const CONFIG_SCHEMA = "flow-size-config/v1";
+/** Test files: never handwritten size, and the new test a `fix` must bring. */
+export const TEST_PATTERNS = ["*.test.*", "*.spec.*", "**/__tests__/**", "test/**", "tests/**", "e2e/**"];
 export const DEFAULT_EXCLUDE = [
   // Lockfiles.
   "package-lock.json",
@@ -31,12 +33,7 @@ export const DEFAULT_EXCLUDE = [
   "**/bin/**",
   "**/obj/**",
   // Tests.
-  "*.test.*",
-  "*.spec.*",
-  "**/__tests__/**",
-  "test/**",
-  "tests/**",
-  "e2e/**",
+  ...TEST_PATTERNS,
 ];
 const START = "<!-- flow-pr:size -->";
 const END = "<!-- /flow-pr:size -->";

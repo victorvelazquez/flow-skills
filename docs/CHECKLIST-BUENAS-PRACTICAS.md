@@ -84,10 +84,10 @@ Idea que ordena todo: **el código se lee muchas más veces de las que se escrib
 | --- | --- | --- | --- | --- | --- |
 | 5.1 | Tests automáticos del **comportamiento**, no de la implementación interna. | 🟡 | 🟡 | FS20 · `/flow-review` en `/flow-pr` (guía) | flow: `playbook/testing-strategy.md` §1 y §12. GS: `review-reliability.md:18-19`; el worker pide pruebas por la interfaz pública. |
 | 5.2 | **Pirámide**: muchos unitarios, menos de integración, pocos end-to-end. | 🟡 | 🟡 | FS32 · `/flow-pr` (pruebas de navegador); FS20 | flow: `testing-strategy.md` §2 y §13 (60/30/10). GS: `review-reliability.md:22`. |
-| 5.3 | **Casos borde**: vacío, cero, negativo, límites, duplicados, errores. | ❌ | 🟡 | FS23 · `/flow-pr` (`fix` pide prueba) | flow: solo estados borde de UI en `skills/ui-design-system`. GS: `review-reliability.md:20`; principios del harness («covers the cases the rule itself names»). |
+| 5.3 | **Casos borde**: vacío, cero, negativo, límites, duplicados, errores. | ❌ | 🟡 | FS23a · `/flow-pr` (`fix` pide prueba) | flow: solo estados borde de UI en `skills/ui-design-system`. GS: `review-reliability.md:20`; principios del harness («covers the cases the rule itself names»). |
 | 5.4 | Tests **deterministas**: sin depender de la hora, del azar ni del orden. | 🟡 | 🟡 | FS20 · `/flow-review` en `/flow-pr` (guía) | flow: `testing-strategy.md` §1. GS: `review-reliability.md:23`; `evaluateDeliveredTestTool` (`gentle-pi/lib/delivered-test-lint.ts`) bloquea solo pruebas que leen un commit fijo o ponen `TMPDIR` dentro del repo. |
 | 5.5 | Estructura **Arrange / Act / Assert**, legible como documentación. | 🟡 | ❌ | FS24 · `panel:calidad` (guía) | flow: los ejemplos de `backend-patterns.md` siguen AAA, sin regla. GS: nada. |
-| 5.6 | Cada bug arreglado trae **su test de regresión**. | ❌ | 🟡 | FS23 · `/flow-pr` (`fix` pide prueba) | flow: nada; `/flow-commit` acepta un `fix(...)` sin pruebas. GS: worker «pin with a test», `orchestrator-tracking.md` (reproducir el fallo reportado). |
+| 5.6 | Cada bug arreglado trae **su test de regresión**. | ❌ | 🟡 | FS23a · `/flow-pr` (`fix` pide prueba) | flow: nada; `/flow-commit` acepta un `fix(...)` sin pruebas. GS: worker «pin with a test», `orchestrator-tracking.md` (reproducir el fallo reportado). |
 | 5.7 | **TDD** donde aplica: rojo, verde, refactor. | 🟡 | 🟡 | FS24 · `panel:calidad` (guía) | flow: `/flow-next` paso 3 («test first when it applies»). GS: «test-first by default» en los principios del harness y `assets/support/strict-tdd.md`; no hay switch que lo exija. |
 | 5.8 | Ver fallar cada test al menos una vez (un test que nunca falla no prueba nada). | ❌ | 🟡 | FS24 · `panel:calidad` (guía) | flow: nada. GS: el worker debe reportar el RED observado y el verificador lo evalúa; ningún código lo comprueba. |
 
@@ -146,9 +146,9 @@ Idea que ordena todo: **el código se lee muchas más veces de las que se escrib
 
 | ID | Práctica | flow-skills | Gentle Shell (informativa) | Cubierta por (`flow-*`) | Cómo / qué falta |
 | --- | --- | --- | --- | --- | --- |
-| 10.1 | Cada dependencia nueva **se justifica**: es código ajeno que se mantiene. | 🟡 | 🟡 | FS23 · `/flow-pr` | flow: `/flow-next` condición 5 lista «dependencias» como alto riesgo. GS: ítem 5 de alto riesgo; el worker evita cambiar dependencias. Ninguno pide la justificación. |
-| 10.2 | Revisar que esté mantenida, que sea popular y que su licencia sea compatible. | ❌ | ❌ | FS23 · `/flow-pr` (licencia) | Nada en ninguno de los dos. |
-| 10.3 | **Lockfile** commiteado y builds reproducibles. | 🟡 | ❌ | FS23 · `/flow-pr` (lockfile) | flow: `--frozen-lockfile` siempre (`infra-stack.md:174`). GS: nada. |
+| 10.1 | Cada dependencia nueva **se justifica**: es código ajeno que se mantiene. | 🟡 | 🟡 | FS23a · `/flow-pr` | flow: `/flow-next` condición 5 lista «dependencias» como alto riesgo. GS: ítem 5 de alto riesgo; el worker evita cambiar dependencias. Ninguno pide la justificación. |
+| 10.2 | Revisar que esté mantenida, que sea popular y que su licencia sea compatible. | ❌ | ❌ | FS23a · `/flow-pr` (licencia) | Nada en ninguno de los dos. |
+| 10.3 | **Lockfile** commiteado y builds reproducibles. | 🟡 | ❌ | FS23a · `/flow-pr` (lockfile) | flow: `--frozen-lockfile` siempre (`infra-stack.md:174`). GS: nada. |
 | 10.4 | Actualizar seguido y de a poco, no todo junto cada dos años. | 🟡 | ❌ | FS24 · `panel:calidad` (Dependabot o Renovate) (guía) | flow: Dependabot o Renovate (`backend-stack.md:31`, `frontend-stack.md:53`, `infra-stack.md:41`). GS: nada. |
 
 ## 11. Observabilidad
@@ -189,7 +189,7 @@ Idea que ordena todo: **el código se lee muchas más veces de las que se escrib
 | 14.1 | **README** con qué es, cómo se instala, cómo se corre y cómo se testea. | 🟡 | 🟡 | FS24 · `panel:calidad` (guía) | flow: `/flow-build` lo genera a pedido (`phases/phase-8.md`). GS: skill `cognitive-doc-design`. Ninguno exige que exista. |
 | 14.2 | API documentada (por ejemplo, OpenAPI). | 🟡 | 🟡 | FS30 · `/flow-pr` (cambio de OpenAPI) | flow: OpenAPI (`backend-patterns.md` §22, `api-contract.md:495-521`). GS: `review-reliability.md:26`; el harness pide actualizar la ayuda y la documentación de cada comando que cambia. |
 | 14.3 | Decisiones registradas con su porqué (ADR). | 🟡 | 🟡 | FS25 · `/flow-pr` y `/flow-next` | Igual que 3.10. |
-| 14.4 | Si cambia el comportamiento, la documentación se actualiza en el mismo PR. | 🟡 | 🟡 | FS23 · `/flow-pr` | flow: `/flow-docs-sync` planifica qué documentos tocar, a pedido; `AGENTS.md` pide cerrar la fila del roadmap en el mismo diff. `/flow-pr` no lo revisa. GS: `work-unit-commits` («Keep docs with the user-visible change») y el paso 6 de ODD. |
+| 14.4 | Si cambia el comportamiento, la documentación se actualiza en el mismo PR. | 🟡 | 🟡 | FS23b · `/flow-pr` | flow: `/flow-docs-sync` planifica qué documentos tocar, a pedido; `AGENTS.md` pide cerrar la fila del roadmap en el mismo diff. `/flow-pr` no lo revisa. GS: `work-unit-commits` («Keep docs with the user-visible change») y el paso 6 de ODD. |
 
 ## 15. Mantenibilidad a largo plazo
 
@@ -198,7 +198,7 @@ Idea que ordena todo: **el código se lee muchas más veces de las que se escrib
 | 15.1 | **Regla del boy scout**: dejar el código un poco mejor de lo que se encontró. | ❌ | ❌ | FS22 · `/flow-commit`; FS34 · `/flow-avance` (guía) | Ninguna regla en ninguno de los dos. |
 | 15.2 | **Refactor continuo**, en pasos chicos y con tests como red. | 🟡 | 🟡 | FS22 · `/flow-commit` | flow: `/flow-refactor` a pedido, con solo dos reglas. GS: «RED, GREEN, then refactor» en los principios del harness. |
 | 15.3 | Deuda técnica **registrada**, no escondida. | 🟡 | ❌ | FS22 · inventario de `/flow-debt`; FS33 | flow: `/flow-debt` guarda la deuda con handles verificados y `/flow-refactor` arma borradores; nada obliga a registrarla. GS: el `todo` vive en la sesión, no es un registro. |
-| 15.4 | **No romper contratos** que otros consumen (APIs, formatos), o versionar con SemVer. | 🟡 | 🟡 | FS23 y FS30 · `/flow-pr`; FS35 · releases | flow: `/flow-commit` acepta `type(scope)!:` y `BREAKING CHANGE:` pero no lo exige; `/v1` se mantiene (`api-contract.md:511-521`). GS: romper contratos es el ítem 3 de alto riesgo y pide verificación independiente. |
+| 15.4 | **No romper contratos** que otros consumen (APIs, formatos), o versionar con SemVer. | 🟡 | 🟡 | FS23b y FS30 · `/flow-pr`; FS35 · releases | flow: `/flow-commit` acepta `type(scope)!:` y `BREAKING CHANGE:` pero no lo exige; `/v1` se mantiene (`api-contract.md:511-521`). GS: romper contratos es el ítem 3 de alto riesgo y pide verificación independiente. |
 | 15.5 | El código lo puede mantener **otra persona** sin llamar al autor. | ❌ | 🟡 | FS25 · ADR; FS20 · `/flow-review` en `/flow-pr` (guía) | flow: nada. GS: `review-readability.md:22-25`. |
 
 ## 16. Trabajo con IA
@@ -318,7 +318,8 @@ Ordenado por impacto. Todas las filas están aprobadas y en `docs/ROADMAP.md`; F
 | FS29 | `/flow-next` y `/flow-pr` | Criterios de aceptación verificables en la ficha y evidencia por criterio en el PR | 1.1, 1.2, 16.3 | Aprobada |
 | FS30 | `/flow-check` y `/flow-pr` | Migraciones destructivas y cambios de contrato detectados por script; nota de rollback o de migración obligatoria | 7.1, 7.6, 13.3, 14.2, 15.4 | Aprobada |
 | FS21 | `/flow-commit` y `/flow-pr` | Tamaño: acumulado de la rama, aviso a 450, bloqueo a 600 con excepción `sizeException` dada por la persona | 1.6, 8.1, 8.4 | Aprobada |
-| FS23 | `/flow-pr` | `fix` sin prueba, dependencias nuevas (justificación, licencia, lockfile), documentación y migración | 5.3, 5.6, 10.1-10.3, 14.4 | Aprobada |
+| FS23a | `/flow-pr` | `fix` sin prueba, dependencias nuevas (justificación, licencia, lockfile) | 5.3, 5.6, 10.1-10.3 | Aprobada |
+| FS23b | `/flow-pr` | Avisos de documentación y de migración (cambio incompatible) | 14.4, 15.4 | Aprobada |
 | FS22 | `/flow-commit` | Reglas nuevas de `flow-refactor` sobre las líneas cambiadas; deuda como inventario | 2.3, 2.4, 2.7, 3.5, 4.2, 15.2, 15.3 | Aprobada |
 | FS32a-c | `/flow-pr` y `/flow-base` | `/flow-ui` sin atarse a ningún proyecto (`.flow/ui.json` y la vara de cada proyecto): reglas estáticas, Playwright con axe y capturas, lista de pantallas pendientes de revisión humana y comparación visual | 5.2 | Aprobada |
 | FS28 | `/flow-ship` | Encadena las compuertas, frena en la primera que bloquea y reusa la evidencia | — | Aprobada |
