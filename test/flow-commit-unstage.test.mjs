@@ -98,7 +98,7 @@ test("--unstage is refused with unresolved conflicts and leaves the index alone"
   git(root, "checkout", "-q", "work");
   fs.writeFileSync(path.join(root, "a.txt"), "work\n");
   git(root, "commit", "-q", "-am", "work");
-  spawnSync("git", ["merge", "other"], { cwd: root });
+  spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "merge", "other"], { cwd: root });
   fs.rmSync(path.join(root, ".git", "MERGE_HEAD"));
   const before = git(root, "ls-files", "-u");
   assert.notEqual(before, "");
