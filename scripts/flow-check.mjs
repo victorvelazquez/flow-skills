@@ -11,13 +11,18 @@
  * Modes (every one prints `flow-check/v1`; any failure exits 1):
  *   --auto | --run-all [--scope <path>] [--since <ref> | --all]
  *   --run <id> [--scope <path>] [--since <ref> | --all]
+ *   --evidence [--scope <path>] [--since <ref> | --all]
  *   --scope [<path>] [--since <ref> | --all]
  *   --detect
  *   --init
  *   --report --file <results.json>
+ *
+ * A full run (--auto, --run-all) stores its evidence bound to the tree in
+ * `.git/flow/check-evidence.json`; --evidence says whether it still matches.
  */
 
 import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
@@ -30,6 +35,7 @@ import { legacyProposal } from "./lib/flow-check-legacy.mjs";
 const SCHEMA = "flow-check/v1";
 const CONFIG_SCHEMA = "flow-check-config/v1";
 const CONFIG_FILE = ".flow/checks.json";
+const EVIDENCE_SCHEMA = "flow-check-evidence/v1";
 const CHECK_TIMEOUT_MS = 10 * 60 * 1000;
 const MAX_COMMAND_LENGTH = 7000;
 const MAX_SCAN_BYTES = 1024 * 1024;
@@ -348,6 +354,106 @@ function scopeEvidence(scope, packs) {
   };
 }
 
+// ─── Evidence bound to the tree ───────────────────────────────────────────────
+
+/** The evidence file, per worktree, inside git's own directory: never part of the working tree. */
+function evidencePath() {
+  return git(["rev-parse", "--git-path", "flow/check-evidence.json"]).trim().replace(/\\/g, "/");
+}
+
+/**
+ * A fingerprint of the working tree as git sees it: every tracked or untracked,
+ * not ignored file that exists, by path and content. Any edit, new file or
+ * deletion changes it; files git ignores do not.
+ */
+function treeFingerprint() {
+  const files = [...new Set(names(git(["ls-files", "-z", "--cached", "--others", "--exclude-standard"])))].sort();
+  const hash = createHash("sha256");
+  for (const file of files) {
+    let stat;
+    try {
+      stat = fs.lstatSync(file);
+    } catch {
+      continue;
+    }
+    hash.update(`${file}\0`);
+    if (stat.isSymbolicLink()) hash.update(`link:${fs.readlinkSync(file)}`);
+    else if (stat.isFile()) hash.update(fs.readFileSync(file));
+    else hash.update("dir");
+    hash.update("\0");
+  }
+  return hash.digest("hex");
+}
+
+const currentHead = () => git(["rev-parse", "--verify", "-q", "HEAD"], { allowFail: true })?.trim() || null;
+
+const scopeKey = (scope) => ({ mode: scope.mode, base: scope.base, since: scope.since, path: scope.path });
+
+/** Writes the evidence of a full run; a write failure is reported, never hidden as stored. */
+function storeEvidence(mode, status, evidence, scope) {
+  const file = evidencePath();
+  const record = {
+    schema: EVIDENCE_SCHEMA,
+    at: new Date().toISOString(),
+    mode,
+    status,
+    head: currentHead(),
+    tree: treeFingerprint(),
+    scope: scopeKey(scope),
+    files: scope.files,
+    configured: evidence.configured,
+    checks: evidence.checks,
+    findings: evidence.findings,
+  };
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const temp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(temp, JSON.stringify(record, null, 2) + "\n");
+    fs.renameSync(temp, file);
+    return { stored: file, error: null };
+  } catch (err) {
+    return { stored: null, error: `could not store the evidence in ${file}: ${err.message}` };
+  }
+}
+
+function readEvidence(file) {
+  if (!fs.existsSync(file)) return null;
+  let record;
+  try {
+    record = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch (err) {
+    throw new InputError(`${file} is not valid evidence: ${err.message}; run /flow-check --auto to replace it`);
+  }
+  if (record?.schema !== EVIDENCE_SCHEMA || typeof record.tree !== "string" || typeof record.scope !== "object" || !record.scope) {
+    throw new InputError(`${file} is not valid evidence: expected schema ${EVIDENCE_SCHEMA}; run /flow-check --auto to replace it`);
+  }
+  return record;
+}
+
+/** FRESH when the stored run matches HEAD, the working tree and the scope asked for; STALE says why not. */
+function evidenceMode(flags) {
+  const file = evidencePath();
+  const record = readEvidence(file);
+  if (!record) {
+    emit("evidence", "MISSING", {
+      evidence: { file, stored: null, reasons: [] },
+      recommendations: ["No stored evidence for this tree: run /flow-check --auto."],
+    });
+    return;
+  }
+  const wanted = scopeKey(getScope(flags));
+  const reasons = [];
+  if (record.head !== currentHead()) reasons.push("head changed");
+  if (record.tree !== treeFingerprint()) reasons.push("tree changed");
+  if (record.scope.mode !== wanted.mode || record.scope.base !== wanted.base || record.scope.path !== wanted.path) {
+    reasons.push("scope changed");
+  }
+  emit("evidence", reasons.length ? "STALE" : "FRESH", {
+    evidence: { file, stored: record, reasons },
+    recommendations: reasons.length ? [`The stored evidence is stale (${reasons.join(", ")}): run /flow-check --auto again.`] : [],
+  });
+}
+
 // ─── Modes ────────────────────────────────────────────────────────────────────
 
 async function runChecks(mode, flags, only) {
@@ -364,10 +470,16 @@ async function runChecks(mode, flags, only) {
   const results = [];
   for (const check of checks) results.push(await runCheck(check, scope));
   const findings = only ? [] : scanAddedLines(packs, addedLines(scope));
-  emit(mode, overallStatus(results, findings, configured), {
-    evidence: { configured, packs: packs.map((pack) => pack.id), scope: scopeEvidence(scope, packs), checks: results, findings },
-    recommendations: recommend(results, findings, configured),
-  });
+  const status = overallStatus(results, findings, configured);
+  const evidence = { configured, packs: packs.map((pack) => pack.id), scope: scopeEvidence(scope, packs), checks: results, findings };
+  const recommendations = recommend(results, findings, configured);
+  // Only a full run is evidence of the tree: --run <id> checked a part of it.
+  if (!only) {
+    const saved = storeEvidence(mode, status, evidence, scope);
+    evidence.stored = saved.stored;
+    if (saved.error) recommendations.push(saved.error);
+  }
+  emit(mode, status, { evidence, recommendations });
 }
 
 function report(flags) {
@@ -422,7 +534,7 @@ function scopeOnly(flags) {
 }
 
 const USAGE =
-  "usage: flow-check.mjs --auto | --run-all | --run <id> | --scope [<path>] | --detect | --init | --report --file <results.json>" +
+  "usage: flow-check.mjs --auto | --run-all | --run <id> | --evidence | --scope [<path>] | --detect | --init | --report --file <results.json>" +
   " (scope modifiers: --scope <path>, --since <ref>, --all)";
 
 /**
@@ -451,7 +563,7 @@ async function main() {
   let mode = "usage";
   try {
     // Errors raised before a mode runs still report the mode that was asked for.
-    const asked = ["fix", "checks-only", "detect", "init", "report", "run", "auto", "run-all", "scope"].find((name) => name in flags);
+    const asked = ["fix", "checks-only", "detect", "init", "report", "evidence", "run", "auto", "run-all", "scope"].find((name) => name in flags);
     if (asked) mode = asked;
     moveToRoot(flags);
     if (flags.fix) {
@@ -465,6 +577,7 @@ async function main() {
     if (flags.detect) return detect((mode = "detect"));
     if (flags.init) return init((mode = "init"));
     if (flags.report) return report(flags, (mode = "report"));
+    if (flags.evidence) return evidenceMode(flags, (mode = "evidence"));
     if ("run" in flags) {
       mode = "run";
       const id = value(flags, "run");

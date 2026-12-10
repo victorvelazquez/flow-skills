@@ -1,6 +1,6 @@
 ---
 name: flow-check
-description: Read-only check engine: runs the checks the project declares in .flow/checks.json on the git scope and reports evidence with one schema. Trigger: /flow-check command.
+description: Read-only check engine: runs the checks the project declares in .flow/checks.json on the git scope and reports evidence with one schema; a full run stores its evidence bound to the tree in .git/flow/. Trigger: /flow-check command.
 trigger: /flow-check command
 ---
 
@@ -34,6 +34,7 @@ node "$SCRIPT" --auto --since main
 node "$SCRIPT" --auto --scope src/features/users
 node "$SCRIPT" --auto --all
 node "$SCRIPT" --run lint
+node "$SCRIPT" --evidence                      # same scope modifiers as --auto
 node "$SCRIPT" --scope
 node "$SCRIPT" --detect
 node "$SCRIPT" --init                          # only after the person confirms --detect
@@ -44,13 +45,19 @@ Scope: by default the working tree against `HEAD` (changed and untracked files, 
 
 Everything runs from the repository root, whatever the current directory: `.flow/checks.json`, the packs and the commands see the whole project, and `--scope` and `--file` stay relative to where it was called. File names are passed to `{files}` literally (single-quoted on POSIX); on Windows a name with `%` or `"` is refused with an `error`, because `cmd.exe` would expand it.
 
-`--fix` and `--checks-only` are rejected: the pass cache was removed, and evidence bound to the tree arrives with FS19.
+`--fix` and `--checks-only` are rejected: the pass cache was removed in favour of evidence bound to the tree.
+
+## Evidence bound to the tree
+
+A full run (`--auto`, `--run-all`) stores `flow-check-evidence/v1` in `.git/flow/check-evidence.json` (per worktree, never in the working tree): `at`, `mode`, `status`, `head`, `tree` (a fingerprint of every tracked or untracked, not ignored file), `scope` (`mode`, `base`, `since`, `path`), the changed `files`, `configured`, `checks` with their `keyLines` and `findings`. Each full run replaces it, failing or not; `--run <id>` is partial and stores nothing. The run's output gives the path in `evidence.stored`.
+
+`--evidence` reads it and changes nothing: `FRESH` when `head`, `tree` and the scope asked for (with the same `--since`, `--all` or `--scope`) all match; `STALE` with `reasons` (`head changed`, `tree changed`, `scope changed`); `MISSING` when there is none; `ERROR` (exit 1) when the file is not valid evidence. `evidence.stored` carries the stored run, whose own `status` may be `FAIL`: `--evidence` reports freshness, not a pass.
 
 ## Output
 
 Every mode prints `flow-check/v1` with:
 
-- `status`: `PASS`, `FAIL`, `SKIP`, `UNCONFIGURED`, `INFO` or `ERROR`;
+- `status`: `PASS`, `FAIL`, `SKIP`, `UNCONFIGURED`, `INFO` or `ERROR`, and `FRESH`, `STALE` or `MISSING` for `--evidence`;
 - `evidence`: `configured`, `packs`, `scope` (with `classes`), `checks` (`id`, `command`, `scopeApplied`, `files`, `status`, `exitCode`, `duration`, `keyLines`) and `findings` (`file`, `line`, `checklist`, `severity`, `message`);
 - `recommendations`: built from the evidence; empty when there is nothing to do.
 

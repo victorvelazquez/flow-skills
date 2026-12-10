@@ -25,7 +25,7 @@ The command becomes `/flow-check` (and `/flow-audit-fix` becomes `/flow-check-fi
 
 Ecosystems without a pack keep a transitional proposal from the old detection (`scripts/lib/flow-check-legacy.mjs`). It only proposes; it never decides what runs.
 
-The pass cache (`--checks-only`, `flow-audit-cache.mjs`, `flow-audit-output.mjs`) is removed. Evidence bound to the tree arrives with FS19.
+The pass cache (`--checks-only`, `flow-audit-cache.mjs`, `flow-audit-output.mjs`) is removed. Evidence bound to the tree arrives with FS19 (FS19a: `.git/flow/check-evidence.json` and `--evidence`).
 
 ## Alternatives
 

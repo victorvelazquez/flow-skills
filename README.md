@@ -61,7 +61,7 @@ Model routing (`model:` and `thinking:` lines) is local configuration added to t
 
 | Skill | Description |
 | --- | --- |
-| `flow-check` | Read-only check engine: runs the checks declared in `.flow/checks.json` on the git scope and reports evidence with advisory recommendations |
+| `flow-check` | Read-only check engine: runs the checks declared in `.flow/checks.json` on the git scope and reports evidence with advisory recommendations; full runs store evidence bound to the tree in `.git/flow/` (`--evidence` says if it is fresh) |
 | `flow-check-fix` | Separately invoked, host-approved configured check fixes |
 | `flow-avance` | Progress report for the whole project with an optional confirmed next step; no parameters |
 | `flow-base` | Return to the updated, clean base branch to start a new cycle; also safe branch selection and guarded cleanup |
