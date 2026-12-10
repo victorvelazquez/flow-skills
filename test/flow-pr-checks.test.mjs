@@ -300,6 +300,7 @@ function request(before, checks) {
       commitStatus: false,
       ...checks,
     },
+    review: { status: "UNCOVERED", head: NEW, tree: sha, uncovered: [] },
   };
 }
 function harness(before, after, { statusOk = true } = {}) {

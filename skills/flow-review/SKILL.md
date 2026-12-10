@@ -42,6 +42,8 @@ Scope modifiers, as in `/flow-check`: `--since <ref>`, `--all`, `--scope <path>`
 4. After any edit, run `--prepare` again: verdicts of unchanged candidates carry over (even if the line moved); pairs of changed files start over.
 5. The review is done when the status is `COMPLETE`.
 
+`/flow-pr` requires it: before sealing the request it runs `--prepare --since <base OID>` itself (stored verdicts of unchanged items carry over, so a review made on the working tree before the commit still counts) and blocks with `review-missing` while an item has no verdict. Review with `--since <base>` before `/flow-pr` so the items match.
+
 ## Status
 
 - `PENDING`: items without a verdict (`review.pending` counts them).

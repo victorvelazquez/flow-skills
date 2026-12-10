@@ -457,10 +457,51 @@ function validateChecks(value, headOid) {
     throw new ContractError("request.checks is invalid.");
 }
 
+function validateReview(value, headOid) {
+  const complete = value?.status === "COMPLETE";
+  exact(
+    value,
+    complete
+      ? ["accepted", "counts", "head", "level", "risk", "status", "tree", "uncovered"]
+      : ["head", "status", "tree", "uncovered"],
+    "request.review",
+  );
+  if (
+    !["COMPLETE", "UNCOVERED"].includes(value.status) ||
+    value.head !== headOid ||
+    !/^[0-9a-f]{64}$/.test(value.tree)
+  )
+    throw new ContractError("request.review is invalid.");
+  list(value.uncovered, "request.review.uncovered");
+  if (!complete) return;
+  exact(value.risk, ["exception", "inferred", "level", "requested", "signals"], "request.review.risk");
+  exact(value.counts, ["accepted", "fixed", "ok"], "request.review.counts");
+  if (
+    !["light", "full"].includes(value.level) ||
+    !["normal", "high"].includes(value.risk.level) ||
+    !["normal", "high"].includes(value.risk.inferred) ||
+    ![null, "high"].includes(value.risk.requested) ||
+    (value.risk.exception !== null && hasControl(value.risk.exception)) ||
+    Object.values(value.counts).some((count) => !Number.isInteger(count) || count < 0) ||
+    !Array.isArray(value.accepted) ||
+    value.accepted.length !== value.counts.accepted
+  )
+    throw new ContractError("request.review is invalid.");
+  list(value.risk.signals, "request.review.risk.signals");
+  for (const item of value.accepted) {
+    exact(item, ["by", "id", "reason", "where"], "request.review.accepted");
+    text(item.id, "request.review.accepted.id");
+    text(item.where, "request.review.accepted.where");
+    multiline(item.reason, "request.review.accepted.reason");
+    if (!["agent", "person"].includes(item.by))
+      throw new ContractError("request.review.accepted.by is invalid.");
+  }
+}
+
 export function validateRequest(value) {
   exact(
     value,
-    ["checks", "delivery", "expected", "pr", "schema"],
+    ["checks", "delivery", "expected", "pr", "review", "schema"],
     "request",
   );
   if (value.schema !== "flow-pr/request-v2")
@@ -521,16 +562,21 @@ export function validateRequest(value) {
   )
     throw new ContractError("request.pr.updateExisting is invalid.");
   validateChecks(value.checks, value.expected.snapshot.headOid);
+  validateReview(value.review, value.expected.snapshot.headOid);
   return value;
 }
 
 export function validateIntent(value) {
-  // commitStatus is optional so an intent written before it existed stays valid.
+  // commitStatus, risk and riskException are optional so an intent written
+  // before they existed stays valid.
+  const optional = ["commitStatus", "risk", "riskException"].filter(
+    (key) => value && Object.hasOwn(value, key),
+  );
   exact(
     value,
     [
       "body",
-      ...(value && Object.hasOwn(value, "commitStatus") ? ["commitStatus"] : []),
+      ...optional,
       "deliveryMode",
       "draft",
       "labels",
@@ -543,6 +589,18 @@ export function validateIntent(value) {
   );
   if ("commitStatus" in value && typeof value.commitStatus !== "boolean")
     throw new ContractError("intent.commitStatus is invalid.");
+  // Only the person raises the risk or lowers it, with their own motive; never both.
+  if ("risk" in value && ![null, "high"].includes(value.risk))
+    throw new ContractError("intent.risk must be null or high.");
+  if ("riskException" in value && value.riskException !== null) {
+    if (typeof value.riskException !== "string" || value.riskException.length > 500)
+      throw new ContractError("intent.riskException is invalid.");
+    text(value.riskException, "intent.riskException");
+    if (!value.riskException.trim())
+      throw new ContractError("intent.riskException needs the person's motive.");
+    if (value.risk === "high")
+      throw new ContractError("intent cannot raise and lower the risk at once.");
+  }
   if (value.schema !== "flow-pr/intent-v2")
     throw new ContractError("intent must be flow-pr/intent-v2.");
   text(value.title, "intent.title");
