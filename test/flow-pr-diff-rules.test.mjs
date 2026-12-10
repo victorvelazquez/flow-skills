@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 
 import { rulesGate, withoutRules, withRules } from "../scripts/lib/flow-pr-diff-rules.mjs";
 import { ContractError, validateIntent, validateRequest } from "../scripts/lib/flow-pr-contracts.mjs";
+import { validatePack } from "../scripts/lib/flow-check-packs.mjs";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const flowPr = path.join(root, "scripts", "flow-pr.mjs");
@@ -449,6 +450,101 @@ test("the warnings never block, never write a body section, and leave the reposi
   assert.equal(git(repo.dir, "status", "--porcelain"), before);
 });
 
+// ─── FS25: decision signals without an ADR warn ─────────────────────────────────
+
+test("a change with no decision signal is NO_SIGNAL; without a pack the file signals are uncovered", () => {
+  const repo = branchRepo({ "src/a.js": "a\n" });
+  commit(repo, { "src/a.js": "b\n", "src/b.js": "c\n", "root.js": "r\n" });
+  assert.deepEqual(gate(repo).adr, { status: "NO_SIGNAL", signals: [], adrs: [], uncovered: ["config", "dependency", "schema"] });
+});
+
+test("a ! in the title or a commit asks for an ADR; adding one under docs/adr/ documents it", () => {
+  const repo = branchRepo({ "src/a.js": "a\n" });
+  commit(repo, { "src/a.js": "b\n" }, "refactor!: rename option");
+  assert.deepEqual(gate(repo).adr, { status: "WARN", signals: ["breaking"], adrs: [], uncovered: ["config", "dependency", "schema"] });
+  commit(repo, { "docs/adr/0002-rename.md": "# ADR 0002\n" }, "docs: add ADR");
+  assert.deepEqual(gate(repo).adr, {
+    status: "DOCUMENTED",
+    signals: ["breaking"],
+    adrs: ["docs/adr/0002-rename.md"],
+    uncovered: ["config", "dependency", "schema"],
+  });
+});
+
+test("the 0000 template, a nested file or a deleted ADR is not an ADR", () => {
+  const repo = branchRepo({ "src/a.js": "a\n", "docs/adr/0001-old.md": "old\n" });
+  commit(repo, { "docs/adr/0000-plantilla.md": "t\n", "docs/adr/drafts/0003-x.md": "d\n" }, "feat!: drop", ["docs/adr/0001-old.md"]);
+  assert.equal(gate(repo, { title: "feat!: drop" }).adr.status, "WARN");
+  assert.deepEqual(gate(repo, { title: "feat!: drop" }).adr.adrs, []);
+});
+
+test("only a numbered docs/adr/NNNN-*.md added or changed is an ADR: not a README, not a pure rename", () => {
+  const repo = branchRepo({ "src/a.js": "a\n", "docs/adr/0001-old.md": "old\n" });
+  fs.renameSync(path.join(repo.dir, "docs/adr/0001-old.md"), path.join(repo.dir, "docs/adr/0002-new.md"));
+  commit(repo, { "docs/adr/README.md": "x\n" }, "feat!: rename only");
+  const { adr } = gate(repo, { title: "feat!: x" });
+  assert.equal(adr.status, "WARN");
+  assert.deepEqual(adr.adrs, []);
+});
+
+test("a control character in a path never makes the sealed adr rules invalid", () => {
+  const repo = branchRepo({ "src/a.js": "a\n" });
+  const blob = spawnSync("git", ["hash-object", "-w", "--stdin"], { cwd: repo.dir, input: "x\n", encoding: "utf8" }).stdout.trim();
+  for (const file of ["we\tird/x.js", "docs/adr/0002-a\tb.md"])
+    git(repo.dir, "-c", "core.protectNTFS=false", "update-index", "--add", "--cacheinfo", `100644,${blob},${file}`);
+  const head = git(repo.dir, "commit-tree", git(repo.dir, "write-tree"), "-p", "HEAD", "-m", "chore: x");
+  const { adr } = rulesGate({ root: repo.dir, baseOid: repo.base, headOid: head, title: "chore: x" });
+  assert.deepEqual(adr, { status: "NO_SIGNAL", signals: [], adrs: [], uncovered: ["config", "dependency", "schema"] });
+});
+
+test("a new top-level folder is a signal; a new file in an existing folder or at the root is not", () => {
+  const repo = branchRepo({ "src/a.js": "a\n" });
+  commit(repo, { "src/b.js": "b\n", "tools/x.js": "x\n", "tools/y.js": "y\n", ".github/ci.yml": "c\n", "top.js": "t\n" });
+  assert.deepEqual(gate(repo).adr.signals, ["folder:.github", "folder:tools"]);
+});
+
+test("with the node pack a new dependency, a schema change and a new config file are signals", () => {
+  const repo = branchRepo({ "package.json": manifest(), "tsconfig.json": "{}\n", "prisma/schema.prisma": "model A {}\n" });
+  commit(repo, {
+    "package.json": manifest({ pad: "^1.0.0" }),
+    "package-lock.json": "{}\n",
+    "prisma/schema.prisma": "model B {}\n",
+    "prisma/migrations/1_b/migration.sql": "select 1;\n",
+    "apps/web/vite.config.ts": "export default {};\n",
+    "tsconfig.json": "{ \"strict\": true }\n",
+  });
+  const { adr } = gate(repo, { dependencyReasons: [{ name: "pad", reason: "Pads." }] });
+  assert.deepEqual(adr, {
+    status: "WARN",
+    signals: [
+      "config:apps/web/vite.config.ts",
+      "dependency:pad",
+      "folder:apps",
+      "schema:prisma/migrations/1_b/migration.sql",
+      "schema:prisma/schema.prisma",
+    ],
+    adrs: [],
+    uncovered: [],
+  });
+});
+
+test("the ADR warning never blocks, never writes a body section, and leaves the repository alone", () => {
+  const repo = branchRepo({ "src/a.js": "a\n" });
+  commit(repo, { "src/a.js": "b\n" }, "feat!: drop");
+  const before = git(repo.dir, "status", "--porcelain");
+  const rules = gate(repo, { title: "feat!: drop", body: "## Resumen" });
+  assert.equal(rules.adr.status, "WARN");
+  assert.equal(withRules("## Resumen", rules), "## Resumen");
+  assert.equal(git(repo.dir, "status", "--porcelain"), before);
+});
+
+test("a pack whose adr section is not a list of globs is invalid", () => {
+  const node = JSON.parse(fs.readFileSync(path.join(root, "packs", "node.json"), "utf8"));
+  assert.deepEqual(validatePack(node), []);
+  assert.ok(validatePack({ ...node, adr: { schema: [], config: "*.json" } }).includes("adr.config must be a list of globs"));
+  assert.ok(validatePack({ ...node, adr: [] }).includes("adr must be an object"));
+});
+
 // ─── CLI: finalize runs the gate ─────────────────────────────────────────────
 
 function pathToFileUrl(dir) {
@@ -549,6 +645,12 @@ test("finalize reports the docs and migration warnings in approval.rules and sti
   assert.equal(out.code, 0, JSON.stringify(out.json));
   assert.deepEqual(out.json.approval.rules.docs, { status: "WARN", code: 1, docs: [] });
   assert.deepEqual(out.json.approval.rules.migration, { status: "WARN" });
+  assert.deepEqual(out.json.approval.rules.adr, {
+    status: "WARN",
+    signals: ["breaking"],
+    adrs: [],
+    uncovered: ["config", "dependency", "schema"],
+  });
   const { request } = out.json.diagnostics;
   // The warnings write no body section of their own.
   assert.equal(request.pr.body.includes("flow-pr:rules"), false);
@@ -560,4 +662,13 @@ test("finalize reports the docs and migration warnings in approval.rules and sti
   assert.throws(tampered({ ...request.rules, migration: { status: "SKIPPED" } }), /request.rules/);
   const { migration: _omitted, ...withoutMigration } = request.rules;
   assert.throws(tampered(withoutMigration), /request.rules/);
+  assert.throws(tampered({ ...request.rules, adr: { ...request.rules.adr, status: "NO_SIGNAL" } }), /request.rules/);
+  assert.throws(tampered({ ...request.rules, adr: { ...request.rules.adr, adrs: ["docs/adr/0002-x.md"] } }), /request.rules/);
+  assert.throws(tampered({ ...request.rules, adr: { ...request.rules.adr, uncovered: ["other"] } }), /request.rules/);
+  assert.throws(tampered({ ...request.rules, adr: { ...request.rules.adr, uncovered: ["config", "config"] } }), /request.rules/);
+  assert.throws(tampered({ ...request.rules, adr: { ...request.rules.adr, signals: ["anything"] } }), /request.rules/);
+  // A line separator is a legal file name character: the signal it produces stays valid.
+  assert.doesNotThrow(tampered({ ...request.rules, adr: { ...request.rules.adr, signals: ["breaking", "folder:\u2028dir"] } }));
+  const { adr: _adr, ...withoutAdr } = request.rules;
+  assert.throws(tampered(withoutAdr), /request.rules/);
 });

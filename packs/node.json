@@ -16,6 +16,10 @@
       "name": "^(@[a-z0-9-~][a-z0-9-._~]*/)?[a-z0-9-~][a-z0-9-._~]*$"
     }
   },
+  "adr": {
+    "schema": ["*.prisma"],
+    "config": ["tsconfig*.json", "*.config.js", "*.config.mjs", "*.config.cjs", "*.config.ts", "*.config.mts", ".eslintrc*", ".prettierrc*", "docker-compose*.yml", "docker-compose*.yaml"]
+  },
   "variables": {
     "run": [
       { "when": { "anyFile": ["pnpm-lock.yaml"] }, "value": "pnpm run" },

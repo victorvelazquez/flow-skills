@@ -521,10 +521,26 @@ function validateSize(value, headOid) {
 }
 
 function validateRules(value, headOid) {
-  exact(value, ["dependencies", "docs", "head", "migration", "regression"], "request.rules");
-  const { regression, dependencies, docs, migration } = value;
+  exact(value, ["adr", "dependencies", "docs", "head", "migration", "regression"], "request.rules");
+  const { regression, dependencies, docs, migration, adr } = value;
   exact(docs, ["code", "docs", "status"], "request.rules.docs");
   exact(migration, ["status"], "request.rules.migration");
+  exact(adr, ["adrs", "signals", "status", "uncovered"], "request.rules.adr");
+  if (
+    !Array.isArray(adr.signals) ||
+    !Array.isArray(adr.adrs) ||
+    !Array.isArray(adr.uncovered) ||
+    !adr.uncovered.every((kind) => ["config", "dependency", "schema"].includes(kind)) ||
+    new Set(adr.uncovered).size !== adr.uncovered.length ||
+    !adr.signals.every((signal) => signal === "breaking" || /^(config|dependency|folder|schema):./s.test(signal)) ||
+    (adr.status === "NO_SIGNAL") !== (adr.signals.length === 0) ||
+    (adr.status === "DOCUMENTED" && !adr.adrs.length) ||
+    (adr.status === "WARN" && adr.adrs.length > 0) ||
+    !["NO_SIGNAL", "DOCUMENTED", "WARN"].includes(adr.status)
+  )
+    throw new ContractError("request.rules is invalid.");
+  list(adr.signals, "request.rules.adr.signals");
+  list(adr.adrs, "request.rules.adr.adrs");
   if (
     !["NOT_APPLICABLE", "NO_CODE", "DOCUMENTED", "WARN"].includes(docs.status) ||
     !Number.isSafeInteger(docs.code) ||

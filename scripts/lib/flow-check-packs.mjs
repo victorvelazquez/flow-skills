@@ -118,6 +118,17 @@ function dependencyErrors(dependencies) {
   return errors;
 }
 
+/**
+ * The optional `adr` section: globs whose change shows a decision that may
+ * need an ADR (`schema`, beyond `files.migrations`) and new config formats
+ * (`config`, counted only when the file is added).
+ */
+function adrErrors(adr) {
+  if (adr === undefined) return [];
+  if (!isObject(adr)) return ["adr must be an object"];
+  return ["schema", "config"].filter((name) => !isStringArray(adr[name])).map((name) => `adr.${name} must be a list of globs`);
+}
+
 /** Returns the list of problems of a pack; an empty list means valid. */
 export function validatePack(pack) {
   if (!isObject(pack)) return ["pack must be an object"];
@@ -157,6 +168,7 @@ export function validatePack(pack) {
   errors.push(...patternListErrors(pack.patterns, "patterns"));
   errors.push(...reviewErrors(pack.review));
   errors.push(...dependencyErrors(pack.dependencies));
+  errors.push(...adrErrors(pack.adr));
   return errors;
 }
 
