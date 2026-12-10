@@ -8,6 +8,8 @@
  *   <branch-or-alias>                             Resolve + checkout branch, pulling when applicable → JSON
  *   --exact-branch <name>                         Checkout exact inventory identity via direct safety path → JSON
  *   --stash [<branch-or-alias>]                   Direct switch carrying a dirty worktree: stash (incl. untracked) → switch → update → pop
+ *                                                 A fast-forward adds `playbookSync`: whether the pulled changes touch
+ *                                                 dependencies, infrastructure or patterns (suggests /flow-playbook-sync)
  *   --checkout --branch <name> [--pull]           Checkout local/remote branch → JSON
  *   --delete --branch <name>                      Delete local branch → JSON
  *   --delete --branch <name> --force              Force delete local branch → JSON
@@ -31,6 +33,7 @@ import {
   parseArgs,
   PROTECTED_BRANCHES as PROTECTED_BRANCH_NAMES,
 } from "./lib/helpers.mjs";
+import { playbookSignals } from "./lib/playbook-signals.mjs";
 
 const TEMPLATES_DIR = path.join(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -603,6 +606,22 @@ function mergedPrMatchesHead(branch) {
   }
 }
 
+// The suggestion is advisory: a failure here never fails the switch that already happened.
+function playbookSyncSuggestion(beforeOid) {
+  try {
+    const root = runGitSafe(["rev-parse", "--show-toplevel"]);
+    const changed = runGitSafe(["diff", "--name-only", "-z", beforeOid, "HEAD"]);
+    if (!root.ok || !changed.ok) throw new Error(root.ok ? changed.output : root.output);
+    return playbookSignals(root.output, changed.output.split("\0").filter(Boolean));
+  } catch (error) {
+    return {
+      status: "ERROR",
+      command: "/flow-playbook-sync",
+      error: `Could not classify the merged changes: ${error.message || String(error)}`,
+    };
+  }
+}
+
 function stashRef() {
   const result = runGitSafe(["rev-parse", "-q", "--verify", "refs/stash"]);
   return result.ok ? result.output : null;
@@ -779,7 +798,9 @@ function checkoutDirectBranch(
   }
 
   let updated = false;
+  let playbookSync = null;
   if (entry.type === "local+remote" && relation.behind > 0) {
+    const beforeOid = runGitSafe(["rev-parse", "HEAD"]);
     const updateResult = runGitSafe(["merge", "--ff-only", tracking.upstream]);
     if (!updateResult.ok) {
       failJson(
@@ -796,6 +817,13 @@ function checkoutDirectBranch(
       );
     }
     updated = true;
+    playbookSync = beforeOid.ok
+      ? playbookSyncSuggestion(beforeOid.output)
+      : {
+          status: "ERROR",
+          command: "/flow-playbook-sync",
+          error: `Could not read HEAD before the update: ${beforeOid.output}`,
+        };
   }
 
   let stashResult = {};
@@ -835,6 +863,7 @@ function checkoutDirectBranch(
         : entry.type === "remote only"
           ? "tracking-checkout"
           : "none",
+    ...(playbookSync ? { playbookSync } : {}),
     ...stashResult,
     nextAction: "done",
   });

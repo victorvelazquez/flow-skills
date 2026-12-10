@@ -1,7 +1,7 @@
 ---
 name: flow-playbook-sync
-description: Bidirectional sync between a project's implementation state and the shared engineering playbook — uses the runtime script as the source of truth for automatic planning, init/reset, and dry-run previews. Trigger: /flow-playbook-sync command, or invoked automatically by flow-pr on completion.
-trigger: /flow-playbook-sync command, or invoked automatically by flow-pr on completion
+description: "Bidirectional sync between a project's implementation state and the shared engineering playbook — uses the runtime script as the source of truth for automatic planning, init/reset, and dry-run previews. Trigger: /flow-playbook-sync command; /flow-base suggests it after pulling a merged PR that changed dependencies, infrastructure or patterns."
+trigger: "/flow-playbook-sync command; suggested by /flow-base, never invoked by /flow-pr"
 ---
 
 # flow-playbook-sync
