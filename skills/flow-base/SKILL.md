@@ -19,6 +19,7 @@ Use this workflow to return to the base branch (updated and clean) or to select,
 - Never delete `main`, `master`, `develop`, `development`, `dev`, `staging`, `production`, the current branch, a remote-only branch, or any entry with `protected: true`.
 - Never force-delete without explicit approval for that specific branch. Do not bulk-approve force deletion.
 - Never discard changes, stash, reset, force checkout, merge non-fast-forward, or report success after a runtime failure. The only stash allowed is the runtime's own `--stash` mode, and only when the user passed `--stash` explicitly; never add it on your own after a dirty-worktree failure.
+- The only file the runtime writes is the repository's `AGENTS.md`, and only through `--agents-blocks --apply --block <names>` after the person confirmed those exact block names. Never edit `AGENTS.md` blocks yourself, never pass a block the runtime did not list in `offer`, and never apply on your own.
 - This runtime selects existing local or remote branch identities. Remote-only checkout may materialize a local tracking ref, but it never creates a new branch identity from the current source, so it records no base provenance; Flow Commit owns that boundary.
 
 ## Decision Gates
@@ -33,6 +34,7 @@ Use this workflow to return to the base branch (updated and clean) or to select,
 | Legacy interactive checkout | If already in `--checkout --branch <name>` compatibility mode, on `ask-pull` collect approval, then run the same command with `--pull`. Do not enter this mode for explicit selection. |
 | Numeric delete request (`2 eliminar`, ranges or comma-separated numbers) | Map every number through the same displayed `branches` entry by `index` to its exact `name`. Reject missing, stale, duplicated or forbidden entries (protected, current, remote-only or forbidden names); `allBranches` may validate name membership, not translate displayed numbers. Present the exact candidate names and stop for separate confirmation explicitly naming those exact names before any `--delete --branch <name>`. |
 | `ask-force-delete` | Stop and collect approval only for the named unmerged branch; run `--force` only after that approval. |
+| `--default` (or `--stash` without a branch) ended with `success: true` and `nextAction: "done"` | Cycle start: run the runtime with `--agents-blocks` (read-only). It compares each block of the repository's `AGENTS.md` with its template in `templates/agents/`: `missing`, `outdated`, `current`, `modified` (same version, hand-edited text), `newer` or `malformed` (duplicated, unclosed, inverted or wrapping another marker). On `nextAction: "done"` add nothing. On `ask-agents-blocks` list each name of `offer` with its status and versions (`local` → `template`) and ask the person once, through the host, whether to apply them; the answer must name the exact blocks. Only then run `--agents-blocks --apply --block <a,b>` with those names. Report `modified`, `newer` and `malformed` blocks without offering them. After applying, tell the person `AGENTS.md` changed and is delivered like any change, with `/flow-commit` and `/flow-pr`, before starting a unit. A failure of this step never undoes or reports as failed the branch switch that already succeeded. |
 | Dirty-worktree error (`dirty: true`) | Present the runtime error including its `--stash` tip and stop. Do not run `--stash` unless the user asks for it. |
 | Any other error | Present the runtime error and stop without alternate mutation. |
 
@@ -45,4 +47,4 @@ Use this workflow to return to the base branch (updated and clean) or to select,
 
 ## Output Contract
 
-Return the runtime status, resolved branch when present, update strategy/result, and required next action. For bare listing, preserve runtime-formatted output verbatim.
+Return the runtime status, resolved branch when present, update strategy/result, the `AGENTS.md` blocks offered or applied, and required next action. For bare listing, preserve runtime-formatted output verbatim.

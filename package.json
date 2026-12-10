@@ -74,6 +74,7 @@
     "scripts/flow-request.mjs",
     "scripts/flow-review.mjs",
     "scripts/flow-ui.mjs",
+    "scripts/lib/agents-blocks.mjs",
     "scripts/lib/detect-tooling.mjs",
     "scripts/lib/diff-size.mjs",
     "scripts/lib/dotnet-format.mjs",
@@ -113,7 +114,8 @@
     "skills/flow-request/**",
     "skills/flow-review/**",
     "skills/flow-ui/**",
-    "skills/ui-design-system/**"
+    "skills/ui-design-system/**",
+    "templates/agents/**"
   ],
   "license": "MIT"
 }
