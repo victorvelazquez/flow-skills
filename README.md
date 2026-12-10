@@ -75,11 +75,11 @@ Model routing (`model:` and `thinking:` lines) is local configuration added to t
 | `flow-playbook-compare` | Read-only neutral playbook replacement candidates |
 | `flow-playbook-sync` | Previewed project/playbook comparison |
 | `flow-pr` | Prepared and verified pull-request workflow; counts the handwritten lines of the branch (without lockfiles, generated files or tests; `.flow/size.json` adds patterns), warns past 450 and blocks past 600 with `size-exceeded` unless the person's `sizeException` in the intent adds a `## Tamaño` section and the `size-exception` label; requires the `/flow-check` evidence of the branch (renews it when stale), blocks with `checks-failed`, adds a `## Chequeos locales` section to the PR body («no cubierto» without `.flow/checks.json`) and, with `commitStatus: true` in the intent, publishes the `flow/local-checks` commit status; requires the `/flow-review` of the branch (prepares it again, so verdicts of unchanged items carry over), blocks with `review-missing` while an item has no verdict (in high risk also the full review; the person may lower it with `riskException` or raise it with `risk: "high"` in the intent) and adds a `## Revisión` section («no cubierto» without a review pack) |
-| `flow-refactor` | Read-only scoped refactoring audit |
+| `flow-refactor` | Read-only code-smell detection on the changed lines, with a Flow Debt draft per finding; `flow-commit` runs the same rules and blocks on `debugger` and empty `catch` |
 | `flow-request` | Single-target local contract-request preview and host-approved execution |
 | `flow-ship` | Commit and publish the PR in one run: `flow-commit`, a Git check, then `flow-pr`; never merges |
 | `flow-ui` | Read-only UI compliance audit |
-| `ui-design-system` | Support resource used by `flow-ui` and `flow-refactor`; not an end-user workflow |
+| `ui-design-system` | Support resource used by `flow-ui`; not an end-user workflow |
 
 ## flow-next
 

@@ -36,7 +36,7 @@ It validates:
 
 It does NOT replace:
 
-- `/flow-refactor` for code smells, extraction, SRP, and design-system drift at code-structure level
+- `/flow-refactor` for line-level code smells (debug output, empty catch, commented code, magic numbers, long functions, deep nesting, large files, duplicated blocks, TODOs without a task); it does not detect SRP or design-system drift
 - `/flow-check` for lint, typecheck, tests, correctness, security, performance, and general maintainability
 
 ## Non-overlap contract

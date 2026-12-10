@@ -1,6 +1,6 @@
 ---
 name: ui-design-system
-description: Reference for canonical UI patterns, component states, accessibility rules, responsive breakpoints, and design-token conventions. Used by /flow-ui and /flow-refactor for UI alignment checks. Not directly invokable.
+description: Reference for canonical UI patterns, component states, accessibility rules, responsive breakpoints, and design-token conventions. Used by /flow-ui for UI alignment checks. Not directly invokable.
 disable-model-invocation: true
 user-invocable: false
 license: Apache-2.0
@@ -11,7 +11,7 @@ metadata:
 
 # ui-design-system
 
-> Shared reference consumed by `/flow-ui` and `/flow-refactor`.
+> Shared reference consumed by `/flow-ui`.
 > Do not invoke this skill directly — it is a support package.
 
 ---
@@ -203,7 +203,7 @@ Default breakpoint scale (Tailwind-compatible):
 
 | Command | Relationship |
 |---------|-------------|
-| `/flow-refactor` | Catches design-system drift (hardcoded tokens, inline styles, wrong icons). `/flow-ui` does NOT re-check these. |
+| `/flow-refactor` | Detects line-level code smells only; it does NOT check design-system drift (hardcoded tokens, inline styles, wrong icons). |
 | `/flow-check` | Runs the checks the project declares (lint/typecheck/test). `/flow-ui` does NOT re-run tools. |
 | `/flow-ui` | Final visual/UX gate — states, a11y, responsive, guide alignment |
 | `/flow-build` | Generates initial `docs/ui-guide.md` during project setup |
