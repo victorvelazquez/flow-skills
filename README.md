@@ -41,7 +41,7 @@ Pi reads the package in place; nothing is copied. Register this folder as a pack
 }
 ```
 
-The `prompts` and `skills` lists are filters: only what you list is loaded. Omit them to load everything `package.json` declares. A skill gets a `/flow-*` slash command only if it has a prompt in `hosts/pi/prompts/`; today that is `flow-avance`, `flow-base`, `flow-commit`, `flow-learn`, `flow-next`, `flow-pr` and `flow-ship`.
+The `prompts` and `skills` lists are filters: only what you list is loaded. Omit them to load everything `package.json` declares. A skill gets a `/flow-*` slash command only if it has a prompt in `hosts/pi/prompts/`; today that is `flow-avance`, `flow-base`, `flow-commit`, `flow-learn`, `flow-next`, `flow-pr`, `flow-ship` and `flow-review`. `/flow-pr` sends you to `/flow-review` when it blocks with `review-missing`, so list both when you filter.
 
 ### Agents (manual step)
 

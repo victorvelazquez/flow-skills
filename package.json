@@ -45,6 +45,7 @@
       "hosts/pi/prompts/flow-learn.md",
       "hosts/pi/prompts/flow-next.md",
       "hosts/pi/prompts/flow-pr.md",
+      "hosts/pi/prompts/flow-review.md",
       "hosts/pi/prompts/flow-ship.md"
     ],
     "extensions": []
