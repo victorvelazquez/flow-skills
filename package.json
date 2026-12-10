@@ -92,6 +92,7 @@
     "scripts/lib/flow-pr-review.mjs",
     "scripts/lib/git-scope.mjs",
     "scripts/lib/helpers.mjs",
+    "scripts/lib/playbook-signals.mjs",
     "scripts/lib/process-control.mjs",
     "scripts/lib/scope.mjs",
     "scripts/lib/secret-scan.mjs",
