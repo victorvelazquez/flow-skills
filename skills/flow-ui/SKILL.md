@@ -1,6 +1,6 @@
 ---
 name: flow-ui
-description: UI design compliance audit for frontend changes. Validates screens, components, states, accessibility, responsiveness, and alignment with the project UI guide without duplicating flow-audit or flow-refactor. Trigger: /flow-ui command.
+description: UI design compliance audit for frontend changes. Validates screens, components, states, accessibility, responsiveness, and alignment with the project UI guide without duplicating flow-check or flow-refactor. Trigger: /flow-ui command.
 trigger: /flow-ui command
 license: Apache-2.0
 metadata:
@@ -37,11 +37,11 @@ It validates:
 It does NOT replace:
 
 - `/flow-refactor` for code smells, extraction, SRP, and design-system drift at code-structure level
-- `/flow-audit` for lint, typecheck, tests, correctness, security, performance, and general maintainability
+- `/flow-check` for lint, typecheck, tests, correctness, security, performance, and general maintainability
 
 ## Non-overlap contract
 
-### NEVER do work that belongs to `/flow-audit`
+### NEVER do work that belongs to `/flow-check`
 
 Do NOT:
 
@@ -287,14 +287,14 @@ Do NOT recommend updating the full guide because of one isolated difference.
 For UI work, recommend this sequence before commit:
 
 1. `/flow-refactor`
-2. `/flow-audit`
+2. `/flow-check`
 3. `/flow-ui`
 
 `/flow-ui` is the final interface-alignment gate.
 
 ## Anti-patterns
 
-- Do NOT duplicate `flow-audit`
+- Do NOT duplicate `flow-check`
 - Do NOT duplicate `flow-refactor`
 - Do NOT claim strict project misalignment without a project guide
 - Do NOT propose broad guide rewrites from one local exception

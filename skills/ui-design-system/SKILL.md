@@ -204,6 +204,6 @@ Default breakpoint scale (Tailwind-compatible):
 | Command | Relationship |
 |---------|-------------|
 | `/flow-refactor` | Catches design-system drift (hardcoded tokens, inline styles, wrong icons). `/flow-ui` does NOT re-check these. |
-| `/flow-audit` | Runs lint/typecheck/test. `/flow-ui` does NOT re-run tools. |
+| `/flow-check` | Runs the checks the project declares (lint/typecheck/test). `/flow-ui` does NOT re-run tools. |
 | `/flow-ui` | Final visual/UX gate — states, a11y, responsive, guide alignment |
 | `/flow-build` | Generates initial `docs/ui-guide.md` during project setup |

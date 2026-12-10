@@ -3,8 +3,8 @@
  * scripts/lib/detect-tooling.mjs — Shared toolchain detection module
  * Node.js ESM, zero external dependencies, cross-platform (Windows + Linux/macOS)
  *
- * Extracted from flow-audit.mjs detect() function.
- * Importable by both flow-build.mjs and flow-audit.mjs.
+ * Used by flow-build.mjs and, as a transitional proposal source, by
+ * scripts/lib/flow-check-legacy.mjs.
  */
 
 import { execSync } from "child_process";
