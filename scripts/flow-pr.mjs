@@ -25,6 +25,7 @@ import {
 import { localChecks, withEvidence, withoutEvidence } from "./lib/flow-pr-checks.mjs";
 import { sizeGate, withoutSize, withSize } from "./lib/diff-size.mjs";
 import { reviewGate, withoutReview, withReview } from "./lib/flow-pr-review.mjs";
+import { rulesGate, withoutRules, withRules } from "./lib/flow-pr-diff-rules.mjs";
 import { inspect } from "./lib/flow-pr-inspection.mjs";
 import { resolveTempRoot } from "./lib/flow-pr-temp.mjs";
 
@@ -352,6 +353,8 @@ function intentTemplate(snapshot) {
     risk: null,
     riskException: null,
     sizeException: null,
+    regressionException: null,
+    dependencyReasons: null,
     labels: { add: [], remove: [] },
     updateExisting: ["title", "body", "draft", "labels"],
     deliveryMode:
@@ -461,6 +464,10 @@ function approvalSummary(request) {
       uncovered: request.size.uncovered,
       exception: request.size.exception,
     },
+    rules: {
+      regression: request.rules.regression,
+      dependencies: request.rules.dependencies,
+    },
     localChecks: {
       status: request.checks.status,
       reason: request.checks.reason,
@@ -540,6 +547,16 @@ function finalize(handle, verbose) {
       headOid: snapshot.headOid,
       sizeException: intent.sizeException ?? null,
     });
+    // The diff rules read only git and the packs: cheap, before anything runs.
+    substep = "rules";
+    const rules = rulesGate({
+      root: snapshot.root,
+      baseOid: snapshot.base.oid,
+      headOid: snapshot.headOid,
+      title: intent.title,
+      regressionException: intent.regressionException ?? null,
+      dependencyReasons: intent.dependencyReasons ?? null,
+    });
     substep = "local-checks";
     const local = localChecks({
       root: snapshot.root,
@@ -559,13 +576,9 @@ function finalize(handle, verbose) {
     // real one. Removing one marker can splice another one together, so strip
     // until nothing changes; every pass only removes text, so it ends.
     let clean = intent.body;
-    for (
-      let next = withoutSize(withoutReview(withoutEvidence(clean)));
-      next !== clean;
-      next = withoutSize(withoutReview(withoutEvidence(clean)))
-    )
-      clean = next;
-    const body = withReview(withSize(withEvidence(clean, local), size), review);
+    const strip = (text) => withoutRules(withoutSize(withoutReview(withoutEvidence(text))));
+    for (let next = strip(clean); next !== clean; next = strip(clean)) clean = next;
+    const body = withReview(withRules(withSize(withEvidence(clean, local), size), rules), review);
     // Only the script sets the size-exception label: it adds it for an
     // exception and removes it from an existing PR once there is none.
     const exception = size.status === "EXCEPTION";
@@ -613,6 +626,7 @@ function finalize(handle, verbose) {
       size,
       checks: { ...local, commitStatus: intent.commitStatus === true },
       review,
+      rules,
     });
     const changes = changedFields(snapshot.pr.exact, { ...intent, body, labels });
     const missing = changes.filter(
@@ -795,6 +809,16 @@ try {
       message:
         "Fix the failing checks, commit, and run /flow-pr again; nothing was pushed or published.",
     },
+    "regression-test-missing": {
+      code: "add-regression-test",
+      message:
+        "Add a regression test for the fix and commit it, or ask the person for their motive and set it in intent.regressionException; nothing was pushed or published.",
+    },
+    "dependency-unjustified": {
+      code: "justify-dependencies",
+      message:
+        "Ask the person why each new dependency is needed and set intent.dependencyReasons; nothing was pushed or published.",
+    },
     "review-missing": {
       code: "review",
       message:
@@ -877,6 +901,7 @@ try {
       "delivery-mismatch",
       "intent-unsafe",
       "update-not-authorized",
+      "rules-unreadable",
     ]);
     if (knownCodes.has(cause?.code)) output.error.code = cause.code;
     else if (

@@ -520,10 +520,44 @@ function validateSize(value, headOid) {
   list(value.uncovered, "request.size.uncovered");
 }
 
+function validateRules(value, headOid) {
+  exact(value, ["dependencies", "head", "regression"], "request.rules");
+  const { regression, dependencies } = value;
+  exact(regression, ["exception", "fix", "status", "tests"], "request.rules.regression");
+  exact(dependencies, ["added", "lockfile", "status", "uncovered"], "request.rules.dependencies");
+  if (
+    value.head !== headOid ||
+    !["NOT_FIX", "TESTED", "EXCEPTION"].includes(regression.status) ||
+    typeof regression.fix !== "boolean" ||
+    (regression.status === "NOT_FIX") === regression.fix ||
+    (regression.status === "EXCEPTION") !== (regression.exception !== null) ||
+    !Array.isArray(regression.tests) ||
+    (regression.status === "TESTED") !== (regression.fix && regression.tests.length > 0) ||
+    !["COVERED", "UNCOVERED"].includes(dependencies.status) ||
+    !Array.isArray(dependencies.added)
+  )
+    throw new ContractError("request.rules is invalid.");
+  if (regression.exception !== null) text(regression.exception, "request.rules.regression.exception");
+  list(regression.tests, "request.rules.regression.tests");
+  list(dependencies.lockfile, "request.rules.dependencies.lockfile");
+  list(dependencies.uncovered, "request.rules.dependencies.uncovered");
+  for (const item of dependencies.added) {
+    exact(item, ["license", "manifest", "name", "reason", "section", "version"], "request.rules.dependencies.added");
+    for (const key of ["manifest", "name", "reason", "section", "version"])
+      text(item[key], `request.rules.dependencies.added.${key}`);
+    if (item.license !== null) text(item.license, "request.rules.dependencies.added.license");
+  }
+  if (
+    dependencies.status === "UNCOVERED" &&
+    (dependencies.added.length || dependencies.lockfile.length || dependencies.uncovered.length)
+  )
+    throw new ContractError("request.rules is invalid.");
+}
+
 export function validateRequest(value) {
   exact(
     value,
-    ["checks", "delivery", "expected", "pr", "review", "schema", "size"],
+    ["checks", "delivery", "expected", "pr", "review", "rules", "schema", "size"],
     "request",
   );
   if (value.schema !== "flow-pr/request-v2")
@@ -586,13 +620,29 @@ export function validateRequest(value) {
   validateSize(value.size, value.expected.snapshot.headOid);
   validateChecks(value.checks, value.expected.snapshot.headOid);
   validateReview(value.review, value.expected.snapshot.headOid);
+  validateRules(value.rules, value.expected.snapshot.headOid);
   return value;
 }
 
+// The person's one-line motive: at most 500 characters, never blank.
+function motive(value, label) {
+  if (typeof value !== "string" || value.length > 500)
+    throw new ContractError(`${label} is invalid.`);
+  text(value, label);
+  if (!value.trim()) throw new ContractError(`${label} needs the person's motive.`);
+}
+
 export function validateIntent(value) {
-  // commitStatus, risk, riskException and sizeException are optional so an
-  // intent written before they existed stays valid.
-  const optional = ["commitStatus", "risk", "riskException", "sizeException"].filter(
+  // commitStatus, risk, riskException, sizeException, regressionException and
+  // dependencyReasons are optional so an intent written before they existed stays valid.
+  const optional = [
+    "commitStatus",
+    "dependencyReasons",
+    "regressionException",
+    "risk",
+    "riskException",
+    "sizeException",
+  ].filter(
     (key) => value && Object.hasOwn(value, key),
   );
   exact(
@@ -631,6 +681,22 @@ export function validateIntent(value) {
     text(value.sizeException, "intent.sizeException");
     if (!value.sizeException.trim())
       throw new ContractError("intent.sizeException needs the person's motive.");
+  }
+  // Only the person lets a fix without a new test through, with their own motive.
+  if ("regressionException" in value && value.regressionException !== null)
+    motive(value.regressionException, "intent.regressionException");
+  // One reason of the person per new dependency; null means none.
+  if ("dependencyReasons" in value && value.dependencyReasons !== null) {
+    const reasons = value.dependencyReasons;
+    if (!Array.isArray(reasons) || reasons.length === 0)
+      throw new ContractError("intent.dependencyReasons must be null or a non-empty list.");
+    for (const item of reasons) {
+      exact(item, ["name", "reason"], "intent.dependencyReasons");
+      text(item.name, "intent.dependencyReasons.name");
+      motive(item.reason, "intent.dependencyReasons.reason");
+    }
+    if (new Set(reasons.map((item) => item.name)).size !== reasons.length)
+      throw new ContractError("intent.dependencyReasons repeats a dependency.");
   }
   if (value.schema !== "flow-pr/intent-v2")
     throw new ContractError("intent must be flow-pr/intent-v2.");
