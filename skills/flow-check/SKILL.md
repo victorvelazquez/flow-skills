@@ -1,6 +1,6 @@
 ---
 name: flow-check
-description: Read-only check engine: runs the checks the project declares in .flow/checks.json on the git scope and reports evidence with one schema; a full run stores its evidence bound to the tree in .git/flow/. Trigger: /flow-check command.
+description: "Read-only check engine: runs the checks the project declares in .flow/checks.json on the git scope and reports evidence with one schema; a full run stores its evidence bound to the tree in .git/flow/. Trigger: /flow-check command."
 trigger: /flow-check command
 ---
 

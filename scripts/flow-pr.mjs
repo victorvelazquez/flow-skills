@@ -23,6 +23,7 @@ import {
   MAX_DRAFTING_COMMITS,
 } from "./lib/flow-pr-drafting.mjs";
 import { localChecks, withEvidence } from "./lib/flow-pr-checks.mjs";
+import { reviewGate, withoutReview, withReview } from "./lib/flow-pr-review.mjs";
 import { inspect } from "./lib/flow-pr-inspection.mjs";
 import { resolveTempRoot } from "./lib/flow-pr-temp.mjs";
 
@@ -346,6 +347,8 @@ function intentTemplate(snapshot) {
     body: "",
     draft: snapshot.pr.exact?.draft ?? false,
     commitStatus: false,
+    risk: null,
+    riskException: null,
     labels: { add: [], remove: [] },
     updateExisting: ["title", "body", "draft", "labels"],
     deliveryMode:
@@ -452,6 +455,17 @@ function approvalSummary(request) {
       checks: request.checks.checks,
       commitStatus: request.checks.commitStatus,
     },
+    review:
+      request.review.status === "COMPLETE"
+        ? {
+            status: "COMPLETE",
+            level: request.review.level,
+            risk: request.review.risk,
+            counts: request.review.counts,
+            accepted: request.review.accepted,
+            uncovered: request.review.uncovered,
+          }
+        : { status: "UNCOVERED", uncovered: request.review.uncovered },
     delivery: {
       mode: request.delivery.mode,
       target: compactRepo(request.delivery.target),
@@ -512,7 +526,19 @@ function finalize(handle, verbose) {
       headOid: snapshot.headOid,
       rerun: intent.commitStatus === true,
     });
-    const body = withEvidence(intent.body, local);
+    substep = "review";
+    const review = reviewGate({
+      root: snapshot.root,
+      baseOid: snapshot.base.oid,
+      headOid: snapshot.headOid,
+      risk: intent.risk ?? null,
+      riskException: intent.riskException ?? null,
+    });
+    // Forged sections of both kinds go first, so neither can swallow the other's real one.
+    const body = withReview(
+      withEvidence(withoutReview(intent.body), local),
+      review,
+    );
     substep = "request-validation";
     const request = validateRequest({
       schema: "flow-pr/request-v2",
@@ -544,6 +570,7 @@ function finalize(handle, verbose) {
         updateExisting: intent.updateExisting,
       },
       checks: { ...local, commitStatus: intent.commitStatus === true },
+      review,
     });
     const changes = changedFields(snapshot.pr.exact, { ...intent, body });
     const missing = changes.filter(
@@ -711,8 +738,20 @@ try {
     write(finalize(options.handle, options.verbose));
   else write(executeHandle(options.handle, options.verbose));
 } catch (error) {
+  const gateRecovery = {
+    "checks-failed": {
+      code: "fix-checks",
+      message:
+        "Fix the failing checks, commit, and run /flow-pr again; nothing was pushed or published.",
+    },
+    "review-missing": {
+      code: "review",
+      message:
+        "Run /flow-review on the branch, record the missing verdicts, and run /flow-pr again; nothing was pushed or published.",
+    },
+  };
   const failedChecks =
-    error?.[FINALIZE_FAILURE] === true && error.cause?.code === "checks-failed"
+    error?.[FINALIZE_FAILURE] === true && Object.hasOwn(gateRecovery, error.cause?.code ?? "")
       ? error.cause
       : null;
   if (failedChecks)
@@ -726,12 +765,10 @@ try {
           snapshot: { expected: null, observed: null, facts: null },
           effects: blankEffects(),
           pr: null,
-          blocker: { code: "checks-failed", message: failedChecks.message },
+          blocker: { code: failedChecks.code, message: failedChecks.message },
           error: null,
           recovery: {
-            code: "fix-checks",
-            message:
-              "Fix the failing checks, commit, and run /flow-pr again; nothing was pushed or published.",
+            ...gateRecovery[failedChecks.code],
             requiresFreshInspection: true,
           },
         },

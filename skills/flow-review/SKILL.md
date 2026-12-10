@@ -1,6 +1,6 @@
 ---
 name: flow-review
-description: Deterministic review prefilter and verdict ledger: classifies the changed files, lists candidate lines tagged with checklist IDs, infers the risk from the knowledge packs and stores one verdict per item bound to the tree in .git/flow/. Trigger: /flow-review command.
+description: "Deterministic review prefilter and verdict ledger: classifies the changed files, lists candidate lines tagged with checklist IDs, infers the risk from the knowledge packs and stores one verdict per item bound to the tree in .git/flow/. Trigger: /flow-review command."
 trigger: /flow-review command
 ---
 
@@ -41,6 +41,8 @@ Scope modifiers, as in `/flow-check`: `--since <ref>`, `--all`, `--scope <path>`
    - `accepted`: the problem stays on purpose, always with `--reason <motive>`. In a high-risk review `accepted` is the person's decision: ask them, and record it with `--by person` only after they gave the motive. Never invent it.
 4. After any edit, run `--prepare` again: verdicts of unchanged candidates carry over (even if the line moved); pairs of changed files start over.
 5. The review is done when the status is `COMPLETE`.
+
+`/flow-pr` requires it: before sealing the request it runs `--prepare --since <base OID>` itself (stored verdicts of unchanged items carry over, so a review made on the working tree before the commit still counts) and blocks with `review-missing` while an item has no verdict. Review with `--since <base>` before `/flow-pr` so the items match.
 
 ## Status
 

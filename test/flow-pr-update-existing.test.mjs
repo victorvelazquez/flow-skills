@@ -95,6 +95,7 @@ function request(before) {
       checks: [],
       commitStatus: false,
     },
+    review: { status: "UNCOVERED", head: NEW, tree: sha, uncovered: [] },
   };
 }
 
