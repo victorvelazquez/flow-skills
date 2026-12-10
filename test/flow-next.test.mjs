@@ -80,6 +80,14 @@ test("it never creates or switches branches, never commits, pushes or opens PRs,
   assert.match(s, /`Siguiente: ...`/);
 });
 
+test("a design task asks whether it needs an ADR and writes it from the template in the same diff", () => {
+  const s = SKILL();
+  assert.match(s, /design task/i);
+  assert.match(s, /ADR/);
+  assert.match(s, /docs\/adr\/0000-plantilla\.md/);
+  assert.match(s, /same diff/i);
+});
+
 test("the task stays in the principal conversation, but the harness's read-only verification and exploration are not suppressed; no agent is named", () => {
   for (const t of [SKILL(), PROMPT()]) {
     assert.doesNotMatch(t, /Do not delegate|No delegation/);

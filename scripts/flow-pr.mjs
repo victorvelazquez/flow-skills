@@ -469,6 +469,7 @@ function approvalSummary(request) {
       dependencies: request.rules.dependencies,
       docs: request.rules.docs,
       migration: request.rules.migration,
+      adr: request.rules.adr,
     },
     localChecks: {
       status: request.checks.status,

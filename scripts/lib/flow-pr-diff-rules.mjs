@@ -20,6 +20,9 @@ const CONTROL = /[\u0000-\u001f\u007f]/;
 // Docs for every project; the packs add their own `review.files.docs`.
 const DOC_PATTERNS = ["*.md", "docs/**"];
 const MIGRATION = /^##[ \t]+Migración[ \t]*$/m;
+const ADR = "docs/adr/*.md";
+// A numbered ADR; the template (docs/adr/0000-plantilla.md) is not a decision.
+const isAdr = (file) => /^docs\/adr\/\d{4}-[^/]+\.md$/.test(file) && !file.startsWith("docs/adr/0000-");
 
 const gateError = (message, code) => Object.assign(new Error(message), { code });
 
@@ -199,19 +202,52 @@ function docs({ title, log, files, packs }) {
 
 // A breaking change (`!` in the title or a commit, or a BREAKING CHANGE footer)
 // whose intent body has no `## Migración` heading only warns.
+const isBreaking = (title, log) =>
+  subjects(title, log).some((subject) => subject.breaking) || log.some((entry) => hasBreakingFooter(entry.body));
+
 function migration({ title, log, body }) {
-  const breaking =
-    subjects(title, log).some((subject) => subject.breaking) || log.some((entry) => hasBreakingFooter(entry.body));
-  if (!breaking) return { status: "NOT_BREAKING" };
+  if (!isBreaking(title, log)) return { status: "NOT_BREAKING" };
   return { status: MIGRATION.test(String(body).replace(/\r\n/g, "\n")) ? "DOCUMENTED" : "WARN" };
+}
+
+// A branch that shows a decision (a breaking change, a new dependency, a new
+// top-level folder, a schema change or a new config format) and adds or
+// changes no ADR only warns. The ADR files themselves never signal.
+function adr({ root, mergeBase, title, log, files, packs, dependencies: deps }) {
+  // A path with a control character can not be sealed as text: it never signals or documents.
+  const readable = files.filter((file) => !CONTROL.test(file.path));
+  // A pure rename (status R) changes no decision.
+  const adrs = readable
+    .filter((file) => file.status !== "D" && file.status !== "R" && isAdr(file.path))
+    .map((file) => file.path)
+    .sort();
+  const changed = readable.filter((file) => !matchesAny([ADR], file.path));
+  const topLevel = new Set(must(root, ["ls-tree", "--name-only", "-z", mergeBase]).split("\0").filter(Boolean));
+  const schema = packs.flatMap((pack) => [...(pack.files?.migrations ?? []), ...(pack.adr?.schema ?? [])]);
+  const config = packs.flatMap((pack) => pack.adr?.config ?? []);
+  const signals = new Set(deps.added.map((item) => `dependency:${item.name}`));
+  if (isBreaking(title, log)) signals.add("breaking");
+  for (const file of changed) {
+    const [first, ...rest] = file.path.split("/");
+    if (rest.length && file.status !== "D" && !topLevel.has(first)) signals.add(`folder:${first}`);
+    if (matchesAny(schema, file.path)) signals.add(`schema:${file.path}`);
+    if (file.status === "A" && matchesAny(config, file.path)) signals.add(`config:${file.path}`);
+  }
+  const uncovered = [
+    ...(packs.some((pack) => pack.adr) ? [] : ["config"]),
+    ...(deps.status === "UNCOVERED" ? ["dependency"] : []),
+    ...(packs.length ? [] : ["schema"]),
+  ];
+  const status = !signals.size ? "NO_SIGNAL" : adrs.length ? "DOCUMENTED" : "WARN";
+  return { status, signals: [...signals].sort(), adrs, uncovered };
 }
 
 /**
  * The rules gate of /flow-pr over `baseOid..headOid`: throws
  * `regression-test-missing` for a fix without a new test (unless the person's
  * `regressionException`) and `dependency-unjustified` for a new dependency
- * without the person's reason in `dependencyReasons`. The `docs` and
- * `migration` results are warnings only.
+ * without the person's reason in `dependencyReasons`. The `docs`,
+ * `migration` and `adr` results are warnings only.
  */
 export function rulesGate({ root, baseOid, headOid, title, body = "", regressionException = null, dependencyReasons = null }) {
   const mergeBase = must(root, ["merge-base", baseOid, headOid]).trim();
@@ -219,12 +255,14 @@ export function rulesGate({ root, baseOid, headOid, title, body = "", regression
   const log = commits(root, baseOid, headOid);
   const packs = detectPacks(loadPacks(), root);
   const reasons = new Map((dependencyReasons ?? []).map((item) => [item.name, item.reason]));
+  const added = dependencies({ root, mergeBase, headOid, files, reasons, packs });
   return {
     head: headOid,
     regression: regression({ title, log, files, exception: regressionException }),
-    dependencies: dependencies({ root, mergeBase, headOid, files, reasons, packs }),
+    dependencies: added,
     docs: docs({ title, log, files, packs }),
     migration: migration({ title, log, body }),
+    adr: adr({ root, mergeBase, title, log, files, packs, dependencies: added }),
   };
 }
 
