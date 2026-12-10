@@ -67,14 +67,14 @@ Model routing (`model:` and `thinking:` lines) is local configuration added to t
 | `flow-avance` | Progress report for the whole project with an optional confirmed next step; no parameters |
 | `flow-base` | Return to the updated, clean base branch to start a new cycle; also safe branch selection and guarded cleanup |
 | `flow-build` | Guided project documentation generation |
-| `flow-commit` | Prepared, sealed, and verified semantic commits |
+| `flow-commit` | Prepared, sealed, and verified semantic commits; reports the handwritten-line total of the branch (`branchTotal`) |
 | `flow-debt` | Project-local technical-debt lifecycle guidance |
 | `flow-docs-sync` | Previewed incremental documentation updates |
 | `flow-learn` | Study queue, concise lessons, Obsidian notes and glossary; slash command only |
 | `flow-next` | Take the next task of `docs/ROADMAP.md`: start it when it is ready, or show a summary and wait for confirmation; never commits or opens PRs |
 | `flow-playbook-compare` | Read-only neutral playbook replacement candidates |
 | `flow-playbook-sync` | Previewed project/playbook comparison |
-| `flow-pr` | Prepared and verified pull-request workflow; requires the `/flow-check` evidence of the branch (renews it when stale), blocks with `checks-failed`, adds a `## Chequeos locales` section to the PR body («no cubierto» without `.flow/checks.json`) and, with `commitStatus: true` in the intent, publishes the `flow/local-checks` commit status; requires the `/flow-review` of the branch (prepares it again, so verdicts of unchanged items carry over), blocks with `review-missing` while an item has no verdict (in high risk also the full review; the person may lower it with `riskException` or raise it with `risk: "high"` in the intent) and adds a `## Revisión` section («no cubierto» without a review pack) |
+| `flow-pr` | Prepared and verified pull-request workflow; counts the handwritten lines of the branch (without lockfiles, generated files or tests; `.flow/size.json` adds patterns), warns past 450 and blocks past 600 with `size-exceeded` unless the person's `sizeException` in the intent adds a `## Tamaño` section and the `size-exception` label; requires the `/flow-check` evidence of the branch (renews it when stale), blocks with `checks-failed`, adds a `## Chequeos locales` section to the PR body («no cubierto» without `.flow/checks.json`) and, with `commitStatus: true` in the intent, publishes the `flow/local-checks` commit status; requires the `/flow-review` of the branch (prepares it again, so verdicts of unchanged items carry over), blocks with `review-missing` while an item has no verdict (in high risk also the full review; the person may lower it with `riskException` or raise it with `risk: "high"` in the intent) and adds a `## Revisión` section («no cubierto» without a review pack) |
 | `flow-refactor` | Read-only scoped refactoring audit |
 | `flow-request` | Single-target local contract-request preview and host-approved execution |
 | `flow-ship` | Commit and publish the PR in one run: `flow-commit`, a Git check, then `flow-pr`; never merges |

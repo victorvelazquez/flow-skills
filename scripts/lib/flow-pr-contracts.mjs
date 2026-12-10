@@ -498,10 +498,32 @@ function validateReview(value, headOid) {
   }
 }
 
+function validateSize(value, headOid) {
+  exact(
+    value,
+    ["added", "deleted", "exception", "excluded", "head", "limits", "status", "total", "uncovered"],
+    "request.size",
+  );
+  exact(value.limits, ["block", "warn"], "request.size.limits");
+  const counts = [value.added, value.deleted, value.total, value.limits.warn, value.limits.block];
+  if (
+    !["OK", "WARN", "EXCEPTION"].includes(value.status) ||
+    value.head !== headOid ||
+    counts.some((count) => !Number.isInteger(count) || count < 0) ||
+    value.total !== value.added + value.deleted ||
+    (value.status === "EXCEPTION") !== (value.exception !== null) ||
+    (value.status === "EXCEPTION" && value.total <= value.limits.block)
+  )
+    throw new ContractError("request.size is invalid.");
+  if (value.exception !== null) text(value.exception, "request.size.exception");
+  list(value.excluded, "request.size.excluded");
+  list(value.uncovered, "request.size.uncovered");
+}
+
 export function validateRequest(value) {
   exact(
     value,
-    ["checks", "delivery", "expected", "pr", "review", "schema"],
+    ["checks", "delivery", "expected", "pr", "review", "schema", "size"],
     "request",
   );
   if (value.schema !== "flow-pr/request-v2")
@@ -561,15 +583,16 @@ export function validateRequest(value) {
     new Set(value.pr.updateExisting).size !== value.pr.updateExisting.length
   )
     throw new ContractError("request.pr.updateExisting is invalid.");
+  validateSize(value.size, value.expected.snapshot.headOid);
   validateChecks(value.checks, value.expected.snapshot.headOid);
   validateReview(value.review, value.expected.snapshot.headOid);
   return value;
 }
 
 export function validateIntent(value) {
-  // commitStatus, risk and riskException are optional so an intent written
-  // before they existed stays valid.
-  const optional = ["commitStatus", "risk", "riskException"].filter(
+  // commitStatus, risk, riskException and sizeException are optional so an
+  // intent written before they existed stays valid.
+  const optional = ["commitStatus", "risk", "riskException", "sizeException"].filter(
     (key) => value && Object.hasOwn(value, key),
   );
   exact(
@@ -600,6 +623,14 @@ export function validateIntent(value) {
       throw new ContractError("intent.riskException needs the person's motive.");
     if (value.risk === "high")
       throw new ContractError("intent cannot raise and lower the risk at once.");
+  }
+  // Only the person lets an oversized diff through, with their own motive.
+  if ("sizeException" in value && value.sizeException !== null) {
+    if (typeof value.sizeException !== "string" || value.sizeException.length > 500)
+      throw new ContractError("intent.sizeException is invalid.");
+    text(value.sizeException, "intent.sizeException");
+    if (!value.sizeException.trim())
+      throw new ContractError("intent.sizeException needs the person's motive.");
   }
   if (value.schema !== "flow-pr/intent-v2")
     throw new ContractError("intent must be flow-pr/intent-v2.");

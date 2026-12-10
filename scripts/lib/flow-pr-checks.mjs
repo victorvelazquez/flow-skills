@@ -124,15 +124,20 @@ function section(local) {
   return lines.join("\n");
 }
 
-/** The PR body with exactly one local checks section, replacing a previous one. */
-export function withEvidence(body, local) {
+/** The body without any local checks section or stray local checks marker. */
+export function withoutEvidence(body) {
   let kept = body;
   // A start marker without its end drops the rest: no forged section survives.
   for (let start = kept.indexOf(START); start >= 0; start = kept.indexOf(START)) {
     const end = kept.indexOf(END, start);
     kept = kept.slice(0, start) + (end < 0 ? "" : kept.slice(end + END.length));
   }
-  const trimmed = kept.split(END).join("").replace(/\s+$/, "");
+  return kept.split(END).join("");
+}
+
+/** The PR body with exactly one local checks section, replacing a previous one. */
+export function withEvidence(body, local) {
+  const trimmed = withoutEvidence(body).replace(/\s+$/, "");
   return `${trimmed ? `${trimmed}\n\n` : ""}${section(local)}`;
 }
 

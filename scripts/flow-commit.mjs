@@ -8,6 +8,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 
 import { addedSecrets, isBinary } from "./lib/secret-scan.mjs";
+import { branchTotal } from "./lib/diff-size.mjs";
 
 const PROTECTED_BRANCHES = new Set([
   "main",
@@ -1047,6 +1048,9 @@ export function prepareRepository({
   const unstagedField = unstaged ? { unstaged } : {};
   const warnings = envWarnings(state.root);
   const warningsField = warnings.length ? { warnings } : {};
+  // Informative only: /flow-pr is the one that warns and blocks on size.
+  const total = branchTotal(state.root);
+  const totalField = total ? { branchTotal: total } : {};
   if (state.changes.length === 0)
     return {
       schema: PREPARE_SCHEMA,
@@ -1057,6 +1061,7 @@ export function prepareRepository({
       changes: [],
       ...unstagedField,
       ...warningsField,
+      ...totalField,
     };
   const handleId = crypto.randomBytes(32).toString("hex");
   const prepared = {
@@ -1093,6 +1098,7 @@ export function prepareRepository({
     handle,
     ...unstagedField,
     ...warningsField,
+    ...totalField,
   };
 }
 
