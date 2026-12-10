@@ -41,9 +41,17 @@ function repo() {
 }
 
 function run(cwd, ...args) {
+  // --execute commits through the script's own git: give it an identity, CI has none.
   const result = spawnSync(process.execPath, [script, ...args], {
     cwd,
     encoding: "utf8",
+    env: {
+      ...process.env,
+      GIT_AUTHOR_NAME: "t",
+      GIT_AUTHOR_EMAIL: "t@t",
+      GIT_COMMITTER_NAME: "t",
+      GIT_COMMITTER_EMAIL: "t@t",
+    },
   });
   return { status: result.status, json: JSON.parse(result.stdout) };
 }
