@@ -75,6 +75,7 @@
     "scripts/flow-review.mjs",
     "scripts/flow-ui.mjs",
     "scripts/lib/detect-tooling.mjs",
+    "scripts/lib/diff-size.mjs",
     "scripts/lib/dotnet-format.mjs",
     "scripts/lib/flow-check-legacy.mjs",
     "scripts/lib/flow-check-packs.mjs",

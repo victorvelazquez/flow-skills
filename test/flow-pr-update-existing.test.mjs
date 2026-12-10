@@ -96,6 +96,7 @@ function request(before) {
       commitStatus: false,
     },
     review: { status: "UNCOVERED", head: NEW, tree: sha, uncovered: [] },
+    size: { status: "OK", head: NEW, total: 0, added: 0, deleted: 0, limits: { warn: 450, block: 600 }, excluded: [], uncovered: [], exception: null },
   };
 }
 

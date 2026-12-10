@@ -22,7 +22,8 @@ import {
   MAX_COMMIT_SUBJECT_BYTES,
   MAX_DRAFTING_COMMITS,
 } from "./lib/flow-pr-drafting.mjs";
-import { localChecks, withEvidence } from "./lib/flow-pr-checks.mjs";
+import { localChecks, withEvidence, withoutEvidence } from "./lib/flow-pr-checks.mjs";
+import { sizeGate, withoutSize, withSize } from "./lib/diff-size.mjs";
 import { reviewGate, withoutReview, withReview } from "./lib/flow-pr-review.mjs";
 import { inspect } from "./lib/flow-pr-inspection.mjs";
 import { resolveTempRoot } from "./lib/flow-pr-temp.mjs";
@@ -32,6 +33,7 @@ const HANDLE_PATTERN = /^([0-9a-f]{64})\.([0-9a-f]{64})$/;
 const HANDLE_TTL_MS = 30 * 60 * 1000;
 const PROTECTED = new Set(["main", "master", "dev", "develop", "development"]);
 const FINALIZE_FAILURE = Symbol("flow-pr-finalize-failure");
+const SIZE_LABEL = "size-exception";
 
 function usage(message) {
   throw new Error(
@@ -349,6 +351,7 @@ function intentTemplate(snapshot) {
     commitStatus: false,
     risk: null,
     riskException: null,
+    sizeException: null,
     labels: { add: [], remove: [] },
     updateExisting: ["title", "body", "draft", "labels"],
     deliveryMode:
@@ -448,6 +451,16 @@ function approvalSummary(request) {
     draft: request.pr.draft,
     labels: request.pr.labels,
     authorizedUpdateFields: request.pr.updateExisting,
+    size: {
+      status: request.size.status,
+      total: request.size.total,
+      added: request.size.added,
+      deleted: request.size.deleted,
+      limits: request.size.limits,
+      excluded: request.size.excluded.length,
+      uncovered: request.size.uncovered,
+      exception: request.size.exception,
+    },
     localChecks: {
       status: request.checks.status,
       reason: request.checks.reason,
@@ -519,6 +532,14 @@ function finalize(handle, verbose) {
         ),
         { code: "delivery-mismatch" },
       );
+    // Size first: it is the cheapest gate, so an oversized branch runs nothing else.
+    substep = "size";
+    const size = sizeGate({
+      root: snapshot.root,
+      baseOid: snapshot.base.oid,
+      headOid: snapshot.headOid,
+      sizeException: intent.sizeException ?? null,
+    });
     substep = "local-checks";
     const local = localChecks({
       root: snapshot.root,
@@ -534,11 +555,31 @@ function finalize(handle, verbose) {
       risk: intent.risk ?? null,
       riskException: intent.riskException ?? null,
     });
-    // Forged sections of both kinds go first, so neither can swallow the other's real one.
-    const body = withReview(
-      withEvidence(withoutReview(intent.body), local),
-      review,
-    );
+    // Forged sections of every kind go first, so none can swallow another's
+    // real one. Removing one marker can splice another one together, so strip
+    // until nothing changes; every pass only removes text, so it ends.
+    let clean = intent.body;
+    for (
+      let next = withoutSize(withoutReview(withoutEvidence(clean)));
+      next !== clean;
+      next = withoutSize(withoutReview(withoutEvidence(clean)))
+    )
+      clean = next;
+    const body = withReview(withSize(withEvidence(clean, local), size), review);
+    // Only the script sets the size-exception label: it adds it for an
+    // exception and removes it from an existing PR once there is none.
+    const exception = size.status === "EXCEPTION";
+    const labeled = snapshot.pr.exact?.labels.includes(SIZE_LABEL) === true;
+    const labels = {
+      add: [
+        ...intent.labels.add.filter((label) => label !== SIZE_LABEL),
+        ...(exception ? [SIZE_LABEL] : []),
+      ],
+      remove: [
+        ...intent.labels.remove.filter((label) => label !== SIZE_LABEL),
+        ...(!exception && labeled ? [SIZE_LABEL] : []),
+      ],
+    };
     substep = "request-validation";
     const request = validateRequest({
       schema: "flow-pr/request-v2",
@@ -566,13 +607,14 @@ function finalize(handle, verbose) {
         title: intent.title,
         body,
         draft: intent.draft,
-        labels: intent.labels,
+        labels,
         updateExisting: intent.updateExisting,
       },
+      size,
       checks: { ...local, commitStatus: intent.commitStatus === true },
       review,
     });
-    const changes = changedFields(snapshot.pr.exact, { ...intent, body });
+    const changes = changedFields(snapshot.pr.exact, { ...intent, body, labels });
     const missing = changes.filter(
       (field) => !intent.updateExisting.includes(field),
     );
@@ -739,6 +781,15 @@ try {
   else write(executeHandle(options.handle, options.verbose));
 } catch (error) {
   const gateRecovery = {
+    "size-exceeded": {
+      code: "split-or-except",
+      message:
+        "Split the branch into smaller pull requests, or ask the person for their motive and set it in intent.sizeException; nothing was pushed or published.",
+    },
+    "size-config-invalid": {
+      code: "fix-size-config",
+      message: "Fix .flow/size.json and run /flow-pr again; nothing was pushed or published.",
+    },
     "checks-failed": {
       code: "fix-checks",
       message:
