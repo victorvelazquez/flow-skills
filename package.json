@@ -93,6 +93,7 @@
     "scripts/lib/process-control.mjs",
     "scripts/lib/scope.mjs",
     "scripts/lib/secret-scan.mjs",
+    "scripts/lib/smell-rules.mjs",
     "skills/flow-avance/**",
     "skills/flow-base/**",
     "skills/flow-build/**",

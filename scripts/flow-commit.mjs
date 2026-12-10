@@ -9,6 +9,12 @@ import { fileURLToPath } from "node:url";
 
 import { addedSecrets, isBinary } from "./lib/secret-scan.mjs";
 import { branchTotal } from "./lib/diff-size.mjs";
+import {
+  compareFindings,
+  loadLimits,
+  scanSmells,
+  smellDraft,
+} from "./lib/smell-rules.mjs";
 
 const PROTECTED_BRANCHES = new Set([
   "main",
@@ -30,6 +36,10 @@ const LOCK_PREFIX = "flow-commit-lock-";
 const TTL_MS = 30 * 60 * 1000;
 const SECRET_HINT =
   "Remove each secret from the file, or stop tracking the file, then run /flow-commit again.";
+const MAX_SMELL_WARNINGS = 50;
+const SMELL_BASE_BYTES = 64 * 1024 * 1024;
+const SMELL_HINT =
+  "Remove each debugger statement and handle or rethrow the error in each empty catch, then run /flow-commit again.";
 const ENV_WARNING = {
   code: "env-not-ignored",
   message:
@@ -1045,8 +1055,9 @@ export function prepareRepository({
   else state = currentState(context);
   ensureReady(state, { hint: UNSTAGE_HINT });
   ensureNoSecrets(state);
+  const smells = state.changes.length ? smellWarnings(state) : [];
   const unstagedField = unstaged ? { unstaged } : {};
-  const warnings = envWarnings(state.root);
+  const warnings = [...envWarnings(state.root), ...smells];
   const warningsField = warnings.length ? { warnings } : {};
   // Informative only: /flow-pr is the one that warns and blocks on size.
   const total = branchTotal(state.root);
@@ -1133,6 +1144,68 @@ function ensureNoSecrets(state) {
       "secret-detected",
       SECRET_HINT,
     );
+}
+
+// Code smells on the lines the change adds, by the /flow-refactor rules.
+// Errors block; warnings carry a Flow Debt draft and never block.
+function smellWarnings(state) {
+  let limits;
+  try {
+    limits = loadLimits(state.root);
+  } catch (error) {
+    throw new FlowError(error.message, "blocked", "refactor-config-invalid");
+  }
+  const headBlob = (file) => {
+    const result = spawnSync("git", ["show", `HEAD:${file}`], {
+      cwd: state.root,
+      encoding: "utf8",
+      maxBuffer: SMELL_BASE_BYTES,
+      shell: false,
+    });
+    return result.status === 0 && !result.error ? result.stdout : null;
+  };
+  // With an empty index Git sees a move as a deletion plus a new file, so a
+  // file with no HEAD blob is compared against the deleted files' content.
+  const moved = state.contentFacts
+    .filter((fact) => fact.kind === "deleted")
+    .map((fact) => headBlob(fact.path))
+    .filter((text) => text !== null);
+  const findings = [];
+  for (const fact of state.contentFacts) {
+    if (fact.kind !== "file") continue;
+    const bytes = fs.readFileSync(path.resolve(state.root, ...fact.path.split("/")));
+    if (isBinary(bytes)) continue;
+    const base = headBlob(fact.originalPath || fact.path) ?? (moved.length ? moved.join("\n") : null);
+    findings.push(
+      ...scanSmells({ path: fact.path, text: bytes.toString("utf8"), base, limits }),
+    );
+  }
+  findings.sort(compareFindings);
+  const blocking = findings.filter((finding) => finding.severity === "error");
+  if (blocking.length)
+    throw new FlowError(
+      `Blocking code smells in the prepared changes: ${blocking
+        .map((finding) => `${finding.path}:${finding.line} (${finding.rule})`)
+        .join(", ")}.`,
+      "blocked",
+      "code-smell-blocked",
+      SMELL_HINT,
+    );
+  const listed = findings.slice(0, MAX_SMELL_WARNINGS).map((finding) => ({
+    code: "code-smell",
+    message: `${finding.path}:${finding.line} (${finding.rule}): ${finding.summary}`,
+    rule: finding.rule,
+    path: finding.path,
+    line: finding.line,
+    draft: smellDraft(finding),
+  }));
+  const hidden = findings.length - listed.length;
+  if (hidden > 0)
+    listed.push({
+      code: "code-smell-truncated",
+      message: `${hidden} more code smells are not listed: run /flow-refactor for the full report.`,
+    });
+  return listed;
 }
 
 function envWarnings(root) {
