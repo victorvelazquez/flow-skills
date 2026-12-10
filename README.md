@@ -73,7 +73,7 @@ Model routing (`model:` and `thinking:` lines) is local configuration added to t
 | `flow-next` | Take the next task of `docs/ROADMAP.md`: start it when it is ready, or show a summary and wait for confirmation; never commits or opens PRs |
 | `flow-playbook-compare` | Read-only neutral playbook replacement candidates |
 | `flow-playbook-sync` | Previewed project/playbook comparison |
-| `flow-pr` | Prepared and verified pull-request workflow |
+| `flow-pr` | Prepared and verified pull-request workflow; requires the `/flow-check` evidence of the branch (renews it when stale), blocks with `checks-failed`, adds a `## Chequeos locales` section to the PR body («no cubierto» without `.flow/checks.json`) and, with `commitStatus: true` in the intent, publishes the `flow/local-checks` commit status |
 | `flow-refactor` | Read-only scoped refactoring audit |
 | `flow-request` | Single-target local contract-request preview and host-approved execution |
 | `flow-ship` | Commit and publish the PR in one run: `flow-commit`, a Git check, then `flow-pr`; never merges |

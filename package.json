@@ -78,6 +78,7 @@
     "scripts/lib/flow-debt-execution.mjs",
     "scripts/lib/flow-debt-store.mjs",
     "scripts/lib/flow-debt-writer.mjs",
+    "scripts/lib/flow-pr-checks.mjs",
     "scripts/lib/flow-pr-contracts.mjs",
     "scripts/lib/flow-pr-drafting.mjs",
     "scripts/lib/flow-pr-executor.mjs",

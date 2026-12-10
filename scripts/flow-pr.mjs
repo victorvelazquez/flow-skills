@@ -22,6 +22,7 @@ import {
   MAX_COMMIT_SUBJECT_BYTES,
   MAX_DRAFTING_COMMITS,
 } from "./lib/flow-pr-drafting.mjs";
+import { localChecks, withEvidence } from "./lib/flow-pr-checks.mjs";
 import { inspect } from "./lib/flow-pr-inspection.mjs";
 import { resolveTempRoot } from "./lib/flow-pr-temp.mjs";
 
@@ -344,6 +345,7 @@ function intentTemplate(snapshot) {
     title: "",
     body: "",
     draft: snapshot.pr.exact?.draft ?? false,
+    commitStatus: false,
     labels: { add: [], remove: [] },
     updateExisting: ["title", "body", "draft", "labels"],
     deliveryMode:
@@ -443,6 +445,13 @@ function approvalSummary(request) {
     draft: request.pr.draft,
     labels: request.pr.labels,
     authorizedUpdateFields: request.pr.updateExisting,
+    localChecks: {
+      status: request.checks.status,
+      reason: request.checks.reason,
+      refreshed: request.checks.refreshed,
+      checks: request.checks.checks,
+      commitStatus: request.checks.commitStatus,
+    },
     delivery: {
       mode: request.delivery.mode,
       target: compactRepo(request.delivery.target),
@@ -496,6 +505,14 @@ function finalize(handle, verbose) {
         ),
         { code: "delivery-mismatch" },
       );
+    substep = "local-checks";
+    const local = localChecks({
+      root: snapshot.root,
+      baseOid: snapshot.base.oid,
+      headOid: snapshot.headOid,
+      rerun: intent.commitStatus === true,
+    });
+    const body = withEvidence(intent.body, local);
     substep = "request-validation";
     const request = validateRequest({
       schema: "flow-pr/request-v2",
@@ -521,13 +538,14 @@ function finalize(handle, verbose) {
       },
       pr: {
         title: intent.title,
-        body: intent.body,
+        body,
         draft: intent.draft,
         labels: intent.labels,
         updateExisting: intent.updateExisting,
       },
+      checks: { ...local, commitStatus: intent.commitStatus === true },
     });
-    const changes = changedFields(snapshot.pr.exact, intent);
+    const changes = changedFields(snapshot.pr.exact, { ...intent, body });
     const missing = changes.filter(
       (field) => !intent.updateExisting.includes(field),
     );
@@ -693,7 +711,34 @@ try {
     write(finalize(options.handle, options.verbose));
   else write(executeHandle(options.handle, options.verbose));
 } catch (error) {
-  if (error.code === "handle-claimed")
+  const failedChecks =
+    error?.[FINALIZE_FAILURE] === true && error.cause?.code === "checks-failed"
+      ? error.cause
+      : null;
+  if (failedChecks)
+    write(
+      compactResult(
+        {
+          schema: "flow-pr/result-v1",
+          status: "blocked",
+          exit: 2,
+          phase: "prepare",
+          snapshot: { expected: null, observed: null, facts: null },
+          effects: blankEffects(),
+          pr: null,
+          blocker: { code: "checks-failed", message: failedChecks.message },
+          error: null,
+          recovery: {
+            code: "fix-checks",
+            message:
+              "Fix the failing checks, commit, and run /flow-pr again; nothing was pushed or published.",
+            requiresFreshInspection: true,
+          },
+        },
+        false,
+      ),
+    );
+  else if (error.code === "handle-claimed")
     write(
       compactResult(
         {
@@ -752,6 +797,7 @@ try {
         "context-read",
         "intent-read",
         "repository-reinspection",
+        "local-checks",
         "request-validation",
         "persistence-summary",
       ].includes(finalizeFailure.substep)

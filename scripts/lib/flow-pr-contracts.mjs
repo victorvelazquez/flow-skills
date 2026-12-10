@@ -37,6 +37,7 @@ export function blankEffects() {
     prCreate: blankEffect(),
     prUpdate: blankEffect(),
     labels: blankEffect(),
+    commitStatus: blankEffect(),
   };
 }
 export function hasControl(value) {
@@ -430,8 +431,38 @@ export function validateSnapshot(value) {
   return value;
 }
 
+function validateChecks(value, headOid) {
+  exact(
+    value,
+    ["checks", "commitStatus", "head", "reason", "refreshed", "status", "tree"],
+    "request.checks",
+  );
+  if (
+    !["PASS", "UNCOVERED"].includes(value.status) ||
+    typeof value.refreshed !== "boolean" ||
+    typeof value.commitStatus !== "boolean" ||
+    value.head !== headOid ||
+    !/^[0-9a-f]{64}$/.test(value.tree) ||
+    (value.status === "PASS" ? value.reason !== null : hasControl(value.reason)) ||
+    !Array.isArray(value.checks) ||
+    value.checks.some(
+      (check) =>
+        !check ||
+        typeof check !== "object" ||
+        Object.keys(check).sort().join() !== "id,status" ||
+        hasControl(check.id) ||
+        !["passed", "skipped"].includes(check.status),
+    )
+  )
+    throw new ContractError("request.checks is invalid.");
+}
+
 export function validateRequest(value) {
-  exact(value, ["delivery", "expected", "pr", "schema"], "request");
+  exact(
+    value,
+    ["checks", "delivery", "expected", "pr", "schema"],
+    "request",
+  );
   if (value.schema !== "flow-pr/request-v2")
     throw new ContractError(
       "request must be a runtime-owned flow-pr/request-v2.",
@@ -489,14 +520,17 @@ export function validateRequest(value) {
     new Set(value.pr.updateExisting).size !== value.pr.updateExisting.length
   )
     throw new ContractError("request.pr.updateExisting is invalid.");
+  validateChecks(value.checks, value.expected.snapshot.headOid);
   return value;
 }
 
 export function validateIntent(value) {
+  // commitStatus is optional so an intent written before it existed stays valid.
   exact(
     value,
     [
       "body",
+      ...(value && Object.hasOwn(value, "commitStatus") ? ["commitStatus"] : []),
       "deliveryMode",
       "draft",
       "labels",
@@ -507,6 +541,8 @@ export function validateIntent(value) {
     ],
     "intent",
   );
+  if ("commitStatus" in value && typeof value.commitStatus !== "boolean")
+    throw new ContractError("intent.commitStatus is invalid.");
   if (value.schema !== "flow-pr/intent-v2")
     throw new ContractError("intent must be flow-pr/intent-v2.");
   text(value.title, "intent.title");
