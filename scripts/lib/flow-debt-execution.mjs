@@ -6,18 +6,21 @@ import {
   appendDrafts,
   archiveItem,
   markDone,
+  promoteItem,
   serializeBacklog,
 } from "../../core/flow-debt-backlog.mjs";
 import {
   prepareArchive,
   prepareCreate,
   prepareDone,
+  preparePromote,
   validatePreparation,
 } from "../../core/flow-debt-preparation.mjs";
 import { readFlowDebtStore } from "./flow-debt-store.mjs";
 import { withFlowDebtWriteLock } from "./flow-debt-writer.mjs";
 
-const operations = new Set(["create", "done", "archive"]);
+const operations = new Set(["create", "done", "archive", "promote"]);
+const MAX_ROADMAP_BYTES = 1024 * 1024;
 
 function fail(code, message = code.replaceAll("_", " ")) {
   throw Object.assign(new Error(message), { code });
@@ -58,10 +61,26 @@ function current(repositoryRoot) {
   return { root, backlog: value.backlog };
 }
 
+// The agent writes the row; this only checks that docs/ROADMAP.md has a table row whose first cell is the ID.
+function roadmapRowExists(root, roadmapId) {
+  try {
+    const target = path.join(root, "docs", "ROADMAP.md");
+    const stat = fs.lstatSync(target);
+    if (!stat.isFile() || stat.size > MAX_ROADMAP_BYTES) return false;
+    return fs
+      .readFileSync(target, "utf8")
+      .split(/\r?\n/)
+      .some((line) => line.startsWith(`| ${roadmapId} |`));
+  } catch {
+    return false;
+  }
+}
+
 function operationInput(handle) {
-  return handle.operation === "create"
-    ? { drafts: handle.input.drafts }
-    : { id: handle.input.id };
+  if (handle.operation === "create") return { drafts: handle.input.drafts };
+  if (handle.operation === "promote")
+    return { id: handle.input.id, roadmapId: handle.input.roadmapId };
+  return { id: handle.input.id };
 }
 
 function transition(backlog, handle) {
@@ -71,6 +90,9 @@ function transition(backlog, handle) {
     return markDone(backlog, handle.input.id).backlog;
   if (handle.operation === "archive")
     return archiveItem(backlog, handle.input.id).backlog;
+  if (handle.operation === "promote")
+    return promoteItem(backlog, handle.input.id, handle.input.roadmapId)
+      .backlog;
   fail("invalid_preparation");
 }
 
@@ -90,6 +112,10 @@ function postcondition(backlog, handle) {
     });
   }
   const item = backlog.items.find((entry) => entry.id === handle.input.id);
+  if (handle.operation === "promote")
+    return (
+      item?.status === "promoted" && item.roadmapId === handle.input.roadmapId
+    );
   return item?.status === (handle.operation === "done" ? "done" : "archived");
 }
 
@@ -106,7 +132,7 @@ function validationStatus({ backlog, repositoryId, handle, now }) {
   }
 }
 
-function boundedRecovery({ backlog, repositoryId, handle, now }) {
+function boundedRecovery({ root, backlog, repositoryId, handle, now }) {
   if (!handle || !operations.has(handle.operation)) fail("invalid_preparation");
   const validation = validationStatus({ backlog, repositoryId, handle, now });
   if (
@@ -119,6 +145,11 @@ function boundedRecovery({ backlog, repositoryId, handle, now }) {
   )
     fail(validation);
   if (postcondition(backlog, handle)) return "already-applied";
+  if (
+    handle.operation === "promote" &&
+    !roadmapRowExists(root, handle.input.roadmapId)
+  )
+    return "unknown";
   return validation === "current" ? "safely-retryable" : "unknown";
 }
 
@@ -149,11 +180,28 @@ export function prepareFlowDebtExecution({
   const request =
     operation === "create"
       ? { repositoryId: boundId, backlog, drafts: input?.drafts }
-      : { repositoryId: boundId, backlog, id: input?.id };
+      : operation === "promote"
+        ? {
+            repositoryId: boundId,
+            backlog,
+            id: input?.id,
+            roadmapId: input?.roadmapId,
+          }
+        : { repositoryId: boundId, backlog, id: input?.id };
   const options = { now };
   if (operation === "create") return prepareCreate(request, options);
   if (operation === "done") return prepareDone(request, options);
-  return prepareArchive(request, options);
+  if (operation === "archive") return prepareArchive(request, options);
+  let handle;
+  try {
+    handle = preparePromote(request, options);
+  } catch (error) {
+    if (error?.code === "invalid_transition") fail("invalid_promotion");
+    throw error;
+  }
+  if (!roadmapRowExists(root, handle.input.roadmapId))
+    fail("roadmap_row_not_found");
+  return handle;
 }
 
 export function recoverFlowDebtPreparation({
@@ -164,6 +212,7 @@ export function recoverFlowDebtPreparation({
 } = {}) {
   const { root, backlog } = current(repositoryRoot);
   const status = boundedRecovery({
+    root,
     backlog,
     repositoryId: boundRepositoryId(root, repositoryId),
     handle,
@@ -193,6 +242,7 @@ export function executeFlowDebtPreparation({
       ({ write }) => {
         const { backlog } = current(root);
         const status = boundedRecovery({
+          root,
           backlog,
           repositoryId: boundId,
           handle,

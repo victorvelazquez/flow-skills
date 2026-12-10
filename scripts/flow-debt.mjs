@@ -6,6 +6,7 @@ import path from "node:path";
 import {
   MAX_APPEND_DRAFTS,
   MAX_BACKLOG_ITEMS,
+  ROADMAP_ID,
   appendDrafts,
   emptyBacklog,
 } from "../core/flow-debt-backlog.mjs";
@@ -38,6 +39,8 @@ const messages = {
   repository_mismatch: "repository does not match preparation",
   input_mismatch: "input does not match preparation",
   approval_required: "host approval is required",
+  invalid_promotion: "debt item cannot be promoted",
+  roadmap_row_not_found: "roadmap row not found",
 };
 
 function fail(code) {
@@ -50,7 +53,7 @@ function parse(argv) {
     if (
       argv.length === 3 &&
       argv[1] === "--status" &&
-      ["pending", "done", "all"].includes(argv[2])
+      ["pending", "done", "promoted", "all"].includes(argv[2])
     ) {
       return { operation: "list", status: argv[2] };
     }
@@ -96,6 +99,21 @@ function parse(argv) {
       operation: "prepare",
       transition: argv[0] === "prepare-done" ? "done" : "archive",
       id: argv[2],
+    };
+  }
+  if (
+    argv[0] === "prepare-promote" &&
+    argv.length === 5 &&
+    argv[1] === "--id" &&
+    ID.test(argv[2]) &&
+    argv[3] === "--row" &&
+    ROADMAP_ID.test(argv[4])
+  ) {
+    return {
+      operation: "prepare",
+      transition: "promote",
+      id: argv[2],
+      roadmapId: argv[4],
     };
   }
   if (
@@ -266,7 +284,9 @@ function response(command, repositoryRoot) {
     const input =
       command.transition === "create"
         ? { drafts: drafts(command.draftJson) }
-        : { id: command.id };
+        : command.transition === "promote"
+          ? { id: command.id, roadmapId: command.roadmapId }
+          : { id: command.id };
     return {
       schema: SCHEMA,
       ok: true,

@@ -8,8 +8,10 @@ export const BACKLOG_SCHEMA = "flow-debt-backlog/v1";
 export const MAX_BACKLOG_ITEMS = 256;
 export const MAX_APPEND_DRAFTS = MAX_PREVIEW_DRAFTS;
 
-const statuses = new Set(["pending", "done", "archived"]);
+const statuses = new Set(["pending", "done", "archived", "promoted"]);
 const canonicalItemId = /^debt-[a-z0-9]+(?:-[a-z0-9]+)*-[a-f0-9]{16}$/;
+// A roadmap row ID, as the panel:tareas rules define it.
+export const ROADMAP_ID = /^[A-Za-z][A-Za-z0-9._-]{0,63}$/;
 
 function invalid() {
   throw Object.assign(new Error("invalid backlog"), {
@@ -48,8 +50,13 @@ function normalize(value) {
   const ids = new Set();
   const drafts = new Set();
   const items = value.items.map((entry) => {
-    exact(entry, ["id", "status", "draft"]);
+    const promoted = entry?.status === "promoted";
+    exact(
+      entry,
+      promoted ? ["id", "status", "roadmapId", "draft"] : ["id", "status", "draft"],
+    );
     if (!statuses.has(entry.status)) invalid();
+    if (promoted && !ROADMAP_ID.test(entry.roadmapId)) invalid();
 
     const draft = normalizeDraft(entry.draft);
     const id = itemId(draft);
@@ -59,7 +66,9 @@ function normalize(value) {
     if (drafts.has(encoded)) invalid();
     ids.add(id);
     drafts.add(encoded);
-    return { id, status: entry.status, draft };
+    return promoted
+      ? { id, status: entry.status, roadmapId: entry.roadmapId, draft }
+      : { id, status: entry.status, draft };
   });
 
   return { schema: BACKLOG_SCHEMA, items: items.sort(compareItems) };
@@ -90,7 +99,7 @@ export function serializeBacklog(value) {
   return `${JSON.stringify(normalizeBacklog(value), null, 2)}\n`;
 }
 
-function transitionItem(backlog, id, from, to) {
+function transitionItem(backlog, id, from, to, roadmapId) {
   const normalized = normalizeBacklog(backlog);
   if (typeof id !== "string" || !canonicalItemId.test(id)) invalid();
 
@@ -98,12 +107,15 @@ function transitionItem(backlog, id, from, to) {
   if (index === -1) notFound();
 
   const item = normalized.items[index];
-  if (item.status === to) {
+  if (item.status === to && item.roadmapId === roadmapId) {
     return { backlog: normalized, changed: false, item };
   }
   if (item.status !== from) invalid();
 
-  const next = { ...item, status: to };
+  const next =
+    to === "promoted"
+      ? { id: item.id, status: to, roadmapId, draft: item.draft }
+      : { ...item, status: to };
   return {
     backlog: {
       schema: BACKLOG_SCHEMA,
@@ -122,6 +134,11 @@ export function markDone(backlog, id) {
 
 export function archiveItem(backlog, id) {
   return transitionItem(backlog, id, "done", "archived");
+}
+
+export function promoteItem(backlog, id, roadmapId) {
+  if (typeof roadmapId !== "string" || !ROADMAP_ID.test(roadmapId)) invalid();
+  return transitionItem(backlog, id, "pending", "promoted", roadmapId);
 }
 
 export function appendDrafts(backlog, values) {
