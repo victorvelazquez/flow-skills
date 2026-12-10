@@ -1,6 +1,6 @@
 ---
 name: flow-debt
-description: Host-neutral prepared execution contract for deferred technical-debt findings. Trigger: flow-debt list, show, create-preview, prepare, execute, or recover.
+description: Host-neutral prepared execution contract for deferred technical-debt findings. Trigger: flow-debt list, show, create-preview, prepare, promote, execute, or recover.
 license: Apache-2.0
 metadata:
   author: Victor Velazquez
@@ -11,10 +11,14 @@ metadata:
 
 ## Contract
 
-`flow-debt` provides host-neutral debt discovery plus prepared `create`, `done`, and `archive` transitions. Resolve `../../scripts/flow-debt.mjs` relative to this `SKILL.md`; invoke it with explicit caller arguments as data, never from a project-relative runtime path.
+`flow-debt` provides host-neutral debt discovery plus prepared `create`, `done`, `archive`, and `promote` transitions. The backlog is an inventory: an item is promoted to a row of `docs/ROADMAP.md`, where its work is then tracked. Resolve `../../scripts/flow-debt.mjs` relative to this `SKILL.md`; invoke it with explicit caller arguments as data, never from a project-relative runtime path.
 
-- `list`, `show`, and `create-preview` remain read-only.
-- `prepare-create --draft-json <json>`, `prepare-done --id <id>`, and `prepare-archive --id <id>` return an opaque self-contained preparation handle without writing.
+- `list`, `show`, and `create-preview` remain read-only. `list --status pending|done|promoted|all` selects by status (default `pending`).
+- `prepare-create --draft-json <json>`, `prepare-done --id <id>`, `prepare-archive --id <id>`, and `prepare-promote --id <id> --row <ID>` return an opaque self-contained preparation handle without writing.
+- Promote: the agent first adds the row `<ID>` (`Pendiente`) to `docs/ROADMAP.md` following the repository's `panel:tareas` rules. `prepare-promote` then checks that `docs/ROADMAP.md` has a table row whose first cell is exactly `<ID>` (`| <ID> |` at line start), and `execute` checks it again before writing. On success the item gets `"status": "promoted"` and `"roadmapId": "<ID>"`. The script never edits the roadmap.
+  - `<ID>` starts with a letter and has only letters, digits, `.`, `_`, `-`; anything else is `invalid_arguments`.
+  - A missing file or row is `roadmap_row_not_found`; a row removed after prepare makes `execute` report `stale`. Nothing is written.
+  - Only `pending` items can be promoted. Promoting again to the same row is `already-applied`; another row, or a `done` or `archived` item, is `invalid_promotion`.
 - `execute --handle <handle> --host-approval approved` applies only a current, integrity-protected preparation. A replay reports `already-applied`; a stale preparation reports `stale` without writing.
 - `recover --handle <handle>` is read-only and returns exactly `already-applied`, `safely-retryable`, or `unknown`. It never retries automatically.
 - A host adapter owns approval. The portable skill and runtime never prompt, infer consent, or treat conversation text as approval. The host must request one immediate native mutation approval before supplying `--host-approval approved`; on decline or unavailable approval, it must not invoke `execute`.

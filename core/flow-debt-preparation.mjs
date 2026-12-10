@@ -2,10 +2,12 @@ import { createHash } from "node:crypto";
 
 import { normalizeDraft } from "./flow-debt-contract.mjs";
 import {
+  ROADMAP_ID,
   appendDrafts,
   archiveItem,
   markDone,
   normalizeBacklog,
+  promoteItem,
 } from "./flow-debt-backlog.mjs";
 
 export const PREPARATION_SCHEMA = "flow-debt-preparation/v1";
@@ -14,7 +16,13 @@ export const PREPARATION_TTL_MS = 10 * 60 * 1000;
 export const PREPARATION_INTEGRITY =
   "sha256-checksum/accidental-corruption-only";
 
-const operations = new Set(["create", "done", "archive"]);
+const operations = new Set(["create", "done", "archive", "promote"]);
+const inputKeys = (operation) =>
+  operation === "create"
+    ? ["drafts"]
+    : operation === "promote"
+      ? ["id", "roadmapId"]
+      : ["id"];
 const canonicalItemId = /^debt-[a-z0-9]+(?:-[a-z0-9]+)*-[a-f0-9]{16}$/;
 const json = (value) => JSON.stringify(value);
 const fail = (code, message) => {
@@ -50,7 +58,7 @@ const canonicalBacklog = (backlog) => json(normalizeBacklog(backlog));
 const payload = ({ checksum: _checksum, ...handle }) => json(handle);
 
 function input(operation, value) {
-  exact(value, operation === "create" ? ["drafts"] : ["id"]);
+  exact(value, inputKeys(operation));
   if (operation === "create") {
     if (!Array.isArray(value.drafts) || !value.drafts.length)
       fail("invalid_input", "invalid input");
@@ -68,13 +76,18 @@ function input(operation, value) {
   }
   const id = text(value.id);
   if (!canonicalItemId.test(id)) fail("invalid_input", "invalid input");
-  return { id };
+  if (operation !== "promote") return { id };
+  if (typeof value.roadmapId !== "string" || !ROADMAP_ID.test(value.roadmapId))
+    fail("invalid_input", "invalid input");
+  return { id, roadmapId: value.roadmapId };
 }
 
 function legal(operation, backlog, preparationInput) {
   try {
     if (operation === "create") appendDrafts(backlog, preparationInput.drafts);
     else if (operation === "done") markDone(backlog, preparationInput.id);
+    else if (operation === "promote")
+      promoteItem(backlog, preparationInput.id, preparationInput.roadmapId);
     else archiveItem(backlog, preparationInput.id);
   } catch (error) {
     if (error?.code === "not_found") throw error;
@@ -128,16 +141,10 @@ function valid(handle) {
 }
 
 function prepare(operation, request, options) {
-  exact(
-    request,
-    operation === "create"
-      ? ["repositoryId", "backlog", "drafts"]
-      : ["repositoryId", "backlog", "id"],
-  );
-  const preparationInput = input(
-    operation,
-    operation === "create" ? { drafts: request.drafts } : { id: request.id },
-  );
+  const { repositoryId: _repositoryId, backlog: _backlog, ...rest } =
+    request ?? {};
+  exact(request, ["repositoryId", "backlog", ...inputKeys(operation)]);
+  const preparationInput = input(operation, rest);
   canonicalBacklog(request.backlog);
   legal(operation, request.backlog, preparationInput);
   const issuedAt = now(options?.now);
@@ -160,6 +167,8 @@ export const prepareDone = (request, options = {}) =>
   prepare("done", request, options);
 export const prepareArchive = (request, options = {}) =>
   prepare("archive", request, options);
+export const preparePromote = (request, options = {}) =>
+  prepare("promote", request, options);
 
 export function validatePreparation(handle, request, options = {}) {
   const sealed = valid(handle);

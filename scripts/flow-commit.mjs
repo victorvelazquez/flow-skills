@@ -37,6 +37,7 @@ const TTL_MS = 30 * 60 * 1000;
 const SECRET_HINT =
   "Remove each secret from the file, or stop tracking the file, then run /flow-commit again.";
 const MAX_SMELL_WARNINGS = 50;
+const MAX_IGNORE_REASON_CHARS = 500;
 const SMELL_BASE_BYTES = 64 * 1024 * 1024;
 const SMELL_HINT =
   "Remove each debugger statement and handle or rethrow the error in each empty catch, then run /flow-commit again.";
@@ -703,9 +704,18 @@ function loadPrepared(paths, now = Date.now()) {
       "fingerprint",
       "changes",
       "contentFacts",
+      "smells",
     ],
     "prepared authority",
   );
+  if (!Array.isArray(document.smells))
+    preparedError("Prepared code smells are invalid.");
+  for (const [index, smell] of document.smells.entries()) {
+    exactPreparedObject(smell, ["path", "line", "rule"], `prepared smell ${index + 1}`);
+    validatePath(smell.path);
+    if (!Number.isSafeInteger(smell.line) || smell.line < 1 || typeof smell.rule !== "string" || !smell.rule)
+      preparedError(`prepared smell ${index + 1} is invalid.`);
+  }
   if (
     document.schema !== PREPARE_SCHEMA ||
     document.handleId !== paths.handleId
@@ -861,8 +871,46 @@ function validateBranch(branch, state) {
   return { action: "create", name: branch.name };
 }
 
+// Each ignore names one code-smell warning of this prepare; it is sealed and
+// reported, never persisted.
+function validateSmellIgnores(entries, smells) {
+  if (!Array.isArray(entries) || entries.length === 0)
+    throw new FlowError(
+      "smellIgnores must be a non-empty list.",
+      "blocked",
+      "invalid-intent",
+    );
+  const seen = new Set();
+  return entries.map((entry, index) => {
+    const label = `smellIgnores entry ${index + 1}`;
+    exactObject(entry, ["path", "line", "rule", "reason"], label);
+    const { path: file, line, rule, reason } = entry;
+    const key = canonical([file, line, rule]);
+    if (
+      typeof reason !== "string" ||
+      !reason.trim() ||
+      [...reason].length > MAX_IGNORE_REASON_CHARS ||
+      /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(reason) ||
+      seen.has(key) ||
+      !smells.some(
+        (smell) => smell.path === file && smell.line === line && smell.rule === rule,
+      )
+    )
+      throw new FlowError(
+        `${label} must match a code-smell warning of this prepare, once, with a one-line reason.`,
+        "blocked",
+        "invalid-intent",
+      );
+    seen.add(key);
+    return { path: file, line, rule, reason };
+  });
+}
+
 function validateAuthorInput(document, state) {
-  exactObject(document, ["schema", "units"], "author intent", ["branchName"]);
+  exactObject(document, ["schema", "units"], "author intent", [
+    "branchName",
+    "smellIgnores",
+  ]);
   if (document.schema !== AUTHOR_INPUT_SCHEMA)
     throw new FlowError(
       `Author intent schema must be ${AUTHOR_INPUT_SCHEMA}.`,
@@ -955,6 +1003,9 @@ function validateAuthorInput(document, state) {
       "blocked",
       "coverage-mismatch",
     );
+  const smellIgnores = Object.hasOwn(document, "smellIgnores")
+    ? { smellIgnores: validateSmellIgnores(document.smellIgnores, state.smells) }
+    : {};
   const branch = state.protected
     ? validateBranch({ action: "create", name: document.branchName }, state)
     : validateBranch({ action: "keep" }, state);
@@ -965,6 +1016,7 @@ function validateAuthorInput(document, state) {
       paths: sorted(ordinals.map((ordinal) => state.changes[ordinal].path)),
       ...unit,
     })),
+    ...smellIgnores,
   };
 }
 
@@ -1088,6 +1140,9 @@ export function prepareRepository({
     fingerprint: state.fingerprint,
     changes: state.changes,
     contentFacts: state.contentFacts,
+    smells: smells
+      .filter((warning) => warning.code === "code-smell")
+      .map(({ path: file, line, rule }) => ({ path: file, line, rule })),
   };
   const preparedBytes = Buffer.from(`${JSON.stringify(prepared)}\n`);
   const handle = `p3.${handleId}.${digest(preparedBytes)}`;
@@ -1222,7 +1277,12 @@ function authorState(prepared) {
     branch: prepared.branch,
     protected: prepared.protected,
     changes: prepared.changes,
+    smells: prepared.smells,
   };
+}
+
+function ignoredSmellsField(intent) {
+  return intent.smellIgnores ? { ignoredSmells: intent.smellIgnores } : {};
 }
 
 export function encodeAuthorIntent(
@@ -1388,11 +1448,12 @@ export function sealHandle(handle, { now = Date.now() } = {}) {
               title: unit.title,
               ...(unit.body === undefined ? {} : { body: unit.body }),
             })),
+            ...(intent.smellIgnores ? { smellIgnores: intent.smellIgnores } : {}),
           }),
           "utf8",
         ).toString("base64url"),
       ),
-      state,
+      { ...state, smells: prepared.smells },
     );
     const request = {
       schema: "flow-commit/request-v3",
@@ -1429,6 +1490,7 @@ export function sealHandle(handle, { now = Date.now() } = {}) {
             : { present: true, bytes: byteLength(unit.body) },
       })),
       counts: { commits: intent.units.length, files: state.changes.length },
+      ...ignoredSmellsField(intent),
       digest: requestDigest.slice(0, 12),
       executeHandle: `s3.${paths.handleId}.${paths.preparedDigest}.${paths.authoredDigest}.${requestDigest}`,
     };
@@ -2245,6 +2307,7 @@ export function executeHandle(
     fs.rmSync(paths.store, { recursive: true, force: true });
     throw error;
   }
+  const ignored = ignoredSmellsField(sealedDocument.request.intent);
   let claimed = false;
   let lock = null;
   try {
@@ -2255,16 +2318,19 @@ export function executeHandle(
     );
     claimed = true;
   } catch (error) {
-    return preUnitResult(
-      sealedDocument.request,
-      error.code === "EEXIST"
-        ? new FlowError(
-            "Handle is already claimed or abandoned; prepare again.",
-            "blocked",
-            "handle-claimed",
-          )
-        : error,
-    );
+    return {
+      ...preUnitResult(
+        sealedDocument.request,
+        error.code === "EEXIST"
+          ? new FlowError(
+              "Handle is already claimed or abandoned; prepare again.",
+              "blocked",
+              "handle-claimed",
+            )
+          : error,
+      ),
+      ...ignored,
+    };
   }
   try {
     lock = acquireRepositoryLock(prepared.commonDir, handle);
@@ -2283,12 +2349,15 @@ export function executeHandle(
         "content-drift",
       );
     }
-    return executeUnits(sealedDocument.request, state, {
-      onContentRead,
-      onProvenanceRecorded,
-    });
+    return {
+      ...executeUnits(sealedDocument.request, state, {
+        onContentRead,
+        onProvenanceRecorded,
+      }),
+      ...ignored,
+    };
   } catch (error) {
-    return preUnitResult(sealedDocument.request, error);
+    return { ...preUnitResult(sealedDocument.request, error), ...ignored };
   } finally {
     let releaseError = null;
     try {
@@ -2306,9 +2375,16 @@ function parseArgs(argv) {
     const document = { schema: AUTHOR_INPUT_SCHEMA, units: [] };
     let handle;
     let current = null;
+    let ignore = null;
     for (let index = 0; index < argv.length; index += 1) {
       const key = argv[index];
       if (key === "--encode-author-intent") continue;
+      if (ignore && key !== "--reason")
+        throw new FlowError(
+          "Each --ignore-smell must be followed by --reason.",
+          "blocked",
+          "invalid-cli",
+        );
       const value = argv[++index];
       if (!value || value.startsWith("--"))
         throw new FlowError(
@@ -2332,16 +2408,29 @@ function parseArgs(argv) {
         current.title = value;
       else if (key === "--body" && current && !Object.hasOwn(current, "body"))
         current.body = value;
-      else
+      else if (key === "--ignore-smell" && /^(.+):(\d+):([^:]+)$/.test(value)) {
+        const [, file, line, rule] = /^(.+):(\d+):([^:]+)$/.exec(value);
+        ignore = { path: file, line: Number(line), rule };
+      } else if (key === "--reason" && ignore) {
+        document.smellIgnores = [
+          ...(document.smellIgnores || []),
+          { ...ignore, reason: value },
+        ];
+        ignore = null;
+      } else
         throw new FlowError(
           `Unsupported, duplicate, or out-of-order encoder option: ${key}.`,
           "blocked",
           "invalid-cli",
         );
     }
-    if (!handle || document.units.some((unit) => unit.title === null))
+    if (
+      !handle ||
+      ignore ||
+      document.units.some((unit) => unit.title === null)
+    )
       throw new FlowError(
-        "Encoder requires --handle and each --unit must be followed by --title.",
+        "Encoder requires --handle, each --unit must be followed by --title, and each --ignore-smell by --reason.",
         "blocked",
         "invalid-cli",
       );
@@ -2453,6 +2542,11 @@ function safeValidationMessage(error) {
   if (error.code === "protected-branch")
     return "Prepared protected branch requires a create branch action.";
   if (error.code === "invalid-intent") {
+    const ignore = /smellIgnores entry (\d+)/.exec(error.message)?.[1];
+    if (ignore)
+      return `Intent smellIgnores entry ${ignore} must match a code-smell warning of this prepare, once, with a one-line reason of at most ${MAX_IGNORE_REASON_CHARS} characters.`;
+    if (/^smellIgnores/.test(error.message))
+      return "Intent smellIgnores must be a non-empty list.";
     const unit = /unit (\d+)/i.exec(error.message)?.[1];
     return unit
       ? `Intent unit ${unit} violates strict authoring rules.`
