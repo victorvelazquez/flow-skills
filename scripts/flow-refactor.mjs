@@ -3,25 +3,18 @@
  * flow-refactor.mjs — Deterministic, read-only smell detection and draft output.
  */
 
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
-import { normalizeDraft } from "../core/flow-debt-contract.mjs";
 import { parseArgs } from "./lib/helpers.mjs";
 import { getScopeInfo } from "./lib/scope.mjs";
-
-const RULES = [
-  {
-    id: "debug-output",
-    pattern: /\b(?:console\.(?:log|debug)\s*\(|debugger\b)/,
-    summary: "Debug output is present.",
-  },
-  {
-    id: "todo-marker",
-    pattern: /\b(?:TODO|FIXME)\b/,
-    summary: "A TODO marker is present.",
-  },
-];
+import {
+  compareFindings,
+  loadLimits,
+  scanSmells,
+  smellDraft,
+} from "./lib/smell-rules.mjs";
 
 const compare = (left, right) => (left < right ? -1 : left > right ? 1 : 0);
 const portablePath = (value) =>
@@ -29,49 +22,32 @@ const portablePath = (value) =>
   !value.startsWith("/") &&
   value.split("/").every((part) => part && part !== "." && part !== "..");
 
-function draftFor(finding) {
-  const reference = `flow-refactor:${finding.rule}:${finding.path}:${finding.line}`;
-  const todo = finding.rule === "todo-marker";
-  return normalizeDraft({
-    schema: "flow-debt-draft/v1",
-    title: todo
-      ? `Resolve TODO in ${finding.path}`
-      : `Remove debug output from ${finding.path}`,
-    problem: todo
-      ? "A TODO marker is present in the reviewed source."
-      : "Debug output is present in the reviewed source.",
-    priority: "p2",
-    severity: "medium",
-    scope: [finding.path],
-    acceptanceCriteria: [
-      todo
-        ? `Address or document the TODO at line ${finding.line}.`
-        : `Remove the debug output at line ${finding.line}.`,
-    ],
-    verification: [
-      todo
-        ? `Read ${finding.path} and confirm the TODO is addressed or documented.`
-        : `Read ${finding.path} and confirm the debug output is absent.`,
-    ],
-    producer: { kind: "flow-refactor", reference },
-    evidence: [
-      {
-        reference: `${finding.path}:${finding.line}`,
-        summary: finding.summary,
-      },
-    ],
-  });
+function git(args) {
+  const result = spawnSync("git", args, { encoding: "utf8" });
+  return result.status === 0 ? result.stdout : null;
 }
 
-function findingsFor(file) {
-  const source = fs.readFileSync(path.resolve(process.cwd(), file), "utf8");
-  return source.split(/\r?\n/).flatMap((line, index) =>
-    RULES.filter(({ pattern }) => pattern.test(line)).map((rule) => ({
-      rule: rule.id,
-      path: file,
-      line: index + 1,
-      summary: rule.summary,
-    })),
+// The revision the scope was measured against; null means every line is new.
+function baseRevision(detectionMethod) {
+  if (detectionMethod === "git-working-tree") return "HEAD";
+  if (detectionMethod === "git-diff-head") return "HEAD~1";
+  if (detectionMethod.startsWith("git-since-")) {
+    const base = git(["merge-base", detectionMethod.slice("git-since-".length), "HEAD"]);
+    return base ? base.trim() : null;
+  }
+  return null;
+}
+
+function findingsFor(file, revision, limits) {
+  const bytes = fs.readFileSync(path.resolve(process.cwd(), file));
+  if (bytes.subarray(0, 8000).includes(0)) return [];
+  const base = revision ? git(["show", `${revision}:./${file}`]) : null;
+  return scanSmells({ path: file, text: bytes.toString("utf8"), base, limits });
+}
+
+function report(fields) {
+  process.stdout.write(
+    `${JSON.stringify({ schema: "flow-refactor-report/v1", mode: "read-only", ...fields }, null, 2)}\n`,
   );
 }
 
@@ -88,37 +64,32 @@ const scope = {
   files,
   modules: [...new Set(resolved.modules)].sort(compare),
 };
-const findings = files
-  .flatMap((file) => {
-    try {
-      return findingsFor(file);
-    } catch {
-      return [];
-    }
-  })
-  .sort(
-    (left, right) =>
-      compare(left.path, right.path) ||
-      left.line - right.line ||
-      compare(left.rule, right.rule),
-  );
-const drafts = findings.map(draftFor);
-const clean = findings.length === 0;
 
-process.stdout.write(
-  `${JSON.stringify(
-    {
-      schema: "flow-refactor-report/v1",
-      mode: "read-only",
-      scope,
-      status: clean ? "clean" : "findings",
-      message: clean
-        ? "No supported smells detected."
-        : "Supported smells detected.",
-      findings,
-      drafts,
-    },
-    null,
-    2,
-  )}\n`,
-);
+let limits;
+try {
+  limits = loadLimits((git(["rev-parse", "--show-toplevel"]) ?? process.cwd()).trim());
+} catch (error) {
+  report({ scope, status: "error", code: error.code, message: error.message, findings: [], drafts: [] });
+  process.exitCode = 1;
+}
+
+if (limits) {
+  const revision = baseRevision(resolved.detectionMethod);
+  const findings = files
+    .flatMap((file) => {
+      try {
+        return findingsFor(file, revision, limits);
+      } catch {
+        return [];
+      }
+    })
+    .sort(compareFindings);
+  const clean = findings.length === 0;
+  report({
+    scope,
+    status: clean ? "clean" : "findings",
+    message: clean ? "No supported smells detected." : "Supported smells detected.",
+    findings,
+    drafts: findings.map(smellDraft),
+  });
+}
