@@ -1,6 +1,6 @@
 ---
 name: flow-review
-description: Deterministic review prefilter and verdict ledger: classifies the changed files, lists candidate lines tagged with checklist IDs, infers the risk from the knowledge packs and stores one verdict per item bound to the tree in .git/flow/. Trigger: /flow-review command.
+description: "Deterministic review prefilter and verdict ledger: classifies the changed files, lists candidate lines tagged with checklist IDs, infers the risk from the knowledge packs and stores one verdict per item bound to the tree in .git/flow/. Trigger: /flow-review command."
 trigger: /flow-review command
 ---
 
