@@ -86,6 +86,15 @@ function request(before) {
       labels: { add: [], remove: [] },
       updateExisting: ["title", "body"],
     },
+    checks: {
+      status: "UNCOVERED",
+      refreshed: false,
+      reason: "no .flow/checks.json",
+      head: NEW,
+      tree: sha,
+      checks: [],
+      commitStatus: false,
+    },
   };
 }
 

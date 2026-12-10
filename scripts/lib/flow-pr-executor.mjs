@@ -7,6 +7,7 @@ import {
     validateRequest,
 } from "./flow-pr-contracts.mjs";
 import { inspect } from "./flow-pr-inspection.mjs";
+import { commitStatusArgs } from "./flow-pr-checks.mjs";
 
 const PROTECTED = new Set(["main", "master", "dev", "develop", "development"]);
 export const MAX_GH_DIAGNOSTIC_BYTES = 512;
@@ -88,6 +89,54 @@ function result(status, phase, snapshot, effects, extra = {}) {
 }
 function recovery(code, message) {
     return { code, message, requiresFreshInspection: true };
+}
+// Publishes the passing local checks as a commit status once the PR is
+// verified. Only PASS is published: uncovered checks never become a status.
+function publishCommitStatus(
+    request,
+    current,
+    { cwd, env, runner },
+    status,
+    phase,
+    snapshot,
+    effects,
+    extra,
+) {
+    if (!request.checks.commitStatus || request.checks.status !== "PASS")
+        return result(status, phase, snapshot, effects, extra);
+    effects.commitStatus = effect("attempted", null, null);
+    const published = runner(
+        gh(env),
+        ghArgs(
+            env,
+            commitStatusArgs(
+                request.delivery.target,
+                current.headOid,
+                request.checks,
+            ),
+        ),
+        { cwd, env },
+    );
+    if (published.ok) {
+        effects.commitStatus = effect("confirmed", null, {
+            sha: current.headOid,
+            state: "success",
+        });
+        return result(status, phase, snapshot, effects, extra);
+    }
+    effects.commitStatus.state = "unknown";
+    return result("partial", phase, snapshot, effects, {
+        ...extra,
+        error: staticError(
+            "commit-status-failed",
+            "commit-status-failed",
+            "The pull request is published; GitHub did not confirm the flow/local-checks commit status.",
+        ),
+        recovery: recovery(
+            "prepare-again",
+            "The pull request is up to date; publishing the commit status needs write access to the target repository. Run /flow-pr again once you have it, or leave the status out.",
+        ),
+    });
 }
 function block(
     phase,
@@ -731,7 +780,10 @@ export function execute(
                     pr,
                 );
             if (changes.length === 0)
-                return result(
+                return publishCommitStatus(
+                    request,
+                    current,
+                    { cwd, env, runner },
                     "noop",
                     "verify",
                     {
@@ -935,7 +987,10 @@ export function execute(
                 },
             );
         }
-        return result(
+        return publishCommitStatus(
+            request,
+            current,
+            { cwd, env, runner },
             "success",
             "verify",
             {
