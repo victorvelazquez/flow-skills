@@ -1,16 +1,16 @@
 ---
-name: flow-audit-fix
-description: Preview configured audit fixes and execute them only after explicit host-native approval. Trigger: /flow-audit-fix command.
-trigger: /flow-audit-fix command
+name: flow-check-fix
+description: Preview configured check fixes and execute them only after explicit host-native approval. Trigger: /flow-check-fix command.
+trigger: /flow-check-fix command
 ---
 
-# flow-audit-fix
+# flow-check-fix
 
-Use the runtime resource `../../scripts/flow-audit-fix.mjs`, resolved relative to this `SKILL.md` as `$SCRIPT`.
+Use the runtime resource `../../scripts/flow-check-fix.mjs`, resolved relative to this `SKILL.md` as `$SCRIPT`.
 
 ## Boundary
 
-This is the only Flow audit workflow that can invoke configured fix commands. It is separate from `flow-audit`; audit never calls it implicitly.
+This is the only Flow check workflow that can invoke configured fix commands. It is separate from `flow-check`; `flow-check` never calls it implicitly.
 
 First run the read-only preview:
 
@@ -30,7 +30,7 @@ If approval is declined or unavailable, do not execute. Never synthesize, reuse,
 
 ## Restrictions
 
-- Do not invoke this workflow from `flow-audit`.
+- Do not invoke this workflow from `flow-check`.
 - Do not execute before the preview.
 - Do not run network, deployment, delivery, review, or release actions.
 - Report command failures as failures; do not retry automatically.

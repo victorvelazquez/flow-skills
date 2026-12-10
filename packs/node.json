@@ -1,0 +1,107 @@
+{
+  "schema": "flow-check-pack/v1",
+  "id": "node",
+  "detect": { "anyFile": ["package.json"] },
+  "files": {
+    "manifests": ["package.json"],
+    "lockfiles": ["package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb"],
+    "migrations": ["**/prisma/migrations/**", "**/migrations/**/*.sql", "**/drizzle/**/*.sql"],
+    "generated": ["**/dist/**", "**/build/**", "**/coverage/**", "**/.next/**", "**/.nuxt/**", "*.min.js", "*.map"]
+  },
+  "variables": {
+    "run": [
+      { "when": { "anyFile": ["pnpm-lock.yaml"] }, "value": "pnpm run" },
+      { "when": { "anyFile": ["yarn.lock"] }, "value": "yarn run" },
+      { "when": { "anyFile": ["bun.lock", "bun.lockb"] }, "value": "bun run" },
+      { "value": "npm run" }
+    ],
+    "exec": [
+      { "when": { "anyFile": ["pnpm-lock.yaml"] }, "value": "pnpm exec" },
+      { "when": { "anyFile": ["yarn.lock"] }, "value": "yarn exec" },
+      { "when": { "anyFile": ["bun.lock", "bun.lockb"] }, "value": "bunx" },
+      { "value": "npx" }
+    ],
+    "audit": [
+      { "when": { "anyFile": ["pnpm-lock.yaml"] }, "value": "pnpm audit --audit-level moderate" },
+      { "when": { "anyFile": ["yarn.lock"] }, "value": "yarn audit --level moderate" },
+      { "when": { "anyFile": ["bun.lock", "bun.lockb"] }, "value": null },
+      { "when": { "anyFile": ["package-lock.json", "npm-shrinkwrap.json"] }, "value": "npm audit --audit-level=moderate" },
+      { "value": null }
+    ]
+  },
+  "proposals": [
+    { "id": "lint", "when": { "jsonKey": { "file": "package.json", "path": ["scripts", "lint"] } }, "command": "{run} lint" },
+    {
+      "id": "lint",
+      "when": { "anyFile": ["eslint.config.js", "eslint.config.mjs", "eslint.config.cjs", "eslint.config.ts", ".eslintrc.js", ".eslintrc.cjs", ".eslintrc.json", ".eslintrc"] },
+      "command": "{exec} eslint {files}",
+      "extensions": [".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"]
+    },
+    {
+      "id": "lint",
+      "when": { "anyFile": ["biome.json", "biome.jsonc"] },
+      "command": "{exec} biome lint {files}",
+      "extensions": [".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".json"]
+    },
+    { "id": "typecheck", "when": { "jsonKey": { "file": "package.json", "path": ["scripts", "typecheck"] } }, "command": "{run} typecheck" },
+    { "id": "typecheck", "when": { "jsonKey": { "file": "package.json", "path": ["scripts", "type-check"] } }, "command": "{run} type-check" },
+    { "id": "typecheck", "when": { "anyFile": ["tsconfig.json"] }, "command": "{exec} tsc --noEmit" },
+    { "id": "test", "when": { "jsonKey": { "file": "package.json", "path": ["scripts", "test"] } }, "command": "{run} test" },
+    { "id": "format", "when": { "jsonKey": { "file": "package.json", "path": ["scripts", "format:check"] } }, "command": "{run} format:check" },
+    {
+      "id": "format",
+      "when": { "anyFile": [".prettierrc", ".prettierrc.json", ".prettierrc.js", ".prettierrc.cjs", ".prettierrc.mjs", ".prettierrc.yaml", ".prettierrc.yml", "prettier.config.js", "prettier.config.mjs", "prettier.config.cjs"] },
+      "command": "{exec} prettier --check {files}",
+      "extensions": [".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".json", ".css", ".scss", ".md", ".html", ".yaml", ".yml"]
+    },
+    { "id": "security", "command": "{audit}" }
+  ],
+  "patterns": [
+    {
+      "id": "debugger-statement",
+      "checklist": "2.7",
+      "severity": "error",
+      "message": "debugger statement left in the code",
+      "regex": "^\\s*debugger\\s*;?\\s*$",
+      "extensions": [".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".vue", ".svelte"],
+      "examples": { "detect": "  debugger;", "ignore": "const debuggerEnabled = false;" }
+    },
+    {
+      "id": "eval-call",
+      "checklist": "6.4",
+      "severity": "warning",
+      "message": "eval() runs arbitrary code; parse or dispatch the input instead",
+      "regex": "(?<![\\w.$])eval\\s*\\(",
+      "extensions": [".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".vue", ".svelte"],
+      "examples": { "detect": "const result = eval(input);", "ignore": "const result = retrieval(input);" }
+    },
+    {
+      "id": "inner-html-assignment",
+      "checklist": "6.4",
+      "severity": "warning",
+      "message": "innerHTML assignment can inject unescaped HTML (XSS); use textContent or a sanitizer",
+      "regex": "\\.(innerHTML|outerHTML)\\s*\\+?=(?!=)",
+      "extensions": [".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".vue", ".svelte"],
+      "examples": { "detect": "element.innerHTML = userInput;", "ignore": "element.textContent = userInput;" }
+    },
+    {
+      "id": "sql-template-interpolation",
+      "checklist": "6.3",
+      "severity": "warning",
+      "message": "SQL built by interpolating values; use parameters",
+      "regex": "`\\s*(select|insert|update|delete)\\b[^`]*\\$\\{",
+      "flags": "i",
+      "extensions": [".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"],
+      "examples": { "detect": "db.query(`SELECT * FROM users WHERE id = ${id}`);", "ignore": "db.query('SELECT * FROM users WHERE id = $1', [id]);" }
+    },
+    {
+      "id": "raw-unsafe-query",
+      "checklist": "6.3",
+      "severity": "warning",
+      "message": "unsafe raw query; prefer the parameterised form",
+      "regex": "\\$(queryRawUnsafe|executeRawUnsafe)\\s*\\(",
+      "extensions": [".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"],
+      "examples": { "detect": "await prisma.$queryRawUnsafe(sql);", "ignore": "await prisma.$queryRaw`SELECT 1`;" }
+    }
+  ]
+}

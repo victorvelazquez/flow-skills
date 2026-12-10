@@ -4,7 +4,7 @@ import { execSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
-const schema = "flow-audit-fix/v1";
+const schema = "flow-check-fix/v1";
 
 function report(value, exitCode = 0) {
   process.stdout.write(`${JSON.stringify(value)}\n`);

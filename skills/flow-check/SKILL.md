@@ -1,0 +1,68 @@
+---
+name: flow-check
+description: Read-only check engine: runs the checks the project declares in .flow/checks.json on the git scope and reports evidence with one schema. Trigger: /flow-check command.
+trigger: /flow-check command
+---
+
+# flow-check
+
+Use the runtime resource `../../scripts/flow-check.mjs`, resolved relative to this `SKILL.md` as `$SCRIPT`.
+
+## Safety boundary
+
+`flow-check` is read-only. It never edits code and never runs fixes; to change files the person separately invokes `/flow-check-fix`, which previews its fix commands and requires explicit host-native approval.
+
+The only write is `--init`, which creates `.flow/checks.json`. Run it ONLY after showing the person the `--detect` proposal and getting their confirmation. Ask; never confirm on their behalf.
+
+## Three levels
+
+1. **Core**: scope from git and the diff, running commands, one output schema. It knows no language.
+2. **Declared checks**: the project lists its checks in `.flow/checks.json`:
+
+   ```json
+   {"schema": "flow-check-config/v1", "checks": [{"id": "lint", "command": "npx eslint {files}", "extensions": [".js", ".mjs"]}]}
+   ```
+
+   `{files}` in a command receives the scoped files, filtered by `extensions` when present. A command without `{files}` runs on the whole project and reports `scopeApplied: false`.
+3. **Knowledge packs**: `packs/<id>.json` describe file classes and line patterns tagged with checklist IDs; one engine reads them all. Projects without a pack get a transitional proposal from the old toolchain detection, never a gate.
+
+## Commands
+
+```bash
+node "$SCRIPT" --auto                          # also --run-all
+node "$SCRIPT" --auto --since main
+node "$SCRIPT" --auto --scope src/features/users
+node "$SCRIPT" --auto --all
+node "$SCRIPT" --run lint
+node "$SCRIPT" --scope
+node "$SCRIPT" --detect
+node "$SCRIPT" --init                          # only after the person confirms --detect
+node "$SCRIPT" --report --file <results.json>
+```
+
+Scope: by default the working tree against `HEAD` (changed and untracked files, deleted files excluded); `--since <ref>` diffs from the merge base with `<ref>`; `--all` takes every file; `--scope <path>` narrows any of them.
+
+Everything runs from the repository root, whatever the current directory: `.flow/checks.json`, the packs and the commands see the whole project, and `--scope` and `--file` stay relative to where it was called. File names are passed to `{files}` literally (single-quoted on POSIX); on Windows a name with `%` or `"` is refused with an `error`, because `cmd.exe` would expand it.
+
+`--fix` and `--checks-only` are rejected: the pass cache was removed, and evidence bound to the tree arrives with FS19.
+
+## Output
+
+Every mode prints `flow-check/v1` with:
+
+- `status`: `PASS`, `FAIL`, `SKIP`, `UNCONFIGURED`, `INFO` or `ERROR`;
+- `evidence`: `configured`, `packs`, `scope` (with `classes`), `checks` (`id`, `command`, `scopeApplied`, `files`, `status`, `exitCode`, `duration`, `keyLines`) and `findings` (`file`, `line`, `checklist`, `severity`, `message`);
+- `recommendations`: built from the evidence; empty when there is nothing to do.
+
+Exit code 1 on `FAIL` or `ERROR` (a failed or unstartable check, an error-severity finding, invalid input); 0 otherwise. `UNCONFIGURED` and `SKIP` are never `PASS`.
+
+## Presenting results
+
+Report concisely to the person:
+
+1. the status and the evidence behind it;
+2. real failures;
+3. findings;
+4. recommendations, labelled as advisory.
+
+Do not dump raw logs unless asked, and never claim a check ran when it was skipped or the project is unconfigured.

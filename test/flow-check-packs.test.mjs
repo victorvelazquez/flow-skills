@@ -1,0 +1,64 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { classifyFiles, loadPacks, scanAddedLines, validatePack } from "../scripts/lib/flow-check-packs.mjs";
+
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+const packsDir = path.join(root, "packs");
+
+test("every pack is valid data and each pattern detects its example and ignores the other", () => {
+  const files = fs.readdirSync(packsDir).filter((name) => name.endsWith(".json"));
+  assert.ok(files.includes("node.json"));
+  for (const file of files) {
+    const pack = JSON.parse(fs.readFileSync(path.join(packsDir, file), "utf8"));
+    assert.deepEqual(validatePack(pack), [], file);
+    assert.equal(`${pack.id}.json`, file);
+    assert.ok(pack.patterns.length > 0, `${file} has no patterns`);
+    for (const pattern of pack.patterns) {
+      assert.match(pattern.checklist, /^\d+\.\d+$/, `${pack.id}/${pattern.id} checklist`);
+      const detected = scanAddedLines([pack], { "x.js": [[1, pattern.examples.detect]] });
+      assert.ok(detected.some((finding) => finding.pattern === pattern.id), `${pack.id}/${pattern.id} misses its detect example`);
+      const ignored = scanAddedLines([pack], { "x.js": [[1, pattern.examples.ignore]] });
+      assert.equal(ignored.some((finding) => finding.pattern === pattern.id), false, `${pack.id}/${pattern.id} flags its ignore example`);
+    }
+  }
+});
+
+test("validatePack rejects malformed packs", () => {
+  assert.notDeepEqual(validatePack({}), []);
+  const [node] = loadPacks().filter((pack) => pack.id === "node");
+  const broken = structuredClone(node);
+  delete broken.patterns[0].examples.ignore;
+  assert.notDeepEqual(validatePack(broken), []);
+  const badRegex = structuredClone(node);
+  badRegex.patterns[0].regex = "(";
+  assert.notDeepEqual(validatePack(badRegex), []);
+});
+
+test("patterns skip generated files and files outside their extensions", () => {
+  const [node] = loadPacks().filter((pack) => pack.id === "node");
+  const pattern = node.patterns.find((entry) => entry.severity === "error");
+  const lines = [[1, pattern.examples.detect]];
+  assert.deepEqual(scanAddedLines([node], { "dist/a.js": lines, "notes.md": lines }), []);
+});
+
+test("classifyFiles uses only the pack data", () => {
+  const packs = loadPacks();
+  const classes = classifyFiles(packs, ["package.json", "pnpm-lock.yaml", "src/a.ts", "prisma/migrations/1/migration.sql", "dist/x.js", "a.min.js"]);
+  assert.deepEqual(classes.manifests, ["package.json"]);
+  assert.deepEqual(classes.lockfiles, ["pnpm-lock.yaml"]);
+  assert.deepEqual(classes.migrations, ["prisma/migrations/1/migration.sql"]);
+  assert.deepEqual(classes.generated, ["dist/x.js", "a.min.js"]);
+});
+
+test("the engine and the core name no language or tool", () => {
+  const banned = /\b(node|npm|pnpm|yarn|bun|eslint|prettier|tsc|typescript|dotnet|python|pytest|cargo|golang|ruby)\b/i;
+  for (const file of ["scripts/flow-check.mjs", "scripts/lib/flow-check-packs.mjs"]) {
+    const source = fs.readFileSync(path.join(root, file), "utf8");
+    const hit = source.split("\n").findIndex((line) => !line.startsWith("#!") && banned.test(line.replace(/["'`]node:[a-z_/]+["'`]/g, "").replace(/process\.execPath/g, "")));
+    assert.equal(hit, -1, `${file}:${hit + 1} names a language or tool`);
+  }
+});
