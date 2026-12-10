@@ -521,8 +521,22 @@ function validateSize(value, headOid) {
 }
 
 function validateRules(value, headOid) {
-  exact(value, ["dependencies", "head", "regression"], "request.rules");
-  const { regression, dependencies } = value;
+  exact(value, ["dependencies", "docs", "head", "migration", "regression"], "request.rules");
+  const { regression, dependencies, docs, migration } = value;
+  exact(docs, ["code", "docs", "status"], "request.rules.docs");
+  exact(migration, ["status"], "request.rules.migration");
+  if (
+    !["NOT_APPLICABLE", "NO_CODE", "DOCUMENTED", "WARN"].includes(docs.status) ||
+    !Number.isSafeInteger(docs.code) ||
+    docs.code < 0 ||
+    (docs.status === "NO_CODE") !== (docs.status !== "NOT_APPLICABLE" && docs.code === 0) ||
+    !Array.isArray(docs.docs) ||
+    (docs.status === "DOCUMENTED" && !docs.docs.length) ||
+    (docs.status === "WARN" && docs.docs.length > 0) ||
+    !["NOT_BREAKING", "DOCUMENTED", "WARN"].includes(migration.status)
+  )
+    throw new ContractError("request.rules is invalid.");
+  list(docs.docs, "request.rules.docs.docs");
   exact(regression, ["exception", "fix", "status", "tests"], "request.rules.regression");
   exact(dependencies, ["added", "lockfile", "status", "uncovered"], "request.rules.dependencies");
   if (

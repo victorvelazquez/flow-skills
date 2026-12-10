@@ -467,6 +467,8 @@ function approvalSummary(request) {
     rules: {
       regression: request.rules.regression,
       dependencies: request.rules.dependencies,
+      docs: request.rules.docs,
+      migration: request.rules.migration,
     },
     localChecks: {
       status: request.checks.status,
@@ -547,6 +549,12 @@ function finalize(handle, verbose) {
       headOid: snapshot.headOid,
       sizeException: intent.sizeException ?? null,
     });
+    // Forged sections of every kind go first, so none can swallow another's
+    // real one. Removing one marker can splice another one together, so strip
+    // until nothing changes; every pass only removes text, so it ends.
+    let clean = intent.body;
+    const strip = (text) => withoutRules(withoutSize(withoutReview(withoutEvidence(text))));
+    for (let next = strip(clean); next !== clean; next = strip(clean)) clean = next;
     // The diff rules read only git and the packs: cheap, before anything runs.
     substep = "rules";
     const rules = rulesGate({
@@ -554,6 +562,7 @@ function finalize(handle, verbose) {
       baseOid: snapshot.base.oid,
       headOid: snapshot.headOid,
       title: intent.title,
+      body: clean,
       regressionException: intent.regressionException ?? null,
       dependencyReasons: intent.dependencyReasons ?? null,
     });
@@ -572,12 +581,6 @@ function finalize(handle, verbose) {
       risk: intent.risk ?? null,
       riskException: intent.riskException ?? null,
     });
-    // Forged sections of every kind go first, so none can swallow another's
-    // real one. Removing one marker can splice another one together, so strip
-    // until nothing changes; every pass only removes text, so it ends.
-    let clean = intent.body;
-    const strip = (text) => withoutRules(withoutSize(withoutReview(withoutEvidence(text))));
-    for (let next = strip(clean); next !== clean; next = strip(clean)) clean = next;
     const body = withReview(withRules(withSize(withEvidence(clean, local), size), rules), review);
     // Only the script sets the size-exception label: it adds it for an
     // exception and removes it from an existing PR once there is none.
