@@ -61,7 +61,7 @@ Model routing (`model:` and `thinking:` lines) is local configuration added to t
 
 | Skill | Description |
 | --- | --- |
-| `flow-check` | Read-only check engine: runs the checks declared in `.flow/checks.json` on the git scope and reports evidence with advisory recommendations; full runs store evidence bound to the tree in `.git/flow/` (`--evidence` says if it is fresh); flags risky SQL in the pack's migrations and removed or changed contract lines (Zod fields, routes, exports, OpenAPI) as warnings |
+| `flow-check` | Read-only check engine: runs the checks declared in `.flow/checks.json` on the git scope and reports evidence with advisory recommendations; full runs store evidence bound to the tree in `.git/flow/` (`--evidence` says if it is fresh); flags risky SQL in the pack's migrations and removed or changed contract lines (Zod fields, routes, exports, OpenAPI) as warnings; warns when a built bundle exceeds its gzip budget in the optional `budgets` of `.flow/checks.json` |
 | `flow-check-fix` | Separately invoked, host-approved configured check fixes |
 | `flow-review` | Deterministic review prefilter: classifies the changed files, lists candidate lines with checklist IDs, infers the risk from the packs and records one verdict (`ok`, `fixed`, `accepted` with motive) per item, bound to the tree in `.git/flow/review-evidence.json`; «no cubierto» without a review pack |
 | `flow-avance` | Progress report for the whole project, including the `/flow-debt` inventory (pending, promoted and done), with an optional confirmed next step; no parameters |

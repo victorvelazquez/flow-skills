@@ -30,6 +30,7 @@ import { parseArgs } from "./lib/helpers.mjs";
 import { terminateProcessTree } from "./lib/process-control.mjs";
 import { classifyFiles, detectPacks, loadPacks, proposeChecks, scanAddedLines, scanRemovedLines } from "./lib/flow-check-packs.mjs";
 import { legacyProposal } from "./lib/flow-check-legacy.mjs";
+import { budgetsError, measureBudgets } from "./lib/flow-check-budgets.mjs";
 import {
   addedLines,
   currentHead,
@@ -95,6 +96,8 @@ function loadConfig() {
     }
     seen.add(check.id);
   }
+  const budgetError = budgetsError(config.budgets, CONFIG_FILE);
+  if (budgetError) throw new InputError(budgetError);
   return config;
 }
 
@@ -221,7 +224,9 @@ function recommend(results, findings, configured, fixWhere = `fix its command in
     }
   }
   for (const finding of findings) {
-    out.push(`${finding.file}:${finding.line} ${finding.message} (checklist ${finding.checklist}, ${finding.severity}).`);
+    // A budget finding names a glob, not a line.
+    const where = finding.line === null ? finding.file : `${finding.file}:${finding.line}`;
+    out.push(`${where} ${finding.message} (checklist ${finding.checklist}, ${finding.severity}).`);
   }
   return out;
 }
@@ -347,10 +352,12 @@ async function runChecks(mode, flags, only) {
   const packs = detectPacks(loadPacks(), process.cwd());
   const results = [];
   for (const check of checks) results.push(await runCheck(check, scope));
-  const findings = only ? [] : [...scanAddedLines(packs, addedLines(scope)), ...scanRemovedLines(packs, removedLines(scope))];
+  // Budgets, like findings, describe the whole tree: a partial --run measures none.
+  const budgets = only ? { budgets: [], findings: [], recommendations: [] } : measureBudgets(config?.budgets, process.cwd());
+  const findings = only ? [] : [...scanAddedLines(packs, addedLines(scope)), ...scanRemovedLines(packs, removedLines(scope)), ...budgets.findings];
   const status = overallStatus(results, findings, configured);
-  const evidence = { configured, packs: packs.map((pack) => pack.id), scope: scopeEvidence(scope, packs), checks: results, findings };
-  const recommendations = recommend(results, findings, configured);
+  const evidence = { configured, packs: packs.map((pack) => pack.id), scope: scopeEvidence(scope, packs), checks: results, findings, budgets: budgets.budgets };
+  const recommendations = [...recommend(results, findings, configured), ...budgets.recommendations];
   // Only a full run is evidence of the tree: --run <id> checked a part of it.
   if (!only) {
     const saved = storeEvidence(mode, status, evidence, scope);

@@ -24,6 +24,8 @@ The only write is `--init`, which creates `.flow/checks.json`. Run it ONLY after
    ```
 
    `{files}` in a command receives the scoped files, filtered by `extensions` when present. A command without `{files}` runs on the whole project and reports `scopeApplied: false`.
+
+   Optional performance budgets (checklist 12.1) go in the same file: `"budgets": [{"id": "web-js", "files": "apps/web/dist/**/*.js", "maxGzipKb": 250}]`. A full run sums the gzip size of the files that match `files` (1 KB = 1024 bytes); it never runs the build, so build the frontend first. Over `maxGzipKb` it adds a `warning` finding with checklist `12.1`, the glob as `file` and `line: null`, which never fails the run; with no matching file the budget is `not-covered` with a recommendation, never a pass. A malformed budget is an `ERROR`.
 3. **Knowledge packs**: `packs/<id>.json` describe file classes and line patterns tagged with checklist IDs; one engine reads them all. A pattern with a `class` (`manifests`, `lockfiles`, `migrations`, `contracts` or `generated`) scans only the files of that class of its own pack, optionally narrowed by `paths` globs, on the added lines or, with `lines: "removed"`, on the removed ones, and its examples name their `file`: the Node pack flags, as `warning` findings with checklist `7.1`, added lines of its migrations that `DROP` a table, column, schema, view or type, `RENAME`, change a column type, add a `NOT NULL` column without `DEFAULT`, or `DELETE`/`UPDATE` without `WHERE` on the same line, and removed or changed lines of its contracts (a shared Zod schema field, a controller route, a package export or `"exports"` entry, any line of an OpenAPI/Swagger file), whose line is in the base version; added contract lines never signal (ADR 0002). The same SQL outside the migrations is never flagged, and deleted or untracked files are not seen as contract removals. `/flow-pr` requires a `## Migración y rollback` section for both. Projects without a pack get a transitional proposal from the old toolchain detection, never a gate.
 
 ## Commands
@@ -58,7 +60,7 @@ A full run (`--auto`, `--run-all`) stores `flow-check-evidence/v1` in `.git/flow
 Every mode prints `flow-check/v1` with:
 
 - `status`: `PASS`, `FAIL`, `SKIP`, `UNCONFIGURED`, `INFO` or `ERROR`, and `FRESH`, `STALE` or `MISSING` for `--evidence`;
-- `evidence`: `configured`, `packs`, `scope` (with `classes`), `checks` (`id`, `command`, `scopeApplied`, `files`, `status`, `exitCode`, `duration`, `keyLines`) and `findings` (`file`, `line`, `checklist`, `severity`, `message`);
+- `evidence`: `configured`, `packs`, `scope` (with `classes`), `checks` (`id`, `command`, `scopeApplied`, `files`, `status`, `exitCode`, `duration`, `keyLines`) `findings` (`file`, `line`, `checklist`, `severity`, `message`) and `budgets` (`id`, `files`, `gzipBytes`, `maxGzipKb`, `status`: `within`, `over` or `not-covered`; empty without budgets or on `--run <id>`);
 - `recommendations`: built from the evidence; empty when there is nothing to do.
 
 Exit code 1 on `FAIL` or `ERROR` (a failed or unstartable check, an error-severity finding, invalid input); 0 otherwise. `UNCONFIGURED` and `SKIP` are never `PASS`.
