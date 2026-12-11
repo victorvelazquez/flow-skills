@@ -186,6 +186,168 @@ test("--evidence is STALE when HEAD moves, even with the same files", () => {
   assert.deepEqual(run.json.evidence.reasons, ["head changed", "scope changed"]);
 });
 
+test("--evidence is FRESH for the branch once the checked working tree is committed, and names the new commit", () => {
+  const dir = repo();
+  git(dir, "switch", "-q", "-c", "feat/demo");
+  write(dir, "src/a.txt", "two\n");
+  write(dir, "src/new.txt", "new\n");
+  const checked = head(dir);
+  check(dir, "--auto");
+
+  git(dir, "add", ".");
+  git(dir, "commit", "-q", "-m", "feat: two");
+  const run = check(dir, "--evidence", "--since", "main");
+
+  assert.equal(run.json.status, "FRESH");
+  assert.deepEqual(run.json.evidence.reasons, []);
+  assert.equal(run.json.evidence.head, head(dir));
+  assert.equal(run.json.evidence.stored.head, checked);
+});
+
+test("--evidence stays FRESH for --since evidence across several commits of the checked tree", () => {
+  const dir = repo();
+  git(dir, "switch", "-q", "-c", "feat/demo");
+  write(dir, "src/a.txt", "two\n");
+  write(dir, "src/new.txt", "new\n");
+  check(dir, "--auto", "--since", "main");
+
+  git(dir, "commit", "-q", "-am", "feat: two");
+  git(dir, "add", ".");
+  git(dir, "commit", "-q", "-m", "feat: new");
+  const run = check(dir, "--evidence", "--since", "main");
+
+  assert.equal(run.json.status, "FRESH");
+  assert.equal(run.json.evidence.head, head(dir));
+});
+
+test("--evidence is STALE when the commit leaves part of the checked tree out", () => {
+  const dir = repo();
+  git(dir, "switch", "-q", "-c", "feat/demo");
+  write(dir, "src/a.txt", "two\n");
+  write(dir, "src/new.txt", "new\n");
+  check(dir, "--auto");
+
+  git(dir, "commit", "-q", "-m", "feat: two", "--", "src/a.txt");
+  const run = check(dir, "--evidence", "--since", "main");
+
+  assert.equal(run.json.status, "STALE");
+  assert.deepEqual(run.json.evidence.reasons, ["head changed", "scope changed"]);
+});
+
+test("--evidence is STALE when the commit changes a file mode the run did not check", () => {
+  const dir = repo();
+  write(dir, "run.sh", "echo hi\n");
+  git(dir, "add", "run.sh");
+  git(dir, "update-index", "--chmod=+x", "run.sh");
+  git(dir, "commit", "-q", "-m", "script");
+  git(dir, "switch", "-q", "-c", "feat/demo");
+  write(dir, "src/a.txt", "two\n");
+  check(dir, "--auto", "--since", "main");
+
+  git(dir, "update-index", "--chmod=-x", "run.sh");
+  git(dir, "commit", "-q", "-am", "feat: two");
+  const run = check(dir, "--evidence", "--since", "main");
+
+  assert.equal(run.json.status, "STALE");
+  assert.deepEqual(run.json.evidence.reasons, ["head changed"]);
+  assert.equal(run.json.evidence.head, null);
+});
+
+test("--evidence is STALE when a file added after the run is committed as executable", () => {
+  const dir = repo();
+  git(dir, "switch", "-q", "-c", "feat/demo");
+  write(dir, "src/new.sh", "echo hi\n");
+  check(dir, "--auto");
+
+  git(dir, "add", "src/new.sh");
+  git(dir, "update-index", "--chmod=+x", "src/new.sh");
+  git(dir, "commit", "-q", "-m", "feat: script");
+  const run = check(dir, "--evidence", "--since", "main");
+
+  assert.equal(run.json.status, "STALE");
+  assert.deepEqual(run.json.evidence.reasons, ["head changed", "scope changed"]);
+  assert.equal(run.json.evidence.head, null);
+});
+
+test("--evidence is STALE when the commit moves a submodule pointer the run did not check", () => {
+  const sub = repo();
+  const checkedPointer = head(sub);
+  write(sub, "src/a.txt", "later\n");
+  git(sub, "commit", "-q", "-am", "later");
+  const dir = repo();
+  git(dir, "-c", "protocol.file.allow=always", "submodule", "add", "-q", sub, "S");
+  git(dir, "-C", "S", "checkout", "-q", checkedPointer);
+  git(dir, "add", "-A");
+  git(dir, "commit", "-q", "-m", "sub");
+  git(dir, "switch", "-q", "-c", "feat/demo");
+  write(dir, "src/a.txt", "two\n");
+  check(dir, "--auto", "--since", "main");
+
+  git(dir, "-C", "S", "checkout", "-q", "main");
+  git(dir, "add", "-A");
+  git(dir, "commit", "-q", "-m", "feat: two");
+  const run = check(dir, "--evidence", "--since", "main");
+
+  assert.equal(run.json.status, "STALE");
+  assert.deepEqual(run.json.evidence.reasons, ["head changed"]);
+  assert.equal(run.json.evidence.head, null);
+});
+
+test("--evidence is STALE when the commit moves a submodule pointer that .gitmodules ignores", () => {
+  const sub = repo();
+  const checkedPointer = head(sub);
+  write(sub, "src/a.txt", "later\n");
+  git(sub, "commit", "-q", "-am", "later");
+  const dir = repo();
+  git(dir, "-c", "protocol.file.allow=always", "submodule", "add", "-q", sub, "S");
+  git(dir, "-C", "S", "checkout", "-q", checkedPointer);
+  git(dir, "config", "-f", ".gitmodules", "submodule.S.ignore", "all");
+  git(dir, "add", "-A");
+  git(dir, "commit", "-q", "-m", "sub");
+  git(dir, "switch", "-q", "-c", "feat/demo");
+  write(dir, "src/a.txt", "two\n");
+  check(dir, "--auto", "--since", "main");
+
+  git(dir, "-C", "S", "checkout", "-q", "main");
+  git(dir, "add", "-f", "S", "src/a.txt");
+  git(dir, "commit", "-q", "-m", "feat: two");
+  const run = check(dir, "--evidence", "--since", "main");
+
+  assert.equal(run.json.status, "STALE");
+  assert.deepEqual(run.json.evidence.reasons, ["head changed"]);
+  assert.equal(run.json.evidence.head, null);
+});
+
+test("--evidence is STALE when the branch had commits the working-tree run did not cover", () => {
+  const dir = repo();
+  git(dir, "switch", "-q", "-c", "feat/demo");
+  write(dir, "src/b.txt", "b\n");
+  git(dir, "add", ".");
+  git(dir, "commit", "-q", "-m", "feat: b");
+  write(dir, "src/a.txt", "two\n");
+  check(dir, "--auto");
+
+  git(dir, "commit", "-q", "-am", "feat: two");
+  const run = check(dir, "--evidence", "--since", "main");
+
+  assert.equal(run.json.status, "STALE");
+  assert.deepEqual(run.json.evidence.reasons, ["head changed", "scope changed"]);
+});
+
+test("--evidence is STALE when HEAD moves to a commit that does not descend from the checked one", () => {
+  const dir = repo();
+  git(dir, "switch", "-q", "-c", "feat/demo");
+  write(dir, "src/a.txt", "two\n");
+  git(dir, "commit", "-q", "-am", "feat: two");
+  check(dir, "--auto", "--since", "main");
+
+  git(dir, "commit", "-q", "--amend", "-m", "feat: two again");
+  const run = check(dir, "--evidence", "--since", "main");
+
+  assert.equal(run.json.status, "STALE");
+  assert.deepEqual(run.json.evidence.reasons, ["head changed"]);
+});
+
 test("--evidence is STALE when another scope is asked for", () => {
   const dir = repo();
   check(dir, "--auto");

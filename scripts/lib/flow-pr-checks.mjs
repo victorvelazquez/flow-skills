@@ -83,7 +83,9 @@ export function localChecks({ root, baseOid, headOid, rerun = false }) {
         `The checks evidence does not describe the commit to publish (${evidence.status}); run /flow-check --evidence to see why.`,
       );
   }
-  const record = evidence.evidence.stored;
+  // The evidence may come from before the commit of the same tree: the commit it
+  // describes is `evidence.head`, not the HEAD the run saw.
+  const record = { ...evidence.evidence.stored, head: evidence.evidence.head };
   if (record.head !== headOid)
     throw checksFailed("The checks evidence belongs to another commit; prepare again.");
   const failed = failedIds(record);

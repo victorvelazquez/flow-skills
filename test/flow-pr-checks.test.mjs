@@ -90,6 +90,21 @@ test("fresh passing evidence for the branch is reused without running the checks
   assert.equal(runs(counter), 1);
 });
 
+test("evidence of the branch is reused after committing the checked tree, without running the checks again", () => {
+  const counter = path.join(temp("fpc-n-"), "runs");
+  const repo = branchRepo([{ id: "lint", command: counted(counter) }]);
+  write(repo.dir, "src/b.txt", "changed\n");
+  flowCheck(repo.dir, "--auto", "--since", repo.base);
+
+  git(repo.dir, "commit", "-q", "-am", "feat: change b");
+  const local = localChecks({ root: repo.dir, baseOid: repo.base, headOid: repo.head() });
+
+  assert.equal(local.status, "PASS");
+  assert.equal(local.refreshed, false);
+  assert.equal(local.head, repo.head());
+  assert.equal(runs(counter), 1);
+});
+
 test("stale evidence is renewed by running the checks again, never rejected", () => {
   const counter = path.join(temp("fpc-n-"), "runs");
   const repo = branchRepo([{ id: "lint", command: counted(counter) }]);
