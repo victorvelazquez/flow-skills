@@ -96,6 +96,7 @@ function request(before) {
       commitStatus: false,
     },
     review: { status: "UNCOVERED", head: NEW, tree: sha, uncovered: [] },
+    criteria: { status: "UNCOVERED", reason: "no-roadmap", task: null, ficha: null, criteria: [] },
     rules: { head: NEW, regression: { status: "NOT_FIX", fix: false, tests: [], exception: null }, dependencies: { status: "UNCOVERED", added: [], lockfile: [], uncovered: [] }, docs: { status: "NOT_APPLICABLE", code: 0, docs: [] }, migration: { status: "NOT_BREAKING" }, adr: { status: "NO_SIGNAL", signals: [], adrs: [], uncovered: ["config", "dependency", "schema"] } },
     size: { status: "OK", head: NEW, total: 0, added: 0, deleted: 0, limits: { warn: 450, block: 600 }, excluded: [], uncovered: [], exception: null },
   };

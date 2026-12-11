@@ -584,10 +584,32 @@ function validateRules(value, headOid) {
     throw new ContractError("request.rules is invalid.");
 }
 
+const CRITERION_ID = /^[CS][1-9]\d{0,3}$/;
+
+function validateCriteria(value) {
+  exact(value, ["criteria", "ficha", "reason", "status", "task"], "request.criteria");
+  if (!Array.isArray(value.criteria)) throw new ContractError("request.criteria is invalid.");
+  for (const item of value.criteria) {
+    exact(item, ["id", "kind", "ref"], "request.criteria.criteria");
+    if (!CRITERION_ID.test(item.id) || !["test", "manual"].includes(item.kind)) throw new ContractError("request.criteria is invalid.");
+    text(item.ref, "request.criteria.criteria.ref");
+  }
+  for (const field of ["task", "ficha", "reason"]) if (value[field] !== null) text(value[field], `request.criteria.${field}`);
+  const covered = value.status === "COVERED";
+  if (
+    !["COVERED", "UNCOVERED"].includes(value.status) ||
+    covered !== (value.reason === null) ||
+    covered !== (value.criteria.length > 0) ||
+    (covered && (value.task === null || value.ficha === null)) ||
+    new Set(value.criteria.map((item) => item.id)).size !== value.criteria.length
+  )
+    throw new ContractError("request.criteria is invalid.");
+}
+
 export function validateRequest(value) {
   exact(
     value,
-    ["checks", "delivery", "expected", "pr", "review", "rules", "schema", "size"],
+    ["checks", "criteria", "delivery", "expected", "pr", "review", "rules", "schema", "size"],
     "request",
   );
   if (value.schema !== "flow-pr/request-v2")
@@ -651,6 +673,7 @@ export function validateRequest(value) {
   validateChecks(value.checks, value.expected.snapshot.headOid);
   validateReview(value.review, value.expected.snapshot.headOid);
   validateRules(value.rules, value.expected.snapshot.headOid);
+  validateCriteria(value.criteria);
   return value;
 }
 
@@ -663,10 +686,11 @@ function motive(value, label) {
 }
 
 export function validateIntent(value) {
-  // commitStatus, risk, riskException, sizeException, regressionException and
-  // dependencyReasons are optional so an intent written before they existed stays valid.
+  // commitStatus, criteriaEvidence, risk, riskException, sizeException, regressionException
+  // and dependencyReasons are optional so an intent written before they existed stays valid.
   const optional = [
     "commitStatus",
+    "criteriaEvidence",
     "dependencyReasons",
     "regressionException",
     "risk",
@@ -727,6 +751,20 @@ export function validateIntent(value) {
     }
     if (new Set(reasons.map((item) => item.name)).size !== reasons.length)
       throw new ContractError("intent.dependencyReasons repeats a dependency.");
+  }
+  // One piece of evidence per acceptance criterion: a test file or the manual step and its result.
+  if ("criteriaEvidence" in value && value.criteriaEvidence !== null) {
+    const evidence = value.criteriaEvidence;
+    if (!Array.isArray(evidence) || evidence.length === 0)
+      throw new ContractError("intent.criteriaEvidence must be null or a non-empty list.");
+    for (const item of evidence) {
+      exact(item, ["id", "kind", "ref"], "intent.criteriaEvidence");
+      if (!CRITERION_ID.test(item.id) || !["test", "manual"].includes(item.kind))
+        throw new ContractError("intent.criteriaEvidence needs a C# or S# id and kind test or manual.");
+      motive(item.ref, "intent.criteriaEvidence.ref");
+    }
+    if (new Set(evidence.map((item) => item.id)).size !== evidence.length)
+      throw new ContractError("intent.criteriaEvidence repeats a criterion.");
   }
   if (value.schema !== "flow-pr/intent-v2")
     throw new ContractError("intent must be flow-pr/intent-v2.");

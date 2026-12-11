@@ -88,6 +88,25 @@ test("a design task asks whether it needs an ADR and writes it from the template
   assert.match(s, /same diff/i);
 });
 
+test("a task without criteria gets C1, C2... proposed from its row, confirmed by the person and saved in its ficha under ## Criterios", () => {
+  const s = SKILL();
+  assert.match(s, /## Acceptance criteria/);
+  assert.match(s, /`C1`, `C2`/);
+  for (const field of ["`Entrega`", "`Resultado visible`", "`Notas`"]) assert.ok(s.includes(field), field);
+  assert.match(s, /`## Criterios`/);
+  assert.match(s, /odd\/tasks\/<ID>\.md/);
+  for (const option of ["accept_criteria", "adjust_criteria", "skip_criteria"]) assert.ok(s.includes(option), option);
+});
+
+test("## Specs with S# count as criteria; the question is asked once per task, never for a Completada row, never retroactively", () => {
+  const s = SKILL();
+  assert.match(s, /`## Specs` with `S#`/);
+  assert.match(s, /once per task/i);
+  assert.match(s, /never .*`Completada` row/i);
+  assert.match(s, /`criteriaEvidence`/);
+  assert.match(s, /`criteria-unverified`/);
+});
+
 test("the task stays in the principal conversation, but the harness's read-only verification and exploration are not suppressed; no agent is named", () => {
   for (const t of [SKILL(), PROMPT()]) {
     assert.doesNotMatch(t, /Do not delegate|No delegation/);
