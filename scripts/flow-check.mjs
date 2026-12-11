@@ -30,7 +30,18 @@ import { parseArgs } from "./lib/helpers.mjs";
 import { terminateProcessTree } from "./lib/process-control.mjs";
 import { classifyFiles, detectPacks, loadPacks, proposeChecks, scanAddedLines } from "./lib/flow-check-packs.mjs";
 import { legacyProposal } from "./lib/flow-check-legacy.mjs";
-import { addedLines, currentHead, evidencePathFor, getScope, moveToRoot, scopeKey, treeFingerprint } from "./lib/git-scope.mjs";
+import {
+  addedLines,
+  currentHead,
+  evidencePathFor,
+  getScope,
+  isAncestor,
+  modeChanged,
+  moveToRoot,
+  scopeKey,
+  treeFingerprint,
+  workingTreeClean,
+} from "./lib/git-scope.mjs";
 
 const SCHEMA = "flow-check/v1";
 const CONFIG_SCHEMA = "flow-check-config/v1";
@@ -268,7 +279,33 @@ function readEvidence(file) {
   return record;
 }
 
-/** FRESH when the stored run matches HEAD, the working tree and the scope asked for; STALE says why not. */
+const sameScope = (a, b) => a.mode === b.mode && a.base === b.base && a.path === b.path;
+
+/**
+ * True when HEAD is a commit of exactly the tree the stored run checked: the
+ * commits descend from the checked HEAD, the working tree is clean (so HEAD holds
+ * every checked file), no file changed its mode or was added as other than a
+ * plain file since the checked HEAD (the fingerprint does not see modes) and the asked scope names the same files. A working-tree
+ * run covers a --since scope only when its merge base is the checked HEAD, that
+ * is, the branch had no commits the run did not see.
+ */
+function committedCheckedTree(record, wanted, tree) {
+  if (!record.head || record.tree !== tree || !isAncestor(record.head, "HEAD") || !workingTreeClean()) return false;
+  if (modeChanged(record.head, "HEAD")) return false;
+  if (sameScope(record.scope, wanted)) return true;
+  return (
+    record.scope.mode === "working-tree" &&
+    wanted.mode === "since" &&
+    wanted.base === record.head &&
+    wanted.path === record.scope.path
+  );
+}
+
+/**
+ * FRESH when the stored run matches HEAD, the working tree and the scope asked
+ * for, or when HEAD only commits the tree it checked; STALE says why not.
+ * `evidence.head` is the commit the evidence describes when FRESH.
+ */
 function evidenceMode(flags) {
   const file = evidencePathFor("check-evidence.json");
   const record = readEvidence(file);
@@ -280,14 +317,16 @@ function evidenceMode(flags) {
     return;
   }
   const wanted = scopeKey(getScope(flags));
+  const head = currentHead();
+  const tree = treeFingerprint();
   const reasons = [];
-  if (record.head !== currentHead()) reasons.push("head changed");
-  if (record.tree !== treeFingerprint()) reasons.push("tree changed");
-  if (record.scope.mode !== wanted.mode || record.scope.base !== wanted.base || record.scope.path !== wanted.path) {
-    reasons.push("scope changed");
+  if (record.head === head || !committedCheckedTree(record, wanted, tree)) {
+    if (record.head !== head) reasons.push("head changed");
+    if (record.tree !== tree) reasons.push("tree changed");
+    if (!sameScope(record.scope, wanted)) reasons.push("scope changed");
   }
   emit("evidence", reasons.length ? "STALE" : "FRESH", {
-    evidence: { file, stored: record, reasons },
+    evidence: { file, head: reasons.length ? null : head, stored: record, reasons },
     recommendations: reasons.length ? [`The stored evidence is stale (${reasons.join(", ")}): run /flow-check --auto again.`] : [],
   });
 }

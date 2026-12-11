@@ -177,6 +177,33 @@ export function treeFingerprint() {
 
 export const currentHead = () => git(["rev-parse", "--verify", "-q", "HEAD"], { allowFail: true })?.trim() || null;
 
+/** True when `ancestor` is `descendant` or one of its ancestors. */
+export const isAncestor = (ancestor, descendant) =>
+  git(["merge-base", "--is-ancestor", ancestor, descendant], { allowFail: true }) !== null;
+
+/**
+ * True when `to` holds a mode the byte fingerprint cannot vouch for: a kept file
+ * whose mode changed (exec bit, file or link), an added file that is not a plain
+ * 100644 file, any submodule entry (the fingerprint does not see its commit),
+ * or git cannot tell. Deletions are left to the fingerprint.
+ */
+export function modeChanged(from, to) {
+  // --ignore-submodules=none: a repo or user setting must not hide a moved submodule.
+  const raw = git(["diff", "--raw", "--no-renames", "--ignore-submodules=none", from, to], { allowFail: true });
+  if (raw === null) return true;
+  return raw.split("\n").some((line) => {
+    if (!line.startsWith(":")) return false;
+    const [src, dst] = line.slice(1).split(" ");
+    if (src === "160000" || dst === "160000") return true;
+    if (dst === "000000") return false;
+    return src === "000000" ? dst !== "100644" : src !== dst;
+  });
+}
+
+/** True when nothing is staged, modified or untracked (ignored files do not count). */
+export const workingTreeClean = () =>
+  git(["status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"], { allowFail: true }) === "";
+
 export const scopeKey = (scope) => ({ mode: scope.mode, base: scope.base, since: scope.since, path: scope.path });
 
 /**
