@@ -79,6 +79,7 @@ const GATES = {
   "size-config-invalid": "/flow-pr",
   "regression-test-missing": "/flow-pr",
   "dependency-unjustified": "/flow-pr",
+  "criteria-unverified": "/flow-pr",
   "checks-failed": "/flow-pr",
   "review-missing": "/flow-pr",
 };
@@ -103,7 +104,7 @@ test("a blocked gate stops the chain at the first one and the answer names its c
 test("the chain never skips a gate: it never fills an exception, a reason or a risk change on the person's behalf", () => {
   const s = SKILL();
   assert.match(s, /never skip a gate/i);
-  for (const field of ["sizeException", "regressionException", "dependencyReasons", "riskException", "smellIgnores"]) {
+  for (const field of ["sizeException", "regressionException", "dependencyReasons", "criteriaEvidence", "riskException", "smellIgnores"]) {
     assert.ok(s.includes(`\`${field}\``), field);
   }
   assert.match(s, /only through `\/flow-commit` or `\/flow-pr` itself/i);

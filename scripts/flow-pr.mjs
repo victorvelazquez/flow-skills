@@ -26,6 +26,7 @@ import { localChecks, withEvidence, withoutEvidence } from "./lib/flow-pr-checks
 import { sizeGate, withoutSize, withSize } from "./lib/diff-size.mjs";
 import { reviewGate, withoutReview, withReview } from "./lib/flow-pr-review.mjs";
 import { rulesGate, withoutRules, withRules } from "./lib/flow-pr-diff-rules.mjs";
+import { criteriaGate, withCriteria, withoutCriteria } from "./lib/flow-pr-criteria.mjs";
 import { inspect } from "./lib/flow-pr-inspection.mjs";
 import { resolveTempRoot } from "./lib/flow-pr-temp.mjs";
 
@@ -354,6 +355,7 @@ function intentTemplate(snapshot) {
     riskException: null,
     sizeException: null,
     regressionException: null,
+    criteriaEvidence: null,
     dependencyReasons: null,
     labels: { add: [], remove: [] },
     updateExisting: ["title", "body", "draft", "labels"],
@@ -471,6 +473,7 @@ function approvalSummary(request) {
       migration: request.rules.migration,
       adr: request.rules.adr,
     },
+    criteria: request.criteria,
     localChecks: {
       status: request.checks.status,
       reason: request.checks.reason,
@@ -554,7 +557,7 @@ function finalize(handle, verbose) {
     // real one. Removing one marker can splice another one together, so strip
     // until nothing changes; every pass only removes text, so it ends.
     let clean = intent.body;
-    const strip = (text) => withoutRules(withoutSize(withoutReview(withoutEvidence(text))));
+    const strip = (text) => withoutCriteria(withoutRules(withoutSize(withoutReview(withoutEvidence(text)))));
     for (let next = strip(clean); next !== clean; next = strip(clean)) clean = next;
     // The diff rules read only git and the packs: cheap, before anything runs.
     substep = "rules";
@@ -566,6 +569,16 @@ function finalize(handle, verbose) {
       body: clean,
       regressionException: intent.regressionException ?? null,
       dependencyReasons: intent.dependencyReasons ?? null,
+    });
+    // The criteria read only the roadmap and the ficha of the commits: cheap too.
+    substep = "criteria";
+    const criteria = criteriaGate({
+      root: snapshot.root,
+      baseOid: snapshot.base.oid,
+      headOid: snapshot.headOid,
+      title: intent.title,
+      branch: snapshot.branch,
+      criteriaEvidence: intent.criteriaEvidence ?? null,
     });
     substep = "local-checks";
     const local = localChecks({
@@ -582,7 +595,7 @@ function finalize(handle, verbose) {
       risk: intent.risk ?? null,
       riskException: intent.riskException ?? null,
     });
-    const body = withReview(withRules(withSize(withEvidence(clean, local), size), rules), review);
+    const body = withCriteria(withReview(withRules(withSize(withEvidence(clean, local), size), rules), review), criteria);
     // Only the script sets the size-exception label: it adds it for an
     // exception and removes it from an existing PR once there is none.
     const exception = size.status === "EXCEPTION";
@@ -631,6 +644,7 @@ function finalize(handle, verbose) {
       checks: { ...local, commitStatus: intent.commitStatus === true },
       review,
       rules,
+      criteria,
     });
     const changes = changedFields(snapshot.pr.exact, { ...intent, body, labels });
     const missing = changes.filter(
@@ -813,6 +827,11 @@ try {
       message:
         "Fix the failing checks, commit, and run /flow-pr again; nothing was pushed or published.",
     },
+    "criteria-unverified": {
+      code: "verify-criteria",
+      message:
+        "Prove each acceptance criterion of the task's ficha with a test file or the manual step and its result in intent.criteriaEvidence; nothing was pushed or published.",
+    },
     "regression-test-missing": {
       code: "add-regression-test",
       message:
@@ -906,6 +925,7 @@ try {
       "intent-unsafe",
       "update-not-authorized",
       "rules-unreadable",
+      "criteria-unreadable",
     ]);
     if (knownCodes.has(cause?.code)) output.error.code = cause.code;
     else if (

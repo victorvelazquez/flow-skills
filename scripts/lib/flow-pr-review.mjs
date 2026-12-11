@@ -144,7 +144,7 @@ export function withoutReview(body) {
   return kept.split(END).join("");
 }
 
-/** The PR body with exactly one review section, last, replacing a previous one. */
+/** The PR body with exactly one review section, last (only ## Criterios follows it), replacing a previous one. */
 export function withReview(body, review) {
   const trimmed = withoutReview(body).replace(/\s+$/, "");
   return `${trimmed ? `${trimmed}\n\n` : ""}${section(review)}`;
