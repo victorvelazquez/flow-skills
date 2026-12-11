@@ -298,21 +298,27 @@ test("--evidence is STALE when the commit moves a submodule pointer that .gitmod
   const checkedPointer = head(sub);
   write(sub, "src/a.txt", "later\n");
   git(sub, "commit", "-q", "-am", "later");
+  const bumpedPointer = head(sub);
   const dir = repo();
   git(dir, "-c", "protocol.file.allow=always", "submodule", "add", "-q", sub, "S");
   git(dir, "-C", "S", "checkout", "-q", checkedPointer);
   git(dir, "config", "-f", ".gitmodules", "submodule.S.ignore", "all");
-  git(dir, "add", "-A");
+  // Since git 2.52, `git add` skips ignore=all submodules: pin the pointers with
+  // update-index so every git version records the same commits.
+  git(dir, "update-index", "--cacheinfo", `160000,${checkedPointer},S`);
+  git(dir, "add", ".gitmodules");
   git(dir, "commit", "-q", "-m", "sub");
   git(dir, "switch", "-q", "-c", "feat/demo");
   write(dir, "src/a.txt", "two\n");
   check(dir, "--auto", "--since", "main");
 
-  git(dir, "-C", "S", "checkout", "-q", "main");
-  git(dir, "add", "-f", "S", "src/a.txt");
+  git(dir, "-C", "S", "checkout", "-q", bumpedPointer);
+  git(dir, "update-index", "--cacheinfo", `160000,${bumpedPointer},S`);
+  git(dir, "add", "src/a.txt");
   git(dir, "commit", "-q", "-m", "feat: two");
   const run = check(dir, "--evidence", "--since", "main");
 
+  assert.notEqual(git(dir, "rev-parse", "main:S").trim(), git(dir, "rev-parse", "HEAD:S").trim());
   assert.equal(run.json.status, "STALE");
   assert.deepEqual(run.json.evidence.reasons, ["head changed"]);
   assert.equal(run.json.evidence.head, null);
