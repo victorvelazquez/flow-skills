@@ -4,7 +4,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { classifyFiles, loadPacks, scanAddedLines, validatePack } from "../scripts/lib/flow-check-packs.mjs";
+import { classifyFiles, loadPacks, scanAddedLines, scanRemovedLines, validatePack } from "../scripts/lib/flow-check-packs.mjs";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const packsDir = path.join(root, "packs");
@@ -20,9 +20,10 @@ test("every pack is valid data and each pattern detects its example and ignores 
     for (const pattern of pack.patterns) {
       assert.match(pattern.checklist, /^\d+\.\d+$/, `${pack.id}/${pattern.id} checklist`);
       const file = pattern.examples.file ?? "x.js";
-      const detected = scanAddedLines([pack], { [file]: [[1, pattern.examples.detect]] });
+      const scan = pattern.lines === "removed" ? scanRemovedLines : scanAddedLines;
+      const detected = scan([pack], { [file]: [[1, pattern.examples.detect]] });
       assert.ok(detected.some((finding) => finding.pattern === pattern.id), `${pack.id}/${pattern.id} misses its detect example`);
-      const ignored = scanAddedLines([pack], { [file]: [[1, pattern.examples.ignore]] });
+      const ignored = scan([pack], { [file]: [[1, pattern.examples.ignore]] });
       assert.equal(ignored.some((finding) => finding.pattern === pattern.id), false, `${pack.id}/${pattern.id} flags its ignore example`);
     }
     for (const pattern of pack.review?.patterns ?? []) {
@@ -104,6 +105,61 @@ test("realistic Prisma, MySQL and SQL Server migration lines are flagged and saf
     [10, "migration-type-change"],
     [11, "migration-type-change"],
   ]);
+});
+
+// FS30b: lines a branch removes or changes in the files the pack declares as contracts.
+const CONTRACT_RULES = [
+  ["contract-schema-field", "packages/schemas/src/user.ts", "  email: z.string().email(),"],
+  ["contract-schema-field", "apps/api/src/users/user.schema.ts", "  \"name\"?: z.string(),"],
+  ["contract-route", "apps/api/src/users/users.controller.ts", "  @Get(\":id\")"],
+  ["contract-route", "apps/api/src/users/users.controller.ts", "@Controller(\"users\")"],
+  ["contract-export", "packages/schemas/src/index.ts", "export * from \"./user\";"],
+  ["contract-export", "packages/ui/index.ts", "export { Button } from \"./button\";"],
+  ["contract-package-exports", "packages/schemas/package.json", "    \"./user\": \"./dist/user.js\","],
+  ["contract-package-exports", "package.json", "  \"exports\": {"],
+  ["contract-openapi", "docs/openapi.yaml", "  /users/{id}:"],
+  ["contract-openapi", "apps/api/swagger.json", "        \"required\": [\"email\"],"],
+];
+
+test("the node pack flags each removed or changed contract line as a warning", () => {
+  for (const [id, file, text] of CONTRACT_RULES) {
+    const findings = scanRemovedLines([nodePack()], { [file]: [[7, text]] });
+    assert.deepEqual(
+      findings.map(({ pattern, severity, file: at, line }) => ({ pattern, severity, file: at, line })),
+      [{ pattern: id, severity: "warning", file, line: 7 }],
+      `${id} in ${file}`,
+    );
+  }
+});
+
+test("added contract lines, removed lines outside the contracts and unrelated removed lines are not flagged", () => {
+  for (const [, file, text] of CONTRACT_RULES) assert.deepEqual(scanAddedLines([nodePack()], { [file]: [[1, text]] }), [], file);
+  const outside = CONTRACT_RULES.map(([, , text], index) => [index + 1, text]);
+  assert.deepEqual(scanRemovedLines([nodePack()], { "apps/web/src/form.ts": outside, "src/users.service.ts": outside }), []);
+  assert.deepEqual(
+    scanRemovedLines([nodePack()], {
+      "packages/schemas/src/user.ts": [[1, "// the user schema"], [2, "const max = 3;"]],
+      "apps/api/src/users/users.controller.ts": [[1, "  constructor(private readonly users: UsersService) {}"]],
+      "packages/schemas/package.json": [[1, "  \"version\": \"1.2.0\","]],
+      "apps/api/package.json": [[1, "    \"zod\": \"^3.0.0\","]],
+    }),
+    [],
+  );
+  assert.deepEqual(scanRemovedLines([nodePack()], { [migrationFile]: MIGRATION_RULES.map(([, text], index) => [index + 1, text]) }), []);
+});
+
+test("a pattern reads added or removed lines and may narrow its files with paths", () => {
+  const node = nodePack();
+  const [first] = node.patterns;
+  assert.notDeepEqual(validatePack({ ...node, patterns: [{ ...first, lines: "changed" }] }), []);
+  assert.notDeepEqual(validatePack({ ...node, patterns: [{ ...first, paths: "*.sql" }] }), []);
+  assert.deepEqual(validatePack({ ...node, patterns: [{ ...first, lines: "removed", paths: ["*.sql"] }] }), []);
+  const migrationDrop = node.patterns.find((pattern) => pattern.id === "migration-drop");
+  const pack = { ...node, patterns: [{ ...migrationDrop, lines: "removed", paths: ["**/prisma/**"] }] };
+  const drop = [[1, migrationDrop.examples.detect]];
+  assert.deepEqual(scanAddedLines([pack], { [migrationFile]: drop }), []);
+  assert.equal(scanRemovedLines([pack], { [migrationFile]: drop }).length, 1);
+  assert.deepEqual(scanRemovedLines([pack], { "migrations/1/up.sql": drop }), []);
 });
 
 test("a pattern class must be a known file class and its examples may name their file", () => {

@@ -28,7 +28,7 @@ import process from "node:process";
 
 import { parseArgs } from "./lib/helpers.mjs";
 import { terminateProcessTree } from "./lib/process-control.mjs";
-import { classifyFiles, detectPacks, loadPacks, proposeChecks, scanAddedLines } from "./lib/flow-check-packs.mjs";
+import { classifyFiles, detectPacks, loadPacks, proposeChecks, scanAddedLines, scanRemovedLines } from "./lib/flow-check-packs.mjs";
 import { legacyProposal } from "./lib/flow-check-legacy.mjs";
 import {
   addedLines,
@@ -38,6 +38,7 @@ import {
   isAncestor,
   modeChanged,
   moveToRoot,
+  removedLines,
   scopeKey,
   treeFingerprint,
   workingTreeClean,
@@ -346,7 +347,7 @@ async function runChecks(mode, flags, only) {
   const packs = detectPacks(loadPacks(), process.cwd());
   const results = [];
   for (const check of checks) results.push(await runCheck(check, scope));
-  const findings = only ? [] : scanAddedLines(packs, addedLines(scope));
+  const findings = only ? [] : [...scanAddedLines(packs, addedLines(scope)), ...scanRemovedLines(packs, removedLines(scope))];
   const status = overallStatus(results, findings, configured);
   const evidence = { configured, packs: packs.map((pack) => pack.id), scope: scopeEvidence(scope, packs), checks: results, findings };
   const recommendations = recommend(results, findings, configured);

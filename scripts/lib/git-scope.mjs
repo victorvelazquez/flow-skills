@@ -121,29 +121,52 @@ export function addedLines(scope) {
   for (const file of scope.files) if (!tracked.includes(file)) whole(file);
   if (tracked.length === 0) return result;
 
-  // One diff per file: the file name comes from the scope, never parsed back from a
-  // diff header, where git appends a tab or quotes names with spaces or escapes.
   for (const file of tracked) {
-    // With the old name too, git pairs a rename and shows only what really changed.
-    const old = scope.renamedFrom.get(file);
-    const paths = old ? [old, file] : [file];
-    const diff = git(["diff", "-U0", "-M", "--no-color", "--no-ext-diff", scope.base, "--", ...paths]);
-    const added = [];
-    let inHunk = false;
-    let next = 0;
-    for (const line of diff.split("\n")) {
-      if (line.startsWith("@@")) {
-        const match = /\+(\d+)/.exec(line);
-        next = match ? Number(match[1]) : 0;
-        inHunk = true;
-      } else if (inHunk && line.startsWith("+")) {
-        added.push([next, line.slice(1).replace(/\r$/, "")]);
-        next += 1;
-      }
-    }
+    const added = diffLines(scope, file, "+");
     if (added.length) result[file] = added;
   }
   return result;
+}
+
+/**
+ * Removed lines per file, numbered in the base: only tracked files with a base
+ * have any; an untracked file or a scope without a base removes nothing.
+ */
+export function removedLines(scope) {
+  const result = {};
+  if (!scope.base) return result;
+  for (const file of scope.files) {
+    if (scope.untracked.has(file)) continue;
+    const removed = diffLines(scope, file, "-");
+    if (removed.length) result[file] = removed;
+  }
+  return result;
+}
+
+// The lines of one side (`+` added, numbered in the tree; `-` removed, numbered in
+// the base) of one file's diff against the base. One diff per file: the file name
+// comes from the scope, never parsed back from a diff header, where git appends a
+// tab or quotes names with spaces or escapes.
+function diffLines(scope, file, side) {
+  // With the old name too, git pairs a rename and shows only what really changed.
+  const old = scope.renamedFrom.get(file);
+  const paths = old ? [old, file] : [file];
+  const diff = git(["diff", "-U0", "-M", "--no-color", "--no-ext-diff", scope.base, "--", ...paths]);
+  const start = side === "+" ? /\+(\d+)/ : /-(\d+)/;
+  const lines = [];
+  let inHunk = false;
+  let next = 0;
+  for (const line of diff.split("\n")) {
+    if (line.startsWith("@@")) {
+      const match = start.exec(line);
+      next = match ? Number(match[1]) : 0;
+      inHunk = true;
+    } else if (inHunk && line.startsWith(side)) {
+      lines.push([next, line.slice(1).replace(/\r$/, "")]);
+      next += 1;
+    }
+  }
+  return lines;
 }
 
 /** An evidence file, per worktree, inside git's own directory: never part of the working tree. */

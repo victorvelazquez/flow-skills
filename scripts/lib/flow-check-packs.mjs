@@ -2,8 +2,8 @@
  * flow-check-packs.mjs — the single engine that reads knowledge packs.
  *
  * A pack (`packs/<id>.json`, schema `flow-check-pack/v1`) is data only: how to
- * recognise an ecosystem, which files are manifests, lockfiles, migrations or
- * generated, which check commands to propose, and which line patterns to flag;
+ * recognise an ecosystem, which files are manifests, lockfiles, migrations,
+ * contracts or generated, which check commands to propose, and which line patterns to flag;
  * an optional `review` section feeds the review prefilter.
  * Nothing here knows any ecosystem by name; every decision comes from the data.
  */
@@ -13,11 +13,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const PACK_SCHEMA = "flow-check-pack/v1";
-export const FILE_CLASSES = ["manifests", "lockfiles", "migrations", "generated"];
+export const FILE_CLASSES = ["manifests", "lockfiles", "migrations", "contracts", "generated"];
 export const REVIEW_CLASSES = ["docs", "tests", "data"];
 export const DEFAULT_PACKS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "packs");
 
 const SEVERITIES = new Set(["error", "warning"]);
+const LINE_SIDES = ["added", "removed"];
 const isStringArray = (value) => Array.isArray(value) && value.every((item) => typeof item === "string");
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 
@@ -67,6 +68,8 @@ function patternErrors(pattern, where) {
   if (pattern.class !== undefined && !FILE_CLASSES.includes(pattern.class)) {
     errors.push(`${where}.class must be one of ${FILE_CLASSES.join(", ")}`);
   }
+  if (pattern.lines !== undefined && !LINE_SIDES.includes(pattern.lines)) errors.push(`${where}.lines must be added or removed`);
+  if (pattern.paths !== undefined && !isStringArray(pattern.paths)) errors.push(`${where}.paths must be a list of globs`);
   return errors;
 }
 
@@ -289,18 +292,22 @@ export function classifyFiles(packs, files) {
 }
 
 /**
- * Applies the pack patterns to added lines (`{ file: [[line, text], ...] }`),
+ * Applies the pack patterns of one side (`added`, the default of a pattern, or
+ * `removed`) to the lines of that side (`{ file: [[line, text], ...] }`),
  * skipping generated files, files outside each pattern's extensions and, for a
- * pattern with a `class`, files outside that class of its own pack.
+ * pattern with a `class` or `paths`, files outside that class of its own pack
+ * or outside those paths.
  */
-export function scanAddedLines(packs, linesByFile) {
+function scanLines(packs, linesByFile, side) {
   const findings = [];
   for (const [file, lines] of Object.entries(linesByFile)) {
     if (packs.some((pack) => matchesAny(pack.files.generated, file))) continue;
     for (const pack of packs) {
       for (const pattern of pack.patterns) {
+        if ((pattern.lines ?? "added") !== side) continue;
         if (!pattern.extensions.some((extension) => file.endsWith(extension))) continue;
         if (pattern.class && !matchesAny(pack.files[pattern.class], file)) continue;
+        if (pattern.paths && !matchesAny(pattern.paths, file)) continue;
         const regex = new RegExp(pattern.regex, pattern.flags || "");
         for (const [line, text] of lines) {
           if (!regex.test(text)) continue;
@@ -319,3 +326,7 @@ export function scanAddedLines(packs, linesByFile) {
   }
   return findings;
 }
+
+export const scanAddedLines = (packs, linesByFile) => scanLines(packs, linesByFile, "added");
+// A removed or changed line of a contract breaks whoever consumes it; an added one does not.
+export const scanRemovedLines = (packs, linesByFile) => scanLines(packs, linesByFile, "removed");
