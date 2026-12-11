@@ -335,7 +335,7 @@ GET /api/v1/me   → 200 { data: { user, tenant, permissions }, meta }
 | `200 OK`                    | GET, PATCH, PUT exitosos                           |
 | `201 Created`               | POST exitoso que crea un recurso                   |
 | `204 No Content`            | DELETE exitoso — sin body                          |
-| `400 Bad Request`           | Request malformado antes de validar (`SYS_005`)    |
+| `400 Bad Request`           | Request malformado u `Origin` no permitido (`SYS_005`) |
 | `401 Unauthorized`          | Sin sesión o sesión vencida (`AUTH_001`)           |
 | `403 Forbidden`             | Sesión válida pero sin permiso (`AUTHZ_*`)         |
 | `404 Not Found`             | Recurso no encontrado (`RESOURCE_001`)             |

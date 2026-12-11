@@ -41,6 +41,11 @@
 27. [Database Seeding](#27--database-seeding-base)
 28. [Optimistic Locking con Prisma](#28--optimistic-locking-tier-2)
 29. [Bull Board: Monitoreo de Queues](#29--bull-board-monitoreo-de-queues-tier-2)
+30. [Consultas N+1](#30--consultas-n1-base)
+31. [Restricciones en la base](#31--restricciones-en-la-base-base)
+32. [Idempotencia](#32--idempotencia-tier-2)
+33. [CSRF](#33--csrf-base)
+34. [Diseño de módulos y servicios](#34--diseño-de-módulos-y-servicios-base)
 
 ---
 
@@ -735,6 +740,7 @@ export const ErrorCodes = {
   // Sistema (§2)
   SYS_001: 'SYS_001', // Internal server error
   SYS_004: 'SYS_004', // Too many requests
+  SYS_005: 'SYS_005', // Bad request — JSON inválido u origen no permitido (§33)
   // Negocio: {DOMINIO}_{NNN} propios del proyecto (§7)
 } as const;
 
@@ -1046,6 +1052,7 @@ export class PermissionsGuard implements CanActivate {
 ```typescript
 // app.module.ts — el orden importa: cada guard usa lo que dejó el anterior
 providers: [
+  { provide: APP_GUARD, useClass: OriginGuard }, // 0. origen en métodos que cambian estado (§33, SYS_005)
   { provide: APP_GUARD, useClass: SessionGuard }, // 1. sesión de la librería (AUTH_001)
   { provide: APP_GUARD, useClass: TenantGuard }, // 2. tenant activo y rol (§18, AUTHZ_002)
   { provide: APP_GUARD, useClass: PermissionsGuard }, // 3. @RequirePermission (AUTHZ_001)
@@ -3974,5 +3981,254 @@ pnpm add @fastify/basic-auth
 >
 > 📌 **En K8s**: Si la ruta `/admin/queues` no debe ser pública, configurar el Ingress para que solo sea accesible internamente (sin exposición al Ingress público). Ver `infra-stack.md §6` para configuración de Ingress.
 
+---
+
+## §30 — Consultas N+1 [Base]
+
+**Problema:** un listado hace una consulta para la lista y otra por cada fila para traer su relación.
+Con 10 filas anda; con 1.000 la pantalla tarda segundos y la base se satura.
+
+**Por defecto:** la relación se pide en la misma llamada (`include` o `select` anidado), o se juntan los
+IDs y se trae todo con un solo `findMany` con `in`. Nunca un `await` de Prisma dentro de un `for` o un `map`.
+
+```typescript
+// ❌ una consulta por orden
+const orders = await this.prisma.order.findMany({ where: { tenantId } });
+for (const order of orders) {
+  order.items = await this.prisma.orderItem.findMany({ where: { orderId: order.id } });
+}
+
+// ✅ la cantidad de consultas no depende de la cantidad de órdenes
+const orders = await this.prisma.order.findMany({ where: { tenantId }, include: { items: true } });
+
+// ✅ relación que no se puede incluir: juntar los IDs y pedir una vez
+const customers = await this.prisma.customer.findMany({
+  where: { tenantId, id: { in: [...new Set(orders.map((o) => o.customerId))] } },
+});
+```
+
+**Desvío permitido:** una consulta cruda (`$queryRaw` con plantilla, nunca `$queryRawUnsafe`) cuando el
+`include` trae columnas o filas de más; el repositorio deja un comentario que dice por qué.
+
+**Control:** una prueba de integración cuenta las consultas con el evento `query` de Prisma
+(`log: [{ emit: 'event', level: 'query' }]` en el cliente de pruebas) y comprueba que el número es el mismo
+con 1 fila que con 20:
+
+```typescript
+it('lists orders with the same number of queries for 1 and 20 orders', async () => {
+  let queries = 0;
+  prisma.$on('query', () => { queries += 1; });
+  // un tenant por medición: cada una ve solo sus propias órdenes
+  const countQueries = async (tenantId: string, orders: number) => {
+    await seedOrders(tenantId, orders);
+    queries = 0;
+    await service.listOrders(tenantId);
+    return queries;
+  };
+  expect(await countQueries('tenant-20', 20)).toBe(await countQueries('tenant-1', 1));
+});
+```
+
+---
+
+## §31 — Restricciones en la base [Base]
+
+**Problema:** la validación del servicio no alcanza. Dos requests concurrentes pasan el mismo `findFirst`
+y ambos insertan; un script o un job que no pasa por el servicio deja datos inválidos.
+
+**Por defecto:** toda regla de integridad que la base puede expresar vive en la base:
+
+- **Únicos** con `@unique` o `@@unique`, siempre con `tenantId` adelante en multi-tenant (`@@unique([tenantId, slug])`).
+- **Claves foráneas** con `onDelete` explícito; `Restrict` salvo que el hijo no tenga sentido sin el padre (`Cascade`).
+- **`NOT NULL`** en todo campo obligatorio: un campo opcional en el schema es una decisión, no el valor por defecto.
+- **`CHECK`** (montos positivos, rangos, estados válidos) en el SQL de la migración: Prisma no los declara en el schema.
+
+El servicio no hace «consultar y después insertar»: inserta y traduce el error de la base al catálogo.
+
+```typescript
+// src/common/utils/prisma-errors.ts
+import { HttpStatus } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { DomainException } from '@/common/exceptions/domain.exception';
+import { ErrorCodes } from '@/common/constants/error-codes';
+
+export function mapPrismaError(error: unknown): never {
+  if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+    throw new DomainException(ErrorCodes.RESOURCE_002, 'Resource already exists', HttpStatus.CONFLICT);
+  }
+  throw error;
+}
+
+// Al borrar con onDelete: Restrict, P2003 significa que hay hijos: el recurso está en uso.
+// Al crear o actualizar, P2003 significa que el padre no existe: eso es RESOURCE_001, no RESOURCE_003.
+export function mapPrismaDeleteError(error: unknown): never {
+  if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2003') {
+    throw new DomainException(ErrorCodes.RESOURCE_003, 'Resource in use', HttpStatus.CONFLICT);
+  }
+  throw error;
+}
+
+// uso: await this.prisma.product.create({ data }).catch(mapPrismaError);
+//      await this.prisma.category.delete({ where }).catch(mapPrismaDeleteError);
+```
+
+```sql
+-- prisma/migrations/<fecha>_product_price_check/migration.sql (agregado a mano)
+ALTER TABLE "Product" ADD CONSTRAINT "Product_price_positive" CHECK ("price" > 0);
+```
+
+**Desvío permitido:** con soft delete (`deletedAt`), el único va como índice parcial
+(`CREATE UNIQUE INDEX ... WHERE "deletedAt" IS NULL`) en el SQL de la migración, porque `@@unique` también
+bloquearía reusar el valor de una fila borrada. Como el índice no está en el schema, se revisa cada migración
+que genere `prisma migrate dev` después: si trae un `DROP INDEX` de ese índice, se saca a mano.
+
+**Control:** pruebas de integración contra una base real (ver `testing-strategy.md`) que insertan el
+duplicado y esperan `409` con `RESOURCE_002` sin que cambie la cantidad de filas; CI aplica las
+migraciones sobre una base limpia, así un `CHECK` escrito a mano se prueba igual que el resto.
+
+---
+
+## §32 — Idempotencia [Tier 2]
+
+**Problema:** la red corta la respuesta, el cliente reintenta y el pedido se crea dos veces, o el cobro
+se hace dos veces. Lo mismo pasa con un job que BullMQ vuelve a correr después de una falla.
+
+**Por defecto:** toda operación que crea algo que no debe duplicarse (pedidos, cobros, envíos) acepta el
+header `Idempotency-Key` (un UUID que genera el cliente por intento lógico, no por reintento). La clave se
+guarda por tenant con el hash del pedido y la respuesta:
+
+```prisma
+model IdempotencyKey {
+  tenantId    String
+  key         String
+  requestHash String
+  response    Json?
+  createdAt   DateTime @default(now())
+
+  @@id([tenantId, key])
+}
+```
+
+```typescript
+// src/common/idempotency/idempotency.service.ts
+async run<T>(tenantId: string, key: string, body: unknown, handler: () => Promise<T>): Promise<T> {
+  const requestHash = createHash('sha256').update(JSON.stringify(body)).digest('hex');
+  try {
+    await this.prisma.idempotencyKey.create({ data: { tenantId, key, requestHash } });
+  } catch (error) {
+    if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') throw error;
+    const saved = await this.prisma.idempotencyKey.findUniqueOrThrow({ where: { tenantId_key: { tenantId, key } } });
+    if (saved.requestHash !== requestHash) {
+      throw new DomainException(ErrorCodes.RESOURCE_002, 'Idempotency key already used with a different request', HttpStatus.CONFLICT);
+    }
+    if (saved.response === null) {
+      throw new DomainException(ErrorCodes.RESOURCE_002, 'Request with this idempotency key is in progress', HttpStatus.CONFLICT);
+    }
+    return saved.response as T;
+  }
+  let result: T;
+  try {
+    result = await handler();
+  } catch (error) {
+    // la operación no se hizo: se libera la clave para que el cliente reintente
+    await this.prisma.idempotencyKey.delete({ where: { tenantId_key: { tenantId, key } } });
+    throw error;
+  }
+  // la operación ya se hizo: si guardar la respuesta falla, la clave NO se libera (un reintento la repetiría)
+  // la misma respuesta la primera vez y en cada reintento
+  const response = (result ?? {}) as T;
+  await this.prisma.idempotencyKey.update({
+    where: { tenantId_key: { tenantId, key } },
+    data: { response: response as Prisma.InputJsonValue },
+  });
+  return response;
+}
+```
+
+En los jobs, el `jobId` de BullMQ sale de la clave de negocio (`order-${orderId}-invoice`): BullMQ no
+encola dos jobs con el mismo `jobId` mientras el primero siga guardado. Con `removeOnComplete` (§19) el
+job se borra y el `jobId` se puede volver a usar: el job mismo tiene que ser idempotente.
+
+**Desvío permitido:** una operación que ya es idempotente por diseño (un `PUT` que reemplaza el recurso,
+un único de §31 sobre una clave natural como el número de factura) no necesita el header.
+
+**Control:** prueba e2e que manda el mismo pedido dos veces con la misma clave y comprueba que la
+segunda respuesta es igual a la primera y que hay una sola fila; con otro body, `409` con `RESOURCE_002`.
+Un job programado borra las claves de más de 24 horas.
+
+> **Gotchas**
+>
+> - El hash usa el DTO ya validado por Zod: las claves salen en el orden del esquema y sin campos desconocidos,
+>   así que el mismo pedido da el mismo hash aunque el JSON venga con otro orden.
+> - Una respuesta vacía se guarda como `{}`: Prisma no guarda `undefined` y un `null` dejaría la clave «en curso».
+> - El pago con un proveedor externo pasa también la clave al proveedor; su rechazo por duplicado es `PAYMENT_003`.
+
+---
+
+## §33 — CSRF [Base]
+
+**Problema:** la sesión viaja en una cookie y el navegador la manda sola. Una página de otro sitio puede
+hacer que el navegador del usuario mande un `POST` a la API con su sesión.
+
+**Por defecto:** tres capas, sin token CSRF propio:
+
+1. La cookie de sesión es `SameSite=Lax` (la pone la librería de autenticación, ver §15): frena el `POST`
+   desde otro sitio, pero no desde un subdominio del mismo sitio.
+2. La librería valida el header `Origin` en sus rutas (`/api/auth/*`) contra `trustedOrigins` (ver §6).
+3. Para `/api/v1/*`, un guard global rechaza todo método que cambia estado con cookie y sin un `Origin`
+   de la lista de CORS. Los `GET` nunca cambian estado.
+
+```typescript
+// src/common/guards/origin.guard.ts
+const STATE_CHANGING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
+@Injectable()
+export class OriginGuard implements CanActivate {
+  constructor(private readonly config: ConfigService<AppConfig, true>) {}
+
+  canActivate(context: ExecutionContext): boolean {
+    const request = context.switchToHttp().getRequest<FastifyRequest>();
+    // sin cookie no hay sesión que robar: SessionGuard responde AUTH_001
+    if (!STATE_CHANGING_METHODS.has(request.method) || !request.headers.cookie) return true;
+    const allowedOrigins = this.config.get('app.cors.origins', { infer: true });
+    if (request.headers.origin && allowedOrigins.includes(request.headers.origin)) return true;
+    throw new DomainException(ErrorCodes.SYS_005, 'Origin not allowed', HttpStatus.BAD_REQUEST);
+  }
+}
+```
+
+**Desvío permitido:** un token CSRF sincronizado (double submit) solo si la API recibe formularios HTML
+servidos por el backend o clientes que no mandan `Origin`, con ADR.
+
+**Control:** prueba e2e que hace un `POST` con la cookie de sesión y `Origin: https://evil.example`, y otro
+sin `Origin`: ambos `400` con `SYS_005` y el recurso no cambia. CORS no es una protección CSRF: un pedido
+simple pasa CORS igual; la protección es este guard.
+
+---
+
+## §34 — Diseño de módulos y servicios [Base]
+
+**Problema:** las reglas de negocio quedan repartidas entre controllers, servicios y repositorios de otros
+módulos; cada cambio toca cinco archivos y nadie sabe dónde vive una regla.
+
+**Por defecto:**
+
+- Un módulo por capacidad de negocio (ver §1), no por tipo de archivo.
+- El controller solo traduce HTTP: valida (§2), llama a un método del servicio y devuelve. Sin `if` de negocio.
+- Las reglas viven en el servicio de su módulo. Otro módulo las usa por el servicio exportado, nunca
+  importando su repositorio ni consultando sus tablas con Prisma.
+- Sin ciclos entre módulos: un `forwardRef()` es la señal de que una responsabilidad está en el módulo
+  equivocado o de que hace falta un evento.
+- Una función hace una cosa; una abstracción (interfaz, clase base, patrón) aparece con el segundo caso real,
+  no con el primero.
+
+**Desvío permitido:** CQRS o arquitectura hexagonal en un módulo cuyo dominio lo pide (muchas reglas,
+varias fuentes de datos), con ADR que diga qué problema no resuelve el servicio simple.
+
+**Control:** regla de lint contra ciclos de imports; en la revisión, buscar `forwardRef(` y los imports de
+`*.repository` desde otro módulo.
+
+---
+
 _Mantener actualizado al establecer nuevos patrones._
-_Última actualización: 2026-03-19_
+_Última actualización: 2026-12-10_
