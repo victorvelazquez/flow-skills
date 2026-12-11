@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -391,7 +392,7 @@ test("the old names are gone and nothing outside history still points to them", 
   }
   const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
   for (const entry of ["skills/flow-check", "skills/flow-check-fix"]) assert.ok(pkg.pi.skills.includes(entry), entry);
-  for (const entry of ["scripts/flow-check.mjs", "scripts/flow-check-fix.mjs", "scripts/lib/flow-check-packs.mjs", "scripts/lib/flow-check-legacy.mjs", "packs/**"]) {
+  for (const entry of ["scripts/flow-check.mjs", "scripts/flow-check-fix.mjs", "scripts/lib/flow-check-packs.mjs", "scripts/lib/flow-check-legacy.mjs", "scripts/lib/flow-check-budgets.mjs", "packs/**"]) {
     assert.ok(pkg.files.includes(entry), entry);
   }
   // The roadmap, the fichas and the ADR tell the history of the rename; everything else must use the new names.
@@ -404,4 +405,83 @@ test("the old names are gone and nothing outside history still points to them", 
     .filter((rel) => rel && !rel.startsWith("odd/") && !skip.has(rel) && /\.(md|mjs|json|ya?ml)$/.test(rel))
     .filter((rel) => fs.existsSync(path.join(root, rel)) && fs.readFileSync(path.join(root, rel), "utf8").includes("flow-audit"));
   assert.deepEqual(offenders, []);
+});
+
+// ─── Performance budgets (FS31) ───────────────────────────────────────────────
+
+// A repo whose ignored dist/ holds `bytes` random (incompressible) bytes, built after the commit like a real build.
+function builtRepo(budgets, bytes) {
+  const config = { schema: "flow-check-config/v1", checks: [{ id: "ok", command: exitWith(0) }], budgets };
+  const dir = repo({ ".gitignore": "dist/\n", ".flow/checks.json": JSON.stringify(config) });
+  if (bytes) write(dir, "dist/assets/app.js", crypto.randomBytes(bytes));
+  return dir;
+}
+
+const budget = (maxGzipKb) => ({ id: "web-js", files: "dist/**/*.js", maxGzipKb });
+
+test("a bundle under its budget passes without a warning", () => {
+  const dir = builtRepo([budget(10)], 2000);
+
+  const out = check(dir, "--auto");
+
+  assert.equal(out.status, 0, out.stdout);
+  assert.equal(out.json.status, "PASS");
+  const [measured] = out.json.evidence.budgets;
+  assert.equal(measured.id, "web-js");
+  assert.equal(measured.status, "within");
+  assert.equal(measured.files, 1);
+  assert.ok(measured.gzipBytes > 2000 && measured.gzipBytes < 10 * 1024, String(measured.gzipBytes));
+  assert.deepEqual(out.json.evidence.findings, []);
+});
+
+test("a bundle over its budget is a warning with the measured size and the budget, never a block", () => {
+  const dir = builtRepo([budget(1)], 3000);
+
+  const out = check(dir, "--auto");
+
+  assert.equal(out.status, 0, out.stdout);
+  assert.equal(out.json.status, "PASS");
+  assert.equal(out.json.evidence.budgets[0].status, "over");
+  const kb = (out.json.evidence.budgets[0].gzipBytes / 1024).toFixed(1);
+  assert.deepEqual(out.json.evidence.findings, [
+    {
+      file: "dist/**/*.js",
+      line: null,
+      checklist: "12.1",
+      severity: "warning",
+      message: `budget 'web-js' exceeded: ${kb} KB gzip in 1 file, budget 1 KB`,
+    },
+  ]);
+  assert.ok(out.json.recommendations.includes(`dist/**/*.js budget 'web-js' exceeded: ${kb} KB gzip in 1 file, budget 1 KB (checklist 12.1, warning).`), out.stdout);
+});
+
+test("a budget with no built files is not covered, never a pass of the budget", () => {
+  const dir = builtRepo([budget(1)], 0);
+
+  const out = check(dir, "--auto");
+
+  assert.equal(out.status, 0, out.stdout);
+  assert.deepEqual(out.json.evidence.budgets, [{ id: "web-js", files: 0, gzipBytes: null, maxGzipKb: 1, status: "not-covered" }]);
+  assert.deepEqual(out.json.evidence.findings, []);
+  assert.ok(out.json.recommendations.some((line) => line.includes("'web-js'") && line.includes("not covered") && line.includes("dist/**/*.js")), out.stdout);
+});
+
+test("budgets are declared per project and a malformed one is refused with what to fix", () => {
+  const dir = builtRepo([{ id: "web-js", files: "dist/**/*.js", maxGzipKb: "250" }], 10);
+
+  const out = check(dir, "--auto");
+
+  assert.equal(out.status, 1);
+  assert.equal(out.json.status, "ERROR");
+  assert.equal(out.json.error, ".flow/checks.json: budget 'web-js' needs files (a glob) and maxGzipKb (a positive number)");
+});
+
+test("a project without budgets reports none and keeps its findings", () => {
+  const dir = repo({}, [{ id: "ok", command: exitWith(0) }]);
+
+  const out = check(dir, "--auto");
+
+  assert.equal(out.json.status, "PASS");
+  assert.deepEqual(out.json.evidence.budgets, []);
+  assert.deepEqual(out.json.evidence.findings, []);
 });
