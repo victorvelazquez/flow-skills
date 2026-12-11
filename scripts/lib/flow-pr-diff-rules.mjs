@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { DEFAULT_EXCLUDE, TEST_PATTERNS } from "./diff-size.mjs";
-import { detectPacks, loadPacks, matchesAny } from "./flow-check-packs.mjs";
+import { detectPacks, loadPacks, matchesAny, scanAddedLines } from "./flow-check-packs.mjs";
 import { hasBreakingFooter, parseConventionalSubject } from "./flow-pr-drafting.mjs";
 
 // Rules of /flow-pr over the diff of the branch: a `fix` brings a new test, and
@@ -20,6 +20,8 @@ const CONTROL = /[\u0000-\u001f\u007f]/;
 // Docs for every project; the packs add their own `review.files.docs`.
 const DOC_PATTERNS = ["*.md", "docs/**"];
 const MIGRATION = /^##[ \t]+Migración[ \t]*$/m;
+const ROLLBACK = /^##[ \t]+Migración y rollback[ \t]*$/m;
+const MAX_LISTED = 20;
 const ADR = "docs/adr/*.md";
 // A numbered ADR; the template (docs/adr/0000-plantilla.md) is not a decision.
 const isAdr = (file) => /^docs\/adr\/\d{4}-[^/]+\.md$/.test(file) && !file.startsWith("docs/adr/0000-");
@@ -210,6 +212,46 @@ function migration({ title, log, body }) {
   return { status: MIGRATION.test(String(body).replace(/\r\n/g, "\n")) ? "DOCUMENTED" : "WARN" };
 }
 
+// Lines the branch adds to `file`, from `git diff -U0`; the file name comes from
+// the caller, never parsed back from a diff header. With the old name of a move,
+// git pairs both and shows only what really changed. Before the first hunk a
+// `+++` line is the header; inside a hunk it is content.
+function addedLines(root, mergeBase, headOid, file) {
+  const paths = file.status === "R" ? [file.old, file.path] : [file.path];
+  const args = ["diff", "-U0", "-M", "--text", "--no-textconv", "--no-color", "--no-ext-diff", mergeBase, headOid, "--", ...paths];
+  const added = [];
+  let next = 0;
+  for (const line of must(root, args).split("\n")) {
+    if (line.startsWith("@@")) next = Number(/\+(\d+)/.exec(line)?.[1] ?? 0);
+    else if (next && line.startsWith("+")) added.push([next++, line.slice(1).replace(/\r$/, "")]);
+  }
+  return added;
+}
+
+// The pack patterns of the `migrations` class over the lines the branch adds to
+// its migration files. A detection without a `## Migración y rollback` heading
+// blocks; no pack with migrations is not covered, never safe.
+function rollback({ root, mergeBase, headOid, files, packs, body }) {
+  const covered = packs
+    .map((pack) => ({ ...pack, patterns: pack.patterns.filter((pattern) => pattern.class === "migrations") }))
+    .filter((pack) => pack.patterns.length);
+  if (!covered.length) return { status: "UNCOVERED", findings: [] };
+  const migrations = files.filter(
+    (file) => file.status !== "D" && !CONTROL.test(file.path) && covered.some((pack) => matchesAny(pack.files.migrations, file.path)),
+  );
+  const linesByFile = Object.fromEntries(migrations.map((file) => [file.path, addedLines(root, mergeBase, headOid, file)]));
+  const findings = scanAddedLines(covered, linesByFile).map(({ file, line, pattern }) => ({ file, line, pattern }));
+  if (!findings.length) return { status: "NO_RISK", findings };
+  if (ROLLBACK.test(String(body).replace(/\r\n/g, "\n"))) return { status: "DOCUMENTED", findings };
+  const listed = findings.slice(0, MAX_LISTED).map((item) => `${item.file}:${item.line} (${item.pattern})`);
+  const more = findings.length > MAX_LISTED ? ` and ${findings.length - MAX_LISTED} more` : "";
+  throw gateError(
+    `Risky migration without a ## Migración y rollback section: ${listed.join(", ")}${more}. ` +
+      "Ask the person how the change is applied and rolled back, add that section to the body, and run /flow-pr again.",
+    "migration-rollback-missing",
+  );
+}
+
 // A branch that shows a decision (a breaking change, a new dependency, a new
 // top-level folder, a schema change or a new config format) and adds or
 // changes no ADR only warns. The ADR files themselves never signal.
@@ -246,8 +288,10 @@ function adr({ root, mergeBase, title, log, files, packs, dependencies: deps }) 
  * The rules gate of /flow-pr over `baseOid..headOid`: throws
  * `regression-test-missing` for a fix without a new test (unless the person's
  * `regressionException`) and `dependency-unjustified` for a new dependency
- * without the person's reason in `dependencyReasons`. The `docs`,
- * `migration` and `adr` results are warnings only.
+ * without the person's reason in `dependencyReasons`, and
+ * `migration-rollback-missing` for a risky migration whose `body` has no
+ * `## Migración y rollback` heading. The `docs`, `migration` and `adr` results
+ * are warnings only.
  */
 export function rulesGate({ root, baseOid, headOid, title, body = "", regressionException = null, dependencyReasons = null }) {
   const mergeBase = must(root, ["merge-base", baseOid, headOid]).trim();
@@ -262,6 +306,7 @@ export function rulesGate({ root, baseOid, headOid, title, body = "", regression
     dependencies: added,
     docs: docs({ title, log, files, packs }),
     migration: migration({ title, log, body }),
+    rollback: rollback({ root, mergeBase, headOid, files, packs, body }),
     adr: adr({ root, mergeBase, title, log, files, packs, dependencies: added }),
   };
 }

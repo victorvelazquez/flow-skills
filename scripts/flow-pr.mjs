@@ -471,6 +471,7 @@ function approvalSummary(request) {
       dependencies: request.rules.dependencies,
       docs: request.rules.docs,
       migration: request.rules.migration,
+      rollback: request.rules.rollback,
       adr: request.rules.adr,
     },
     criteria: request.criteria,
@@ -841,6 +842,11 @@ try {
       code: "justify-dependencies",
       message:
         "Ask the person why each new dependency is needed and set intent.dependencyReasons; nothing was pushed or published.",
+    },
+    "migration-rollback-missing": {
+      code: "explain-migration-rollback",
+      message:
+        "Ask the person how the risky migration is applied and rolled back and add a ## Migración y rollback section to intent.body; nothing was pushed or published.",
     },
     "review-missing": {
       code: "review",

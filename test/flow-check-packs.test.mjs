@@ -19,9 +19,10 @@ test("every pack is valid data and each pattern detects its example and ignores 
     assert.ok(pack.patterns.length > 0, `${file} has no patterns`);
     for (const pattern of pack.patterns) {
       assert.match(pattern.checklist, /^\d+\.\d+$/, `${pack.id}/${pattern.id} checklist`);
-      const detected = scanAddedLines([pack], { "x.js": [[1, pattern.examples.detect]] });
+      const file = pattern.examples.file ?? "x.js";
+      const detected = scanAddedLines([pack], { [file]: [[1, pattern.examples.detect]] });
       assert.ok(detected.some((finding) => finding.pattern === pattern.id), `${pack.id}/${pattern.id} misses its detect example`);
-      const ignored = scanAddedLines([pack], { "x.js": [[1, pattern.examples.ignore]] });
+      const ignored = scanAddedLines([pack], { [file]: [[1, pattern.examples.ignore]] });
       assert.equal(ignored.some((finding) => finding.pattern === pattern.id), false, `${pack.id}/${pattern.id} flags its ignore example`);
     }
     for (const pattern of pack.review?.patterns ?? []) {
@@ -33,6 +34,84 @@ test("every pack is valid data and each pattern detects its example and ignores 
       assert.equal(ignored.some((finding) => finding.pattern === pattern.id), false, `${pack.id}/review/${pattern.id} flags its ignore example`);
     }
   }
+});
+
+// FS30a: risky SQL in the files the pack declares as migrations.
+const MIGRATION_RULES = [
+  ["migration-drop", 'ALTER TABLE "User" DROP COLUMN "email";'],
+  ["migration-rename", 'ALTER TABLE "User" RENAME COLUMN "name" TO "fullName";'],
+  ["migration-type-change", 'ALTER TABLE "User" ALTER COLUMN "age" SET DATA TYPE BIGINT;'],
+  ["migration-not-null-without-default", 'ALTER TABLE "User" ADD COLUMN "name" TEXT NOT NULL;'],
+  ["migration-delete-without-where", 'DELETE FROM "Session";'],
+  ["migration-update-without-where", 'UPDATE "User" SET "active" = false;'],
+];
+const nodePack = () => loadPacks().find((pack) => pack.id === "node");
+const migrationFile = "prisma/migrations/20261211_init/migration.sql";
+
+test("the node pack flags each risky statement in a migration as a 7.1 warning", () => {
+  for (const [id, line] of MIGRATION_RULES) {
+    const findings = scanAddedLines([nodePack()], { [migrationFile]: [[3, line]] });
+    assert.deepEqual(
+      findings.map(({ pattern, checklist, severity, file, line: at }) => ({ pattern, checklist, severity, file, line: at })),
+      [{ pattern: id, checklist: "7.1", severity: "warning", file: migrationFile, line: 3 }],
+      id,
+    );
+  }
+});
+
+test("safe migration statements, SQL comments and SQL outside the migrations are not flagged", () => {
+  const safe = [
+    'ALTER TABLE "User" ADD COLUMN "name" TEXT NOT NULL DEFAULT \'\';',
+    'ALTER TABLE "Post" DROP CONSTRAINT "Post_authorId_fkey";',
+    'DROP INDEX "User_email_key";',
+    'DELETE FROM "Session" WHERE "expiresAt" < now();',
+    'UPDATE "User" SET "active" = false WHERE "id" = 1;',
+    '"id" TEXT NOT NULL,',
+    'CONSTRAINT "Post_authorId_fkey" FOREIGN KEY ("authorId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE',
+    "-- DROP TABLE \"User\";",
+  ];
+  const lines = safe.map((text, index) => [index + 1, text]);
+  assert.deepEqual(scanAddedLines([nodePack()], { [migrationFile]: lines }), []);
+  const outside = MIGRATION_RULES.map(([, text], index) => [index + 1, text]);
+  assert.deepEqual(scanAddedLines([nodePack()], { "scripts/reset.sql": outside, "src/db.js": outside }), []);
+});
+
+test("realistic Prisma, MySQL and SQL Server migration lines are flagged and safe ones are not", () => {
+  const lines = [
+    "-- DropForeignKey",
+    'ALTER TABLE "Post" DROP CONSTRAINT "Post_authorId_fkey";',
+    'DROP COLUMN "x",',
+    'ADD COLUMN "updatedAt" TIMESTAMP(3) NOT NULL,',
+    '"createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,',
+    'alter table "user" drop column "email";',
+    'ALTER TABLE "new_User" RENAME TO "User";',
+    'ALTER TABLE "User" ALTER COLUMN "name" SET NOT NULL;',
+    "ALTER TABLE `User` MODIFY `age` BIGINT NOT NULL DEFAULT 0;",
+    "ALTER TABLE [User] ALTER COLUMN [age] BIGINT NOT NULL;",
+    "ALTER TABLE `User` CHANGE `age` `years` INTEGER NOT NULL DEFAULT 0;",
+    'ALTER TABLE "User" ALTER COLUMN "age" DROP DEFAULT;',
+  ].map((text, index) => [index + 1, text]);
+  const hits = scanAddedLines([nodePack()], { [migrationFile]: lines })
+    .map((finding) => [finding.line, finding.pattern])
+    .sort(([a], [b]) => a - b);
+  assert.deepEqual(hits, [
+    [3, "migration-drop"],
+    [4, "migration-not-null-without-default"],
+    [6, "migration-drop"],
+    [7, "migration-rename"],
+    [8, "migration-not-null-without-default"],
+    [9, "migration-type-change"],
+    [10, "migration-type-change"],
+    [11, "migration-type-change"],
+  ]);
+});
+
+test("a pattern class must be a known file class and its examples may name their file", () => {
+  const node = nodePack();
+  const [first] = node.patterns;
+  assert.notDeepEqual(validatePack({ ...node, patterns: [{ ...first, class: "schemas" }] }), []);
+  assert.notDeepEqual(validatePack({ ...node, patterns: [{ ...first, examples: { ...first.examples, file: 3 } }] }), []);
+  assert.deepEqual(validatePack({ ...node, patterns: [{ ...first, class: "migrations" }] }), []);
 });
 
 test("validatePack rejects malformed packs", () => {

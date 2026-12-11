@@ -439,6 +439,65 @@ test("no breaking signal is NOT_BREAKING, and only a ## Migración heading count
   assert.equal(gate(repo, { title: "feat!: x", body: "See ## Migración later\n### Migración" }).migration.status, "WARN");
 });
 
+// ─── FS30a: a risky migration needs ## Migración y rollback ──────────────────────
+
+const MIGRATION_FILE = "prisma/migrations/2_drop/migration.sql";
+const ROLLBACK = "## Resumen\n\nx\n\n## Migración y rollback\n\nRestore the column from the backup.";
+
+test("a risky migration without ## Migración y rollback blocks with migration-rollback-missing", () => {
+  const repo = branchRepo({ "package.json": manifest() });
+  commit(repo, { [MIGRATION_FILE]: '-- DropColumn\nALTER TABLE "User" DROP COLUMN "email";\n' });
+  const error = gateError(repo, { body: "## Resumen\n\nDrops email." });
+  assert.equal(error.code, "migration-rollback-missing");
+  assert.match(error.message, /prisma\/migrations\/2_drop\/migration\.sql:2 \(migration-drop\)/);
+  assert.match(error.message, /## Migración y rollback/);
+});
+
+test("the ## Migración y rollback heading lets a risky migration through and records what was detected", () => {
+  const repo = branchRepo({ "package.json": manifest() });
+  commit(repo, { [MIGRATION_FILE]: 'DELETE FROM "Session";\n' });
+  assert.deepEqual(gate(repo, { body: ROLLBACK.replace(/\n/g, "\r\n") }).rollback, {
+    status: "DOCUMENTED",
+    findings: [{ file: MIGRATION_FILE, line: 1, pattern: "migration-delete-without-where" }],
+  });
+});
+
+test("a safe migration or the same SQL outside the migrations requires no section", () => {
+  const repo = branchRepo({ "package.json": manifest() });
+  commit(repo, {
+    [MIGRATION_FILE]: 'ALTER TABLE "User" ADD COLUMN "name" TEXT NOT NULL DEFAULT \'\';\n',
+    "scripts/reset.sql": 'DROP TABLE "User";\n',
+  });
+  assert.deepEqual(gate(repo, { body: "## Resumen" }).rollback, { status: "NO_RISK", findings: [] });
+});
+
+test("only an exact ## Migración y rollback heading counts", () => {
+  const repo = branchRepo({ "package.json": manifest() });
+  commit(repo, { [MIGRATION_FILE]: 'ALTER TABLE "User" RENAME TO "Account";\n' });
+  for (const body of ["## Migración\n\nx", "### Migración y rollback\n\nx", "See ## Migración y rollback below"]) {
+    assert.equal(gateError(repo, { body }).code, "migration-rollback-missing", body);
+  }
+});
+
+test("a moved or deleted risky migration adds no risky line and requires no section", () => {
+  const repo = branchRepo({ "package.json": manifest(), [MIGRATION_FILE]: 'DROP TABLE "A";\n', "prisma/migrations/1_old/migration.sql": 'DROP TABLE "B";\n' });
+  fs.renameSync(path.join(repo.dir, MIGRATION_FILE), path.join(repo.dir, "prisma/migrations/2_drop/moved.sql"));
+  commit(repo, {}, "feat: move", ["prisma/migrations/1_old/migration.sql"]);
+  assert.deepEqual(gate(repo, { body: "x" }).rollback, { status: "NO_RISK", findings: [] });
+});
+
+test("a SQL line that starts with ++ inside a hunk keeps the line numbers right", () => {
+  const repo = branchRepo({ "package.json": manifest() });
+  commit(repo, { [MIGRATION_FILE]: '++ note\nDROP TABLE "A";\n' });
+  assert.deepEqual(gate(repo, { body: ROLLBACK }).rollback.findings, [{ file: MIGRATION_FILE, line: 2, pattern: "migration-drop" }]);
+});
+
+test("without a pack that declares migrations the rule is not covered and never blocks", () => {
+  const repo = branchRepo({ "src/a.js": "a\n" });
+  commit(repo, { [MIGRATION_FILE]: 'DROP TABLE "User";\n' });
+  assert.deepEqual(gate(repo, { body: "x" }).rollback, { status: "UNCOVERED", findings: [] });
+});
+
 test("the warnings never block, never write a body section, and leave the repository alone", () => {
   const repo = branchRepo({ "src/a.js": "a\n" });
   commit(repo, { "src/a.js": "b\n" }, "feat!: drop");
@@ -637,6 +696,42 @@ test("finalize blocks a new dependency without its reason with dependency-unjust
   assert.equal(out.json.blocker.code, "dependency-unjustified");
   assert.equal(out.json.recovery.code, "justify-dependencies");
   assert.equal(pushedBranches(repo), "");
+});
+
+test("finalize blocks a risky migration without ## Migración y rollback with migration-rollback-missing", () => {
+  const repo = cliRepo(
+    { "package.json": manifest() },
+    { [MIGRATION_FILE]: 'ALTER TABLE "User" DROP COLUMN "email";\n' },
+    "feat: drop email",
+  );
+  const out = finalize(repo, { title: "feat: drop email" });
+  assert.equal(out.code, 2, JSON.stringify(out.json));
+  assert.equal(out.json.blocker.code, "migration-rollback-missing");
+  assert.equal(out.json.recovery.code, "explain-migration-rollback");
+  assert.match(out.json.recovery.message, /nothing was pushed or published/);
+  assert.equal(pushedBranches(repo), "");
+});
+
+test("finalize seals a documented risky migration in approval.rules.rollback and rejects a tampered one", () => {
+  const repo = cliRepo(
+    { "package.json": manifest() },
+    { [MIGRATION_FILE]: 'ALTER TABLE "User" DROP COLUMN "email";\n' },
+    "feat: drop email",
+  );
+  // A migration is high risk for /flow-review; only the rules gate is under test here.
+  const out = finalize(repo, { title: "feat: drop email", body: ROLLBACK, riskException: "Test fixture: only the rules gate is under test." });
+  assert.equal(out.code, 0, JSON.stringify(out.json));
+  const sealed = { status: "DOCUMENTED", findings: [{ file: MIGRATION_FILE, line: 1, pattern: "migration-drop" }] };
+  assert.deepEqual(out.json.approval.rules.rollback, sealed);
+  const { request } = out.json.diagnostics;
+  assert.doesNotThrow(() => validateRequest(request));
+  const tampered = (rollback) => () => validateRequest({ ...request, rules: { ...request.rules, rollback } });
+  assert.throws(tampered({ status: "NO_RISK", findings: sealed.findings }), /request.rules/);
+  assert.throws(tampered({ status: "DOCUMENTED", findings: [] }), /request.rules/);
+  assert.throws(tampered({ status: "BLOCKED", findings: [] }), /request.rules/);
+  assert.throws(tampered({ ...sealed, findings: [{ ...sealed.findings[0], line: 0 }] }), /request.rules/);
+  const { rollback: _omitted, ...withoutRollback } = request.rules;
+  assert.throws(() => validateRequest({ ...request, rules: withoutRollback }), /request.rules/);
 });
 
 test("finalize reports the docs and migration warnings in approval.rules and still passes", () => {

@@ -114,6 +114,72 @@
       "regex": "\\$(queryRawUnsafe|executeRawUnsafe)\\s*\\(",
       "extensions": [".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"],
       "examples": { "detect": "await prisma.$queryRawUnsafe(sql);", "ignore": "await prisma.$queryRaw`SELECT 1`;" }
+    },
+    {
+      "id": "migration-drop",
+      "checklist": "7.1",
+      "severity": "warning",
+      "message": "migration drops a table, column, schema, view or type; explain the rollback in ## Migración y rollback",
+      "regex": "^(?!\\s*--).*\\bDROP\\s+(TABLE|COLUMN|SCHEMA|VIEW|TYPE|DATABASE)\\b",
+      "flags": "i",
+      "extensions": [".sql"],
+      "class": "migrations",
+      "examples": { "file": "prisma/migrations/20261211_init/migration.sql", "detect": "ALTER TABLE \"User\" DROP COLUMN \"email\";", "ignore": "ALTER TABLE \"Post\" DROP CONSTRAINT \"Post_authorId_fkey\";" }
+    },
+    {
+      "id": "migration-rename",
+      "checklist": "7.1",
+      "severity": "warning",
+      "message": "migration renames a table or column; explain the rollback in ## Migración y rollback",
+      "regex": "^(?!\\s*--)(?!.*\\bALTER\\s+INDEX\\b).*\\bRENAME\\b(?!\\s+CONSTRAINT\\b)",
+      "flags": "i",
+      "extensions": [".sql"],
+      "class": "migrations",
+      "examples": { "file": "prisma/migrations/20261211_init/migration.sql", "detect": "ALTER TABLE \"User\" RENAME COLUMN \"name\" TO \"fullName\";", "ignore": "ALTER INDEX \"User_name_idx\" RENAME TO \"User_fullName_idx\";" }
+    },
+    {
+      "id": "migration-type-change",
+      "checklist": "7.1",
+      "severity": "warning",
+      "message": "migration changes a column type; explain the rollback in ## Migración y rollback",
+      "regex": "^(?!\\s*--).*(\\bALTER\\s+COLUMN\\s+\\S+\\s+((SET\\s+DATA\\s+)?TYPE\\b|(?!(SET|DROP|ADD|RESTART)\\b)\\w)|\\bMODIFY\\s+(COLUMN\\s+)?\\S+\\s+\\w|\\bCHANGE\\s+(COLUMN\\s+)?\\S+\\s+\\S+\\s+\\w)",
+      "flags": "i",
+      "extensions": [".sql"],
+      "class": "migrations",
+      "examples": { "file": "prisma/migrations/20261211_init/migration.sql", "detect": "ALTER TABLE \"User\" ALTER COLUMN \"age\" SET DATA TYPE BIGINT;", "ignore": "ALTER TABLE \"User\" ALTER COLUMN \"age\" SET DEFAULT 0;" }
+    },
+    {
+      "id": "migration-not-null-without-default",
+      "checklist": "7.1",
+      "severity": "warning",
+      "message": "migration makes a column NOT NULL without a DEFAULT; explain the rollback in ## Migración y rollback",
+      "regex": "^(?!\\s*--)(?!.*\\bDEFAULT\\b).*(\\bADD\\b.*\\bNOT\\s+NULL\\b|\\bSET\\s+NOT\\s+NULL\\b)",
+      "flags": "i",
+      "extensions": [".sql"],
+      "class": "migrations",
+      "examples": { "file": "prisma/migrations/20261211_init/migration.sql", "detect": "ALTER TABLE \"User\" ADD COLUMN \"name\" TEXT NOT NULL;", "ignore": "ALTER TABLE \"User\" ADD COLUMN \"name\" TEXT NOT NULL DEFAULT '';" }
+    },
+    {
+      "id": "migration-delete-without-where",
+      "checklist": "7.1",
+      "severity": "warning",
+      "message": "migration deletes rows without WHERE on the same line; explain the rollback in ## Migración y rollback",
+      "regex": "^(?!\\s*--)(?!.*\\bWHERE\\b).*\\bDELETE\\s+FROM\\b",
+      "flags": "i",
+      "extensions": [".sql"],
+      "class": "migrations",
+      "examples": { "file": "prisma/migrations/20261211_init/migration.sql", "detect": "DELETE FROM \"Session\";", "ignore": "DELETE FROM \"Session\" WHERE \"expiresAt\" < now();" }
+    },
+    {
+      "id": "migration-update-without-where",
+      "checklist": "7.1",
+      "severity": "warning",
+      "message": "migration updates rows without WHERE on the same line; explain the rollback in ## Migración y rollback",
+      "regex": "^(?!\\s*--)(?!.*\\bWHERE\\b)\\s*UPDATE\\s+\\S+\\s+SET\\b",
+      "flags": "i",
+      "extensions": [".sql"],
+      "class": "migrations",
+      "examples": { "file": "prisma/migrations/20261211_init/migration.sql", "detect": "UPDATE \"User\" SET \"active\" = false;", "ignore": "UPDATE \"User\" SET \"active\" = false WHERE \"id\" = 1;" }
     }
   ],
   "review": {

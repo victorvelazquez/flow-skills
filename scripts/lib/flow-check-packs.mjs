@@ -61,6 +61,11 @@ function patternErrors(pattern, where) {
   }
   if (!isObject(pattern.examples) || typeof pattern.examples.detect !== "string" || typeof pattern.examples.ignore !== "string") {
     errors.push(`${where}.examples needs detect and ignore`);
+  } else if (pattern.examples.file !== undefined && typeof pattern.examples.file !== "string") {
+    errors.push(`${where}.examples.file must be a string`);
+  }
+  if (pattern.class !== undefined && !FILE_CLASSES.includes(pattern.class)) {
+    errors.push(`${where}.class must be one of ${FILE_CLASSES.join(", ")}`);
   }
   return errors;
 }
@@ -285,7 +290,8 @@ export function classifyFiles(packs, files) {
 
 /**
  * Applies the pack patterns to added lines (`{ file: [[line, text], ...] }`),
- * skipping generated files and files outside each pattern's extensions.
+ * skipping generated files, files outside each pattern's extensions and, for a
+ * pattern with a `class`, files outside that class of its own pack.
  */
 export function scanAddedLines(packs, linesByFile) {
   const findings = [];
@@ -294,6 +300,7 @@ export function scanAddedLines(packs, linesByFile) {
     for (const pack of packs) {
       for (const pattern of pack.patterns) {
         if (!pattern.extensions.some((extension) => file.endsWith(extension))) continue;
+        if (pattern.class && !matchesAny(pack.files[pattern.class], file)) continue;
         const regex = new RegExp(pattern.regex, pattern.flags || "");
         for (const [line, text] of lines) {
           if (!regex.test(text)) continue;

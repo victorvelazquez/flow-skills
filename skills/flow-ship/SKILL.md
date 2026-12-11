@@ -54,6 +54,7 @@ A blocked agent result carries the gate code. These are the gates that block, th
 | `size-config-invalid` | `/flow-pr` | Fix `.flow/size.json`, then `/flow-ship` again. |
 | `regression-test-missing` | `/flow-pr` | Add the regression test and commit it, or run `/flow-pr` with the person's own motive for `regressionException`. |
 | `dependency-unjustified` | `/flow-pr` | Run `/flow-pr` with the person's own reason for each dependency in `dependencyReasons`. |
+| `migration-rollback-missing` | `/flow-pr` | Run `/flow-pr` with the person's own explanation of how the risky migration is applied and rolled back in a `## Migración y rollback` section of the body. |
 | `criteria-unverified` | `/flow-pr` | Run `/flow-pr` with the observed evidence (a test file or the manual step and its result) of each acceptance criterion of the task's ficha in `criteriaEvidence`. |
 | `checks-failed` | `/flow-pr` | Fix the cause the blocker message names (a failing check, a check that changed the tree, an invalid `.flow/checks.json`), commit the fix, then `/flow-ship` again. |
 | `review-missing` | `/flow-pr` | Record the missing verdicts with `/flow-review`, then `/flow-ship` again. |

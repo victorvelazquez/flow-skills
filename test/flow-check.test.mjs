@@ -228,6 +228,22 @@ test("pack patterns look only at added lines; an error finding fails and a warni
   assert.ok(failed.json.evidence.findings.some((entry) => entry.file === "a.js" && entry.severity === "error"));
 });
 
+test("a risky migration is reported as a warning finding and the same SQL elsewhere is not", () => {
+  const migration = "prisma/migrations/2_drop/migration.sql";
+  const dir = repo({ "package.json": "{}\n" }, [{ id: "ok", command: exitWith(0) }]);
+  write(dir, migration, '-- DropColumn\nALTER TABLE "User" DROP COLUMN "email";\n');
+  write(dir, "scripts/reset.sql", 'ALTER TABLE "User" DROP COLUMN "email";\n');
+  const out = check(dir, "--auto");
+  assert.equal(out.status, 0, out.stdout);
+  assert.equal(out.json.status, "PASS");
+  assert.deepEqual(
+    out.json.evidence.findings.map(({ pattern, file, line, severity }) => ({ pattern, file, line, severity })),
+    [{ pattern: "migration-drop", file: migration, line: 2, severity: "warning" }],
+  );
+  assert.deepEqual(out.json.evidence.scope.classes.migrations, [migration]);
+  assert.ok(out.json.recommendations.some((line) => line.includes(`${migration}:2`)));
+});
+
 test("a tracked file with a space in its name still gets pattern findings", () => {
   const dir = repo({ "package.json": "{}\n", "a b.js": "const a = 1;\n" }, [{ id: "ok", command: exitWith(0) }]);
   write(dir, "a b.js", "const a = 1;\ndebugger;\n");

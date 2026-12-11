@@ -24,7 +24,7 @@ The only write is `--init`, which creates `.flow/checks.json`. Run it ONLY after
    ```
 
    `{files}` in a command receives the scoped files, filtered by `extensions` when present. A command without `{files}` runs on the whole project and reports `scopeApplied: false`.
-3. **Knowledge packs**: `packs/<id>.json` describe file classes and line patterns tagged with checklist IDs; one engine reads them all. Projects without a pack get a transitional proposal from the old toolchain detection, never a gate.
+3. **Knowledge packs**: `packs/<id>.json` describe file classes and line patterns tagged with checklist IDs; one engine reads them all. A pattern with a `class` (`manifests`, `lockfiles`, `migrations` or `generated`) scans only the files of that class of its own pack, and its examples name their `file`: the Node pack flags, as `warning` findings with checklist `7.1`, added lines of its migrations that `DROP` a table, column, schema, view or type, `RENAME`, change a column type, add a `NOT NULL` column without `DEFAULT`, or `DELETE`/`UPDATE` without `WHERE` on the same line (ADR 0002). The same SQL outside the migrations is never flagged. Projects without a pack get a transitional proposal from the old toolchain detection, never a gate.
 
 ## Commands
 
