@@ -205,5 +205,5 @@ Default breakpoint scale (Tailwind-compatible):
 |---------|-------------|
 | `/flow-refactor` | Detects line-level code smells only; it does NOT check design-system drift (hardcoded tokens, inline styles, wrong icons). |
 | `/flow-check` | Runs the checks the project declares (lint/typecheck/test). `/flow-ui` does NOT re-run tools. |
-| `/flow-ui` | Final visual/UX gate — states, a11y, responsive, guide alignment |
+| `/flow-ui` | Final visual/UX gate — states, a11y, responsive, guide alignment; detects design-system drift (raw colors, foreign icons, hand-written text) with the rules of `.flow/ui.json` |
 | `/flow-build` | Generates initial `docs/ui-guide.md` during project setup |

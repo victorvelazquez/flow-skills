@@ -36,7 +36,7 @@ It validates:
 
 It does NOT replace:
 
-- `/flow-refactor` for line-level code smells (debug output, empty catch, commented code, magic numbers, long functions, deep nesting, large files, duplicated blocks, TODOs without a task); it does not detect SRP or design-system drift
+- `/flow-refactor` for line-level code smells (debug output, empty catch, commented code, magic numbers, long functions, deep nesting, large files, duplicated blocks, TODOs without a task); it does not detect SRP or design-system drift. `/flow-ui` detects design-system drift itself, with the static rules of `.flow/ui.json`
 - `/flow-check` for lint, typecheck, tests, correctness, security, performance, and general maintainability
 
 ## Non-overlap contract
@@ -104,6 +104,41 @@ node "$SCRIPT" --auto --working-tree
 `--scope` can target a directory, a single file, or a comma-separated list of paths. Use it when you want to review specific screens or components even if they are not currently changed in git.
 
 `--module` can target a human description of a module, screen, or component group. Use it when you know the business name but not the exact file path.
+
+## Per-repo configuration: `.flow/ui.json`
+
+Three layers: the generic catalog lives here, the configuration in each repo, and the standard ("vara") of each project is a markdown path in the configuration. Without a standard, use the generic one of `ui-design-system`. Nothing project-specific lives in flow-skills.
+
+```json
+{
+  "tokens": ["src/styles/tokens.css"],
+  "icons": "lucide-react",
+  "i18n": "src/locales",
+  "pendingScreens": "docs/PANTALLAS-PENDIENTES.md",
+  "guide": "docs/ui-guide.md"
+}
+```
+
+When `--auto` reports `uiConfig.present: false`, offer to create it:
+
+1. Run `node "$SCRIPT" --init`. It proposes the configuration from what the repo shows (token files, the icon library in `package.json`, a `locales`/`i18n` folder, `docs/ui-guide.md`) and writes nothing.
+2. Show the proposal to the person and ask once. Only on their explicit confirmation run `node "$SCRIPT" --init --confirm`, which writes it. It never overwrites an existing `.flow/ui.json`; to change it, the person edits it.
+
+Every key is optional; a missing key turns its rule off. `guide` replaces `docs/ui-guide.md` as the project-mode guide.
+
+## Static rules
+
+With `.flow/ui.json`, `--auto` returns `findings` (`rule`, `file`, `line`, `message`), only on the lines the change added (against `HEAD`, or the merge base with `--since`; untracked files count whole). They are warnings: report each one with `file:line` in `Diferencias detectadas`; never invent others.
+
+| Rule | On when | Reports |
+| --- | --- | --- |
+| `ui-raw-color` | `tokens` lists files | a hex color, `rgb()`/`hsl()` not built on `var(--...)`, or a Tailwind arbitrary color, outside the token files |
+| `ui-foreign-icon` | `icons` names a library | an import from another known icon library |
+| `ui-hardcoded-text` | `i18n` names the language files | literal text between tags, or a literal `placeholder`, `title`, `aria-label` or `alt`, in markup files |
+
+## Screens pending human review
+
+With `.flow/ui.json` and without `--dry-run`, `--auto` adds each changed screen once to the file `pendingScreens` names (`docs/PANTALLAS-PENDIENTES.md` by default) and returns `pendingScreens` (`path`, `added`). Whoever reviews a screen removes its line. Tell the person which screens were added.
 
 ## Validation modes
 

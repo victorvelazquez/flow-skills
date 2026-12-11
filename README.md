@@ -80,7 +80,7 @@ Model routing (`model:` and `thinking:` lines) is local configuration added to t
 | `flow-refactor` | Read-only code-smell detection on the changed lines, with a Flow Debt draft per finding; `flow-commit` runs the same rules and blocks on `debugger` and empty `catch` |
 | `flow-request` | Single-target local contract-request preview and host-approved execution |
 | `flow-ship` | Commit and publish the PR in one run: `flow-commit`, a Git check, then `flow-pr`; never merges |
-| `flow-ui` | Read-only UI compliance audit |
+| `flow-ui` | UI compliance audit: static rules from `.flow/ui.json` and the list of screens pending human review |
 | `ui-design-system` | Support resource used by `flow-ui`; not an end-user workflow |
 
 ## flow-next
