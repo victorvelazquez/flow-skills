@@ -521,8 +521,9 @@ function validateSize(value, headOid) {
 }
 
 function validateRules(value, headOid) {
-  exact(value, ["adr", "dependencies", "docs", "head", "migration", "regression"], "request.rules");
-  const { regression, dependencies, docs, migration, adr } = value;
+  exact(value, ["adr", "dependencies", "docs", "head", "migration", "regression", "rollback"], "request.rules");
+  const { regression, dependencies, docs, migration, adr, rollback } = value;
+  validateRollback(rollback);
   exact(docs, ["code", "docs", "status"], "request.rules.docs");
   exact(migration, ["status"], "request.rules.migration");
   exact(adr, ["adrs", "signals", "status", "uncovered"], "request.rules.adr");
@@ -582,6 +583,23 @@ function validateRules(value, headOid) {
     (dependencies.added.length || dependencies.lockfile.length || dependencies.uncovered.length)
   )
     throw new ContractError("request.rules is invalid.");
+}
+
+// A sealed rollback is never a block: only DOCUMENTED carries findings.
+function validateRollback(value) {
+  exact(value, ["findings", "status"], "request.rules.rollback");
+  if (
+    !Array.isArray(value.findings) ||
+    !["UNCOVERED", "NO_RISK", "DOCUMENTED"].includes(value.status) ||
+    (value.status === "DOCUMENTED") !== (value.findings.length > 0)
+  )
+    throw new ContractError("request.rules is invalid.");
+  for (const item of value.findings) {
+    exact(item, ["file", "line", "pattern"], "request.rules.rollback.findings");
+    text(item.file, "request.rules.rollback.findings.file");
+    text(item.pattern, "request.rules.rollback.findings.pattern");
+    if (!Number.isSafeInteger(item.line) || item.line < 1) throw new ContractError("request.rules is invalid.");
+  }
 }
 
 const CRITERION_ID = /^[CS][1-9]\d{0,3}$/;

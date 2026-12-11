@@ -79,6 +79,7 @@ const GATES = {
   "size-config-invalid": "/flow-pr",
   "regression-test-missing": "/flow-pr",
   "dependency-unjustified": "/flow-pr",
+  "migration-rollback-missing": "/flow-pr",
   "criteria-unverified": "/flow-pr",
   "checks-failed": "/flow-pr",
   "review-missing": "/flow-pr",
