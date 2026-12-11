@@ -632,12 +632,51 @@ pnpm prisma migrate status
 ### Backup automático
 
 ```bash
-# Script de backup a S3 (correr como CronJob en K8s)
-#!/bin/sh
+#!/usr/bin/env bash
+# Script de backup a S3 (correr como CronJob en K8s; la imagen necesita bash)
+# pipefail: si pg_dump muere a mitad, el job falla en lugar de subir un dump cortado
+set -euo pipefail
 TIMESTAMP=$(date +%Y%m%d_%H%M%S)
-pg_dump $DATABASE_URL | gzip | aws s3 cp - s3://TU-BUCKET-DE-BACKUPS/postgres/${TIMESTAMP}.sql.gz  # ← reemplazar con nombre real del bucket
+pg_dump --no-owner --no-privileges $DATABASE_URL | gzip | aws s3 cp - s3://TU-BUCKET-DE-BACKUPS/postgres/${TIMESTAMP}.sql.gz  # ← reemplazar con nombre real del bucket
 # Retención: 30 días de backups diarios, 12 meses de backups mensuales
 ```
+
+### Restaurar un backup
+
+**Problema:** un backup que nunca se restauró no es un backup. Que el dump está vacío, cortado o sin
+permisos se descubre el día que hace falta, con producción caída.
+
+**Por defecto:** la restauración se escribe y se prueba antes de necesitarla:
+
+- Siempre en una **base nueva y vacía** (`RESTORE_DATABASE_URL`), nunca sobre la de producción. Se
+  compara y después se cambia la conexión.
+- **RPO** (cuántos datos se pueden perder) y **RTO** (cuánto puede tardar volver) escritos para el proyecto
+  según su tier (§16).
+- **Simulacro mensual automático:** un CronJob restaura el último backup en una base temporal, comprueba
+  el estado de las migraciones y unas consultas de humo, avisa si algo falla y borra la base temporal.
+
+```bash
+#!/usr/bin/env bash
+# Simulacro de restauración: nunca apuntar RESTORE_DATABASE_URL a producción
+set -euo pipefail
+LATEST=$(aws s3 ls s3://TU-BUCKET-DE-BACKUPS/postgres/ | sort | tail -n 1 | awk '{print $4}')
+RESTORE_FILE=$(mktemp)
+trap 'rm -f "$RESTORE_FILE"' EXIT
+aws s3 cp "s3://TU-BUCKET-DE-BACKUPS/postgres/${LATEST}" "$RESTORE_FILE"
+# Una descarga cortada falla acá, antes de restaurar algo a medias
+gunzip -t "$RESTORE_FILE"
+gunzip -c "$RESTORE_FILE" \
+  | psql "$RESTORE_DATABASE_URL" --single-transaction --set ON_ERROR_STOP=1 --quiet
+DATABASE_URL="$RESTORE_DATABASE_URL" pnpm prisma migrate status
+# Humo: la tabla principal no puede quedar vacía
+test "$(psql "$RESTORE_DATABASE_URL" -tAc 'SELECT count(*) FROM "User"')" -gt 0
+```
+
+**Desvío permitido:** con PostgreSQL managed, la recuperación a un punto en el tiempo (PITR) del proveedor
+reemplaza al script de `pg_dump`; el simulacro sigue igual y restaura a una instancia nueva.
+
+**Control:** el simulacro falla en voz alta (alerta como cualquier job, §10) y la fecha del último
+simulacro en verde queda a la vista; un simulacro que no corrió en 35 días también alerta.
 
 ---
 
@@ -1141,6 +1180,7 @@ Separar los patrones por workspace para que cada app use su propia config de ESL
 - [ ] Cloudflare con proxy habilitado (no DNS only)
 - [ ] Redis managed (Upstash / ElastiCache) con TLS
 - [ ] PostgreSQL managed con backups automáticos habilitados
+- [ ] Simulacro de restauración mensual automático y en verde (§7 Restaurar un backup)
 - [ ] Alertas de Sentry por umbral de error rate, con el DSN de producción
 
 ### 🔴 Tier 3 — Observabilidad completa

@@ -64,7 +64,7 @@
 | `SYS_002` | 503 | Service temporarily unavailable | App en shutdown o dependencia caída (con `Retry-After`) |
 | `SYS_003` | 408 | Request timeout | Timeout en operación larga |
 | `SYS_004` | 429 | Too many requests | Rate limit excedido (con `Retry-After`) |
-| `SYS_005` | 400 | Bad request | Request malformado antes de validar (JSON inválido) |
+| `SYS_005` | 400 | Bad request | Request malformado antes de validar (JSON inválido, u `Origin` no permitido en un método que cambia estado: `backend-patterns.md` §33) |
 
 ---
 
