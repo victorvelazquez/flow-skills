@@ -846,7 +846,7 @@ try {
     "migration-rollback-missing": {
       code: "explain-migration-rollback",
       message:
-        "Ask the person how the risky migration is applied and rolled back and add a ## Migración y rollback section to intent.body; nothing was pushed or published.",
+        "Ask the person how the risky migration or contract change is applied and rolled back and add a ## Migración y rollback section to intent.body; nothing was pushed or published.",
     },
     "review-missing": {
       code: "review",

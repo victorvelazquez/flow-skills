@@ -244,6 +244,44 @@ test("a risky migration is reported as a warning finding and the same SQL elsewh
   assert.ok(out.json.recommendations.some((line) => line.includes(`${migration}:2`)));
 });
 
+test("a removed controller route is a contract warning with its line in the base, and an added route is not", () => {
+  const controller = "apps/api/src/users.controller.ts";
+  const routes = '@Controller("users")\nexport class UsersController {\n  @Get(":id")\n  find() {}\n}\n';
+  const dir = repo({ "package.json": "{}\n", [controller]: routes }, [{ id: "ok", command: exitWith(0) }]);
+  write(dir, controller, routes.replace('  @Get(":id")\n', ""));
+  write(dir, "apps/api/src/orders.controller.ts", '@Controller("orders")\n');
+  const out = check(dir, "--auto");
+  assert.equal(out.status, 0, out.stdout);
+  assert.equal(out.json.status, "PASS");
+  assert.deepEqual(
+    out.json.evidence.findings.map(({ pattern, file, line, severity }) => ({ pattern, file, line, severity })),
+    [{ pattern: "contract-route", file: controller, line: 3, severity: "warning" }],
+  );
+  assert.ok(out.json.recommendations.some((line) => line.includes(`${controller}:3`)));
+});
+
+test("removed OpenAPI lines that start with --- or -- keep their line numbers in the base", () => {
+  const openapi = "docs/openapi.yaml";
+  const dir = repo({ "package.json": "{}\n", [openapi]: "---\nopenapi: 3.1.0\n-- x\n" }, [{ id: "ok", command: exitWith(0) }]);
+  write(dir, openapi, "openapi: 3.1.0\n");
+  const out = check(dir, "--auto");
+  assert.equal(out.status, 0, out.stdout);
+  assert.deepEqual(
+    out.json.evidence.findings.map(({ pattern, file, line }) => `${pattern} ${file}:${line}`),
+    [`contract-openapi ${openapi}:1`, `contract-openapi ${openapi}:3`],
+  );
+});
+
+test("without contract files in the diff there is no contract finding", () => {
+  const dir = repo({ "package.json": "{}\n", "src/a.ts": "export const a = 1;\nexport const b = 2;\n" }, [{ id: "ok", command: exitWith(0) }]);
+  write(dir, "src/a.ts", "export const a = 1;\n");
+  const out = check(dir, "--auto");
+  assert.equal(out.status, 0, out.stdout);
+  assert.equal(out.json.status, "PASS");
+  assert.deepEqual(out.json.evidence.findings, []);
+  assert.deepEqual(out.json.evidence.scope.classes.contracts, []);
+});
+
 test("a tracked file with a space in its name still gets pattern findings", () => {
   const dir = repo({ "package.json": "{}\n", "a b.js": "const a = 1;\n" }, [{ id: "ok", command: exitWith(0) }]);
   write(dir, "a b.js", "const a = 1;\ndebugger;\n");
@@ -324,6 +362,7 @@ test("--scope classifies files with the pack", () => {
   write(dir, "package-lock.json", "{}\n");
   write(dir, "prisma/migrations/1_init/migration.sql", "select 1;\n");
   write(dir, "dist/out.js", "x\n");
+  write(dir, "openapi.yaml", "openapi: 3.1.0\n");
   const out = check(dir, "--scope");
   assert.equal(out.status, 0, out.stdout);
   assert.equal(out.json.status, "INFO");
@@ -331,6 +370,7 @@ test("--scope classifies files with the pack", () => {
   assert.deepEqual(classes.lockfiles, ["package-lock.json"]);
   assert.deepEqual(classes.migrations, ["prisma/migrations/1_init/migration.sql"]);
   assert.deepEqual(classes.generated, ["dist/out.js"]);
+  assert.deepEqual(classes.contracts, ["openapi.yaml"]);
 });
 
 test("flow-check-fix keeps its contract under the new name", () => {

@@ -492,6 +492,63 @@ test("a SQL line that starts with ++ inside a hunk keeps the line numbers right"
   assert.deepEqual(gate(repo, { body: ROLLBACK }).rollback.findings, [{ file: MIGRATION_FILE, line: 2, pattern: "migration-drop" }]);
 });
 
+// ─── FS30b: a contract change needs ## Migración y rollback too ────────────────
+
+const SCHEMA_FILE = "packages/schemas/src/user.ts";
+const USER_SCHEMA = "export const User = z.object({\n  id: z.string(),\n  email: z.string(),\n});\n";
+
+test("a removed schema field without ## Migración y rollback blocks with migration-rollback-missing", () => {
+  const repo = branchRepo({ "package.json": manifest(), [SCHEMA_FILE]: USER_SCHEMA });
+  commit(repo, { [SCHEMA_FILE]: USER_SCHEMA.replace("  email: z.string(),\n", "") });
+  const error = gateError(repo, { body: "## Resumen\n\nDrops email." });
+  assert.equal(error.code, "migration-rollback-missing");
+  assert.match(error.message, /packages\/schemas\/src\/user\.ts:3 \(contract-schema-field\)/);
+});
+
+test("a changed schema field with the section is recorded with its line in the base", () => {
+  const repo = branchRepo({ "package.json": manifest(), [SCHEMA_FILE]: USER_SCHEMA });
+  commit(repo, { [SCHEMA_FILE]: USER_SCHEMA.replace("email: z.string()", "email: z.string().email()") });
+  assert.deepEqual(gate(repo, { body: ROLLBACK }).rollback, {
+    status: "DOCUMENTED",
+    findings: [{ file: SCHEMA_FILE, line: 3, pattern: "contract-schema-field" }],
+  });
+});
+
+test("a changed field in a CRLF schema blocks with its line in the base", () => {
+  const crlf = USER_SCHEMA.replace(/\n/g, "\r\n");
+  const repo = branchRepo({ "package.json": manifest(), [SCHEMA_FILE]: crlf });
+  commit(repo, { [SCHEMA_FILE]: crlf.replace("email: z.string()", "email: z.string().email()") });
+  assert.match(gateError(repo, { body: "x" }).message, /user\.ts:3 \(contract-schema-field\)/);
+});
+
+test("an added field, route or export changes no contract and requires no section", () => {
+  const controller = "apps/api/src/users.controller.ts";
+  const repo = branchRepo({ "package.json": manifest(), [SCHEMA_FILE]: USER_SCHEMA, [controller]: '@Controller("users")\nexport class UsersController {}\n' });
+  commit(repo, {
+    [SCHEMA_FILE]: USER_SCHEMA.replace("});", "  name: z.string().optional(),\n});"),
+    [controller]: '@Controller("users")\nexport class UsersController {\n  @Get()\n  list() {}\n}\n',
+    "packages/schemas/src/index.ts": 'export * from "./user";\n',
+  });
+  assert.deepEqual(gate(repo, { body: "x" }).rollback, { status: "NO_RISK", findings: [] });
+});
+
+test("a deleted controller removes its routes and blocks without the section", () => {
+  const controller = "apps/api/src/users.controller.ts";
+  const repo = branchRepo({ "package.json": manifest(), [controller]: '@Controller("users")\nexport class UsersController {}\n' });
+  commit(repo, {}, "feat: drop users", [controller]);
+  const error = gateError(repo, { body: "x" });
+  assert.equal(error.code, "migration-rollback-missing");
+  assert.match(error.message, /users\.controller\.ts:1 \(contract-route\)/);
+});
+
+test("a moved contract file changes no contract", () => {
+  const repo = branchRepo({ "package.json": manifest(), [SCHEMA_FILE]: USER_SCHEMA });
+  fs.mkdirSync(path.join(repo.dir, "packages/schemas/src/users"), { recursive: true });
+  fs.renameSync(path.join(repo.dir, SCHEMA_FILE), path.join(repo.dir, "packages/schemas/src/users/user.ts"));
+  commit(repo, {}, "feat: move");
+  assert.deepEqual(gate(repo, { body: "x" }).rollback, { status: "NO_RISK", findings: [] });
+});
+
 test("without a pack that declares migrations the rule is not covered and never blocks", () => {
   const repo = branchRepo({ "src/a.js": "a\n" });
   commit(repo, { [MIGRATION_FILE]: 'DROP TABLE "User";\n' });

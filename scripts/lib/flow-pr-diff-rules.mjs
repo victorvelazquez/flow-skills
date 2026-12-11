@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { DEFAULT_EXCLUDE, TEST_PATTERNS } from "./diff-size.mjs";
-import { detectPacks, loadPacks, matchesAny, scanAddedLines } from "./flow-check-packs.mjs";
+import { detectPacks, loadPacks, matchesAny, scanAddedLines, scanRemovedLines } from "./flow-check-packs.mjs";
 import { hasBreakingFooter, parseConventionalSubject } from "./flow-pr-drafting.mjs";
 
 // Rules of /flow-pr over the diff of the branch: a `fix` brings a new test, and
@@ -212,41 +212,52 @@ function migration({ title, log, body }) {
   return { status: MIGRATION.test(String(body).replace(/\r\n/g, "\n")) ? "DOCUMENTED" : "WARN" };
 }
 
-// Lines the branch adds to `file`, from `git diff -U0`; the file name comes from
-// the caller, never parsed back from a diff header. With the old name of a move,
-// git pairs both and shows only what really changed. Before the first hunk a
-// `+++` line is the header; inside a hunk it is content.
-function addedLines(root, mergeBase, headOid, file) {
+// Lines of one side of `file` from `git diff -U0`: `+` the branch adds (numbered
+// in the head), `-` it removes or changes (numbered in the base). The file name
+// comes from the caller, never parsed back from a diff header. With the old name
+// of a move, git pairs both and shows only what really changed. Before the first
+// hunk a `+++` or `---` line is the header; inside a hunk it is content.
+function diffLines(root, mergeBase, headOid, file, side) {
   const paths = file.status === "R" ? [file.old, file.path] : [file.path];
   const args = ["diff", "-U0", "-M", "--text", "--no-textconv", "--no-color", "--no-ext-diff", mergeBase, headOid, "--", ...paths];
-  const added = [];
+  const start = side === "+" ? /\+(\d+)/ : /-(\d+)/;
+  const lines = [];
   let next = 0;
   for (const line of must(root, args).split("\n")) {
-    if (line.startsWith("@@")) next = Number(/\+(\d+)/.exec(line)?.[1] ?? 0);
-    else if (next && line.startsWith("+")) added.push([next++, line.slice(1).replace(/\r$/, "")]);
+    if (line.startsWith("@@")) next = Number(start.exec(line)?.[1] ?? 0);
+    else if (next && line.startsWith(side)) lines.push([next++, line.slice(1).replace(/\r$/, "")]);
   }
-  return added;
+  return lines;
 }
 
 // The pack patterns of the `migrations` class over the lines the branch adds to
-// its migration files. A detection without a `## Migración y rollback` heading
-// blocks; no pack with migrations is not covered, never safe.
+// its migration files, and those of the `contracts` class over the lines it
+// removes or changes in its contract files (a deleted contract file removes all
+// of them; a deleted migration adds nothing). A detection without a
+// `## Migración y rollback` heading blocks; no pack with either class is not
+// covered, never safe.
 function rollback({ root, mergeBase, headOid, files, packs, body }) {
   const covered = packs
-    .map((pack) => ({ ...pack, patterns: pack.patterns.filter((pattern) => pattern.class === "migrations") }))
+    .map((pack) => ({ ...pack, patterns: pack.patterns.filter((pattern) => ["migrations", "contracts"].includes(pattern.class)) }))
     .filter((pack) => pack.patterns.length);
   if (!covered.length) return { status: "UNCOVERED", findings: [] };
-  const migrations = files.filter(
-    (file) => file.status !== "D" && !CONTROL.test(file.path) && covered.some((pack) => matchesAny(pack.files.migrations, file.path)),
-  );
-  const linesByFile = Object.fromEntries(migrations.map((file) => [file.path, addedLines(root, mergeBase, headOid, file)]));
-  const findings = scanAddedLines(covered, linesByFile).map(({ file, line, pattern }) => ({ file, line, pattern }));
+  const readable = files.filter((file) => !CONTROL.test(file.path));
+  const inClass = (name, file) => covered.some((pack) => matchesAny(pack.files[name], file.path));
+  const migrations = readable.filter((file) => file.status !== "D" && inClass("migrations", file));
+  const contracts = readable.filter((file) => inClass("contracts", file));
+  const added = Object.fromEntries(migrations.map((file) => [file.path, diffLines(root, mergeBase, headOid, file, "+")]));
+  const removed = Object.fromEntries(contracts.map((file) => [file.path, diffLines(root, mergeBase, headOid, file, "-")]));
+  const findings = [...scanAddedLines(covered, added), ...scanRemovedLines(covered, removed)].map(({ file, line, pattern }) => ({
+    file,
+    line,
+    pattern,
+  }));
   if (!findings.length) return { status: "NO_RISK", findings };
   if (ROLLBACK.test(String(body).replace(/\r\n/g, "\n"))) return { status: "DOCUMENTED", findings };
   const listed = findings.slice(0, MAX_LISTED).map((item) => `${item.file}:${item.line} (${item.pattern})`);
   const more = findings.length > MAX_LISTED ? ` and ${findings.length - MAX_LISTED} more` : "";
   throw gateError(
-    `Risky migration without a ## Migración y rollback section: ${listed.join(", ")}${more}. ` +
+    `Risky migration or contract change without a ## Migración y rollback section: ${listed.join(", ")}${more}. ` +
       "Ask the person how the change is applied and rolled back, add that section to the body, and run /flow-pr again.",
     "migration-rollback-missing",
   );
@@ -289,7 +300,7 @@ function adr({ root, mergeBase, title, log, files, packs, dependencies: deps }) 
  * `regression-test-missing` for a fix without a new test (unless the person's
  * `regressionException`) and `dependency-unjustified` for a new dependency
  * without the person's reason in `dependencyReasons`, and
- * `migration-rollback-missing` for a risky migration whose `body` has no
+ * `migration-rollback-missing` for a risky migration or contract change whose `body` has no
  * `## Migración y rollback` heading. The `docs`, `migration` and `adr` results
  * are warnings only.
  */

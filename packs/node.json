@@ -6,6 +6,7 @@
     "manifests": ["package.json"],
     "lockfiles": ["package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb"],
     "migrations": ["**/prisma/migrations/**", "**/migrations/**/*.sql", "**/drizzle/**/*.sql"],
+    "contracts": ["packages/schemas/**", "*.schema.*", "*.schemas.*", "*.controller.*", "packages/*/index.*", "packages/*/src/index.*", "package.json", "openapi*.json", "openapi*.yaml", "openapi*.yml", "swagger*.json", "swagger*.yaml", "swagger*.yml"],
     "generated": ["**/dist/**", "**/build/**", "**/coverage/**", "**/.next/**", "**/.nuxt/**", "*.min.js", "*.map"]
   },
   "dependencies": {
@@ -180,6 +181,66 @@
       "extensions": [".sql"],
       "class": "migrations",
       "examples": { "file": "prisma/migrations/20261211_init/migration.sql", "detect": "UPDATE \"User\" SET \"active\" = false;", "ignore": "UPDATE \"User\" SET \"active\" = false WHERE \"id\" = 1;" }
+    },
+    {
+      "id": "contract-schema-field",
+      "checklist": "15.4",
+      "severity": "warning",
+      "message": "removes or changes a field of a shared Zod schema; explain the migration and rollback for its consumers in ## Migración y rollback",
+      "regex": "^\\s*([\"']?)[A-Za-z_$][\\w$]*\\1\\??\\s*:\\s*z\\.",
+      "extensions": [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"],
+      "class": "contracts",
+      "lines": "removed",
+      "paths": ["packages/schemas/**", "*.schema.*", "*.schemas.*"],
+      "examples": { "file": "packages/schemas/src/user.ts", "detect": "  email: z.string().email(),", "ignore": "export const User = z.object({" }
+    },
+    {
+      "id": "contract-route",
+      "checklist": "15.4",
+      "severity": "warning",
+      "message": "removes or changes a controller route; explain the migration and rollback for its consumers in ## Migración y rollback",
+      "regex": "@(Controller|Get|Post|Put|Patch|Delete|Options|Head|All)\\s*\\(",
+      "extensions": [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"],
+      "class": "contracts",
+      "lines": "removed",
+      "paths": ["*.controller.*"],
+      "examples": { "file": "apps/api/src/users.controller.ts", "detect": "  @Get(\":id\")", "ignore": "  constructor(private readonly users: UsersService) {}" }
+    },
+    {
+      "id": "contract-export",
+      "checklist": "15.4",
+      "severity": "warning",
+      "message": "removes or changes an export of a shared package; explain the migration and rollback for its consumers in ## Migración y rollback",
+      "regex": "^\\s*export\\b",
+      "extensions": [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"],
+      "class": "contracts",
+      "lines": "removed",
+      "paths": ["packages/*/index.*", "packages/*/src/index.*", "packages/schemas/**"],
+      "examples": { "file": "packages/schemas/src/index.ts", "detect": "export * from \"./user\";", "ignore": "import { z } from \"zod\";" }
+    },
+    {
+      "id": "contract-package-exports",
+      "checklist": "15.4",
+      "severity": "warning",
+      "message": "removes or changes an entry of the package exports map; explain the migration and rollback for its consumers in ## Migración y rollback",
+      "regex": "^\\s*\"(exports|\\.(/[^\"]*)?)\"\\s*:",
+      "extensions": [".json"],
+      "class": "contracts",
+      "lines": "removed",
+      "paths": ["package.json"],
+      "examples": { "file": "packages/schemas/package.json", "detect": "    \"./user\": \"./dist/user.js\",", "ignore": "  \"version\": \"1.2.0\"," }
+    },
+    {
+      "id": "contract-openapi",
+      "checklist": "14.2",
+      "severity": "warning",
+      "message": "removes or changes a line of the OpenAPI document; explain the migration and rollback for its consumers in ## Migración y rollback",
+      "regex": "\\S",
+      "extensions": [".json", ".yaml", ".yml"],
+      "class": "contracts",
+      "lines": "removed",
+      "paths": ["openapi*.json", "openapi*.yaml", "openapi*.yml", "swagger*.json", "swagger*.yaml", "swagger*.yml"],
+      "examples": { "file": "docs/openapi.yaml", "detect": "  /users/{id}:", "ignore": "   " }
     }
   ],
   "review": {
