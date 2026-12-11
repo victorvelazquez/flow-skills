@@ -779,7 +779,8 @@ function auto(cwd, flags) {
   const frontend = detectFrontend(cwd);
   const scopeInfo = getScopeInfo(cwd, flags);
   const inventory = buildInventory(cwd, scopeInfo.files);
-  const mode = resolveMode(cwd, frontend.detected, inventory.frontendFileCount, config?.guide);
+  const guide = typeof config?.guide === "string" ? config.guide : null;
+  const mode = resolveMode(cwd, frontend.detected, inventory.frontendFileCount, guide);
   const summary = buildSummary(mode, inventory, scopeInfo);
   const findings = config ? uiFindings(changedUiLines(scopeInfo.files, flags), config) : [];
   const pendingScreens = config && !dryRun ? recordPendingScreens(cwd, config, inventory.screens) : null;

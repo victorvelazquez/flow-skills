@@ -176,6 +176,17 @@ test("the pending-screens file is the one the configuration names", () => {
   assert.equal(fs.existsSync(path.join(dir, "docs/PANTALLAS-PENDIENTES.md")), false);
 });
 
+test("a guide that is not a path is ignored, like any mistyped key", () => {
+  const dir = repo({}, { guide: 5 });
+  write(dir, "src/pages/Clients.tsx", "export default function Clients() { return null; }\n");
+
+  const result = ui(dir, "--auto");
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.json.mode, "baseline");
+  assert.equal(result.json.uiGuidePath, null);
+});
+
 test("without .flow/ui.json --auto keeps its previous result and writes nothing", () => {
   const dir = repo();
   write(dir, "src/pages/Clients.tsx", "export default function Clients() { return <b>Hola</b>; }\n");
