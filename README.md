@@ -28,6 +28,7 @@ Pi reads the package in place; nothing is copied. Register this folder as a pack
     "hosts/pi/prompts/flow-commit.md",
     "hosts/pi/prompts/flow-learn.md",
     "hosts/pi/prompts/flow-next.md",
+    "hosts/pi/prompts/flow-playbook-sync.md",
     "hosts/pi/prompts/flow-pr.md"
   ],
   "skills": [
@@ -36,12 +37,13 @@ Pi reads the package in place; nothing is copied. Register this folder as a pack
     "skills/flow-commit",
     "skills/flow-learn",
     "skills/flow-next",
+    "skills/flow-playbook-sync",
     "skills/flow-pr"
   ]
 }
 ```
 
-The `prompts` and `skills` lists are filters: only what you list is loaded. Omit them to load everything `package.json` declares. A skill gets a `/flow-*` slash command only if it has a prompt in `hosts/pi/prompts/`; today that is `flow-avance`, `flow-base`, `flow-commit`, `flow-learn`, `flow-next`, `flow-pr`, `flow-ship` and `flow-review`. `/flow-pr` sends you to `/flow-review` when it blocks with `review-missing`, so list both when you filter.
+The `prompts` and `skills` lists are filters: only what you list is loaded. Omit them to load everything `package.json` declares. A skill gets a `/flow-*` slash command only if it has a prompt in `hosts/pi/prompts/`; today that is `flow-avance`, `flow-base`, `flow-commit`, `flow-learn`, `flow-next`, `flow-pr`, `flow-ship`, `flow-review` and `flow-playbook-sync`. `/flow-pr` sends you to `/flow-review` when it blocks with `review-missing`, and `/flow-base` suggests `/flow-playbook-sync`, so list them together when you filter.
 
 ### Agents (manual step)
 
@@ -73,7 +75,7 @@ Model routing (`model:` and `thinking:` lines) is local configuration added to t
 | `flow-learn` | Study queue, concise lessons, Obsidian notes and glossary; slash command only |
 | `flow-next` | Take the next task of `docs/ROADMAP.md`: start it when it is ready, or show a summary and wait for confirmation; never commits or opens PRs |
 | `flow-playbook-compare` | Read-only neutral playbook replacement candidates |
-| `flow-playbook-sync` | Previewed project/playbook comparison; run by hand (`/flow-base` suggests it, `/flow-pr` never runs it) |
+| `flow-playbook-sync` | Previewed project/playbook comparison; run by hand with `/flow-playbook-sync [--init | --reset] [--dry-run]` (`/flow-base` suggests it, `/flow-pr` never runs it) |
 | `flow-pr` | Prepared and verified pull-request workflow; counts the handwritten lines of the branch (without lockfiles, generated files or tests; `.flow/size.json` adds patterns), warns past 450 and blocks past 600 with `size-exceeded` unless the person's `sizeException` in the intent adds a `## Tamaño` section and the `size-exception` label; requires the `/flow-check` evidence of the branch (renews it when stale), blocks with `checks-failed`, adds a `## Chequeos locales` section to the PR body («no cubierto» without `.flow/checks.json`) and, with `commitStatus: true` in the intent, publishes the `flow/local-checks` commit status; requires the `/flow-review` of the branch (prepares it again, so verdicts of unchanged items carry over), blocks with `review-missing` while an item has no verdict (in high risk also the full review; the person may lower it with `riskException` or raise it with `risk: "high"` in the intent) and adds a `## Revisión` section («no cubierto» without a review pack); blocks with `migration-rollback-missing` when a migration drops, renames or retypes data, or a contract (Zod field, route, export, OpenAPI) is removed or changed, without a `## Migración y rollback` section in the body |
 | `flow-refactor` | Read-only code-smell detection on the changed lines, with a Flow Debt draft per finding; `flow-commit` runs the same rules and blocks on `debugger` and empty `catch` |
 | `flow-request` | Single-target local contract-request preview and host-approved execution |
