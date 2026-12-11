@@ -12,10 +12,13 @@
  *   node flow-ui.mjs --auto [--scope <path>] [--since <ref>] [--staged] [--working-tree] [--dry-run]
  *   node flow-ui.mjs --detect
  *   node flow-ui.mjs --scope [--since <ref>] [--staged] [--working-tree]
+ *   node flow-ui.mjs --init [--confirm]
  */
 
 import { execSync } from "child_process";
 import { runSafe, parseArgs, exists, WALK_SKIP_DIRS, walkDir } from "./lib/helpers.mjs";
+import { addedLines, changedFiles, git, names } from "./lib/git-scope.mjs";
+import { proposeUiConfig, readUiConfig, recordPendingScreens, uiFindings, UI_CONFIG_PATH } from "./lib/ui-rules.mjs";
 import process from "process";
 import path from "path";
 import fs from "fs";
@@ -312,8 +315,9 @@ function detectFrontend(cwd) {
 
 // ─── Mode resolution ────────────────────────────────────────────────────────
 
-function resolveMode(cwd, frontendDetected, frontendFilesInScope = 0) {
-  const uiGuidePath = "docs/ui-guide.md";
+// `guide` is the project's own standard from .flow/ui.json; without it, docs/ui-guide.md.
+function resolveMode(cwd, frontendDetected, frontendFilesInScope = 0, guide = null) {
+  const uiGuidePath = guide || "docs/ui-guide.md";
   const uiChecklistPath = "docs/ui-review-checklist.md";
   const guideExists = exists(uiGuidePath);
 
@@ -322,7 +326,7 @@ function resolveMode(cwd, frontendDetected, frontendFilesInScope = 0) {
       mode: "project",
       uiGuidePath,
       uiChecklistPath: exists(uiChecklistPath) ? uiChecklistPath : null,
-      reason: "ui-guide.md found — comparing components against guide",
+      reason: `${path.basename(uiGuidePath)} found — comparing components against guide`,
     };
   }
 
@@ -717,15 +721,68 @@ function scopeCmd(cwd, flags) {
   });
 }
 
+// ─── --init ─────────────────────────────────────────────────────────────────
+
+// Proposes .flow/ui.json from what the repo shows; only --confirm writes it, and never over an existing one.
+function init(cwd, flags) {
+  if (fs.existsSync(path.join(cwd, UI_CONFIG_PATH))) {
+    output({ success: false, error: `${UI_CONFIG_PATH} already exists: edit it by hand, or delete it to propose a new one` });
+    process.exit(1);
+  }
+  const pkg = readJsonFile(cwd, "package.json") || {};
+  const config = proposeUiConfig(cwd, { ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}) });
+  const confirmed = flags["confirm"] === true;
+  if (confirmed) {
+    fs.mkdirSync(path.join(cwd, ".flow"), { recursive: true });
+    fs.writeFileSync(path.join(cwd, UI_CONFIG_PATH), JSON.stringify(config, null, 2) + "\n");
+  }
+  output({
+    success: true,
+    path: UI_CONFIG_PATH,
+    config,
+    written: confirmed,
+    nextAction: confirmed ? "ui-config-written" : "confirm-ui-config",
+  });
+}
+
+// ─── Changed lines ──────────────────────────────────────────────────────────
+
+// The lines the change added to the frontend files in scope: against HEAD, or the
+// merge base with --since; untracked files count whole. Outside git, nothing.
+function changedUiLines(files, flags) {
+  if (git(["rev-parse", "--is-inside-work-tree"], { allowFail: true }) === null) return {};
+  const since = typeof flags["since"] === "string" ? flags["since"] : null;
+  const base = since
+    ? git(["merge-base", since, "HEAD"], { allowFail: true })?.trim() || null
+    : git(["rev-parse", "--verify", "-q", "HEAD"], { allowFail: true })?.trim() || null;
+  const untracked = new Set(names(git(["ls-files", "-z", "--others", "--exclude-standard"])));
+  return addedLines({
+    files: files.filter((file) => isFrontendFile(file) && !isTestFile(file) && fs.existsSync(file)),
+    base,
+    untracked,
+    renamedFrom: base ? changedFiles(base).renamedFrom : new Map(),
+  });
+}
+
 // ─── --auto ─────────────────────────────────────────────────────────────────
 
 function auto(cwd, flags) {
   const dryRun = hasTruthyFlag(flags["dry-run"]);
+  let uiConfig;
+  try {
+    uiConfig = readUiConfig(cwd);
+  } catch (error) {
+    output({ success: false, error: error.message });
+    process.exit(1);
+  }
+  const config = uiConfig.config;
   const frontend = detectFrontend(cwd);
   const scopeInfo = getScopeInfo(cwd, flags);
   const inventory = buildInventory(cwd, scopeInfo.files);
-  const mode = resolveMode(cwd, frontend.detected, inventory.frontendFileCount);
+  const mode = resolveMode(cwd, frontend.detected, inventory.frontendFileCount, config?.guide);
   const summary = buildSummary(mode, inventory, scopeInfo);
+  const findings = config ? uiFindings(changedUiLines(scopeInfo.files, flags), config) : [];
+  const pendingScreens = config && !dryRun ? recordPendingScreens(cwd, config, inventory.screens) : null;
 
   const result = {
     success: true,
@@ -751,6 +808,9 @@ function auto(cwd, flags) {
     warnings: summary.warnings,
     summary: summary.summary,
     reason: mode.reason,
+    uiConfig: { path: uiConfig.path, present: uiConfig.present },
+    findings,
+    pendingScreens,
     nextAction: dryRun
       ? "dry-run-complete"
       : summary.docsOnly
@@ -779,6 +839,7 @@ function printHelp() {
       "  node flow-ui.mjs --auto --module \"clients form\"",
       "  node flow-ui.mjs --detect",
       "  node flow-ui.mjs --scope [--since <ref>] [--staged] [--working-tree]",
+      "  node flow-ui.mjs --init [--confirm]",
       "",
       "Modes (auto-detected):",
       "  project   — docs/ui-guide.md exists, compare against it",
@@ -793,6 +854,8 @@ function printHelp() {
       "  --since <ref>     Compare against a git ref (branch/tag/commit)",
       "  --staged          Only staged changes",
       "  --working-tree    Staged + unstaged + untracked (default)",
+      "  --init            Propose .flow/ui.json from what the repo shows",
+      "  --confirm         With --init: write the proposed .flow/ui.json",
     ].join("\n") + "\n",
   );
 }
@@ -802,7 +865,9 @@ function printHelp() {
 const cwd = process.cwd();
 const flags = parseArgs();
 
-if (flags["auto"]) {
+if (flags["init"]) {
+  init(cwd, flags);
+} else if (flags["auto"]) {
   auto(cwd, flags);
 } else if (flags["detect"]) {
   detect(cwd);
