@@ -69,6 +69,55 @@ test("a failing stage stops: it shows the blocker, names the command that contin
   assert.match(PROMPT(), /never retry on your own/);
 });
 
+// FS28: the chain carries the gates of both transactions. It stops at the first one that blocks and names it, never skips it (no exception
+// field is ever filled on the person's behalf) and runs no check of its own, so the gates reuse the evidence bound to the same tree.
+const GATES = {
+  "secret-detected": "/flow-commit",
+  "code-smell-blocked": "/flow-commit",
+  "refactor-config-invalid": "/flow-commit",
+  "size-exceeded": "/flow-pr",
+  "size-config-invalid": "/flow-pr",
+  "regression-test-missing": "/flow-pr",
+  "dependency-unjustified": "/flow-pr",
+  "checks-failed": "/flow-pr",
+  "review-missing": "/flow-pr",
+};
+
+test("every blocking gate of /flow-commit and /flow-pr is named in the gate table with the stage it belongs to", () => {
+  const s = SKILL();
+  assert.match(s, /## Gates/);
+  for (const [code, stage] of Object.entries(GATES)) {
+    const row = s.split("\n").find((line) => line.startsWith(`| \`${code}\` |`));
+    assert.ok(row, `gate row for ${code}`);
+    assert.ok(row.includes(`\`${stage}\``), `${code} belongs to ${stage}`);
+  }
+});
+
+test("a blocked gate stops the chain at the first one and the answer names its code, its stage and how to continue", () => {
+  const s = SKILL();
+  assert.match(s, /stops at the first gate that blocks/i);
+  assert.match(s, /name the gate (code|that blocked)/i);
+  assert.match(PROMPT(), /name the gate that blocked/);
+});
+
+test("the chain never skips a gate: it never fills an exception, a reason or a risk change on the person's behalf", () => {
+  const s = SKILL();
+  assert.match(s, /never skip a gate/i);
+  for (const field of ["sizeException", "regressionException", "dependencyReasons", "riskException", "smellIgnores"]) {
+    assert.ok(s.includes(`\`${field}\``), field);
+  }
+  assert.match(s, /only through `\/flow-commit` or `\/flow-pr` itself/i);
+  assert.match(PROMPT(), /never skip a gate/i);
+});
+
+test("the chain runs no check of its own; /flow-pr reuses check evidence only when it is fresh for the commit it publishes", () => {
+  const s = SKILL();
+  assert.match(s, /never run `\/flow-check`, `\/flow-review`/i);
+  assert.match(s, /same tree/i);
+  assert.match(s, /reuses `\/flow-check` evidence only when it is fresh for the commit it publishes/);
+  assert.match(s, /carrying over the stored verdicts/);
+});
+
 test("the stages follow the state of Git, so the command can be run again: dirty tree commits then publishes, a clean branch only publishes, a clean base branch has nothing to ship", () => {
   const s = SKILL();
   for (const part of ["git status --porcelain", "git diff --cached --name-only", "origin/HEAD"]) assert.ok(s.includes(part), part);
