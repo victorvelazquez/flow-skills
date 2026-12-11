@@ -8,7 +8,7 @@ import path from "node:path";
 const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "hosts", "pi", "prompts");
 const read = (f) => readFileSync(path.join(dir, f), "utf8");
 
-for (const f of ["flow-next.md", "flow-ship.md", "flow-base.md", "flow-commit.md", "flow-pr.md"]) {
+for (const f of ["flow-next.md", "flow-ship.md", "flow-base.md", "flow-commit.md", "flow-pr.md", "flow-playbook-sync.md"]) {
   test(`${f} tells the agent to answer the person in Spanish and keep artifacts and identifiers unchanged`, () => {
     const p = read(f);
     assert.match(p, /Always respond to the person in Spanish/);
