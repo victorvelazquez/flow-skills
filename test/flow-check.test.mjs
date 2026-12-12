@@ -395,8 +395,9 @@ test("the old names are gone and nothing outside history still points to them", 
   for (const entry of ["scripts/flow-check.mjs", "scripts/flow-check-fix.mjs", "scripts/lib/flow-check-packs.mjs", "scripts/lib/flow-check-legacy.mjs", "scripts/lib/flow-check-budgets.mjs", "packs/**"]) {
     assert.ok(pkg.files.includes(entry), entry);
   }
-  // The roadmap, the fichas and the ADR tell the history of the rename; everything else must use the new names.
-  const skip = new Set(["docs/ROADMAP.md", "docs/adr/0001-nucleo-agnostico.md", "test/flow-check.test.mjs"]);
+  // The roadmap, the fichas, the ADR and the changelog release-please generates from the commits tell the
+  // history of the rename; everything else must use the new names.
+  const skip = new Set(["docs/ROADMAP.md", "docs/adr/0001-nucleo-agnostico.md", "CHANGELOG.md", "test/flow-check.test.mjs"]);
   // Only files git knows about: ignored local files (generated registries, .panel/) are not part of the package.
   const listed = spawnSync("git", ["ls-files", "--cached", "--others", "--exclude-standard"], { cwd: root, encoding: "utf8" });
   assert.equal(listed.status, 0, listed.stderr);
