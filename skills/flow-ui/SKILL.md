@@ -115,7 +115,11 @@ Three layers: the generic catalog lives here, the configuration in each repo, an
   "icons": "lucide-react",
   "i18n": "src/locales",
   "pendingScreens": "docs/PANTALLAS-PENDIENTES.md",
-  "guide": "docs/ui-guide.md"
+  "guide": "docs/ui-guide.md",
+  "baseUrl": "http://localhost:5173",
+  "screens": [{ "file": "src/pages/Ventas.tsx", "path": "/ventas" }, { "file": "src/pages/clientes/*.tsx", "path": "/clientes" }],
+  "viewports": [{ "name": "mobile", "width": 375, "height": 812 }, { "name": "desktop", "width": 1280, "height": 800 }],
+  "themes": ["light", "dark"]
 }
 ```
 
@@ -139,6 +143,14 @@ With `.flow/ui.json`, `--auto` returns `findings` (`rule`, `file`, `line`, `mess
 ## Screens pending human review
 
 With `.flow/ui.json` and without `--dry-run`, `--auto` adds each changed screen once to the file `pendingScreens` names (`docs/PANTALLAS-PENDIENTES.md` by default) and returns `pendingScreens` (`path`, `added`). Whoever reviews a screen removes its line. Tell the person which screens were added.
+
+## Visual review: `--run`
+
+`node "$SCRIPT" --run [--since <ref>] [--unit <ID>]` opens every changed screen that has a route in `screens` (`file` may be a glob, `*` within one folder, `**` across folders) at `baseUrl + path`, in every `viewports` size (default mobile 375x812 and desktop 1280x800) and every `themes` value (`light`, `dark`; default `light`), with the project's own Playwright (`playwright` or `@playwright/test`) and `@axe-core/playwright` (ADR 0003). It saves one screenshot per screen, size and theme in `capturas/<unit>/` (default unit: the branch) and adds `capturas/` to `.git/info/exclude`, so the screenshots never reach a commit. It writes nothing else; the pending list stays with `--auto`.
+
+It returns `visual` (`status`, `reason`, `message`, `captures`, `findings`, `unmapped`). `findings` are warnings with `rule`, `file`, `route`, `viewport`, `theme` and `message`: `ui-axe` (an axe WCAG AA violation), `ui-overflow` (the page scrolls horizontally) and `ui-touch-target` (an interactive element under 24x24 px, WCAG 2.5.8; inline links in text are exempt). A changed screen without a route is listed in `unmapped`: sin ruta, no cubierta.
+
+`status` is `UNCOVERED`, never a pass, with `reason` `no-config`, `no-screens`, `no-base-url`, `no-routes`, `playwright-missing`, `playwright-broken` (installed but failed to load), `browser-unavailable` or `server-unreachable`; relay its `message`, which says what to do (install or reinstall Playwright and axe in the project, run `npx playwright install chromium`, or start the dev server: flow-skills never starts it). An invalid `baseUrl`, `screens`, `viewports` or `themes` fails with the key named.
 
 ## Validation modes
 

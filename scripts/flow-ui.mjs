@@ -19,6 +19,7 @@ import { execSync } from "child_process";
 import { runSafe, parseArgs, exists, WALK_SKIP_DIRS, walkDir } from "./lib/helpers.mjs";
 import { addedLines, changedFiles, git, names } from "./lib/git-scope.mjs";
 import { proposeUiConfig, readUiConfig, recordPendingScreens, uiFindings, UI_CONFIG_PATH } from "./lib/ui-rules.mjs";
+import { runVisualReview } from "./lib/ui-visual.mjs";
 import process from "process";
 import path from "path";
 import fs from "fs";
@@ -824,6 +825,45 @@ function auto(cwd, flags) {
   output(result);
 }
 
+// ─── --run ──────────────────────────────────────────────────────────────────
+
+// The unit names the captures folder: --unit, else the branch; never a path.
+function unitName(flags) {
+  const given = typeof flags["unit"] === "string" ? flags["unit"] : git(["branch", "--show-current"], { allowFail: true })?.trim();
+  return (given || "sin-unidad").replace(/[^A-Za-z0-9._-]+/g, "-");
+}
+
+// The browser pass over the changed screens. It writes only the captures; the
+// pending list stays with --auto, so /flow-pr can run it on a clean tree.
+async function runCmd(cwd, flags) {
+  const fail = (error) => {
+    output({ success: false, error: error.message });
+    process.exit(1);
+  };
+  let uiConfig;
+  try {
+    uiConfig = readUiConfig(cwd);
+  } catch (error) {
+    fail(error);
+  }
+  const scopeInfo = getScopeInfo(cwd, flags);
+  const screens = buildInventory(cwd, scopeInfo.files).screens;
+  const unit = unitName(flags);
+  let visual;
+  if (!uiConfig.present) {
+    visual = { status: "UNCOVERED", reason: "no-config", message: `create ${UI_CONFIG_PATH} with /flow-ui --init`, captures: [], findings: [], unmapped: screens };
+  } else if (!screens.length) {
+    visual = { status: "UNCOVERED", reason: "no-screens", message: "no changed screen in scope", captures: [], findings: [], unmapped: [] };
+  } else {
+    try {
+      visual = await runVisualReview({ cwd, unit, config: uiConfig.config, screens });
+    } catch (error) {
+      fail(error);
+    }
+  }
+  output({ success: true, mode: "run", unit, screens, visual });
+}
+
 function hasTruthyFlag(value) {
   if (value === true) return true;
   const normalized = String(value || "").toLowerCase();
@@ -841,6 +881,7 @@ function printHelp() {
       "  node flow-ui.mjs --detect",
       "  node flow-ui.mjs --scope [--since <ref>] [--staged] [--working-tree]",
       "  node flow-ui.mjs --init [--confirm]",
+      "  node flow-ui.mjs --run [--since <ref>] [--unit <ID>]",
       "",
       "Modes (auto-detected):",
       "  project   — docs/ui-guide.md exists, compare against it",
@@ -857,6 +898,9 @@ function printHelp() {
       "  --working-tree    Staged + unstaged + untracked (default)",
       "  --init            Propose .flow/ui.json from what the repo shows",
       "  --confirm         With --init: write the proposed .flow/ui.json",
+      "  --run             Open the changed screens with the project's Playwright and axe;",
+      "                    captures go to capturas/<unit>/ (ignored by Git)",
+      "  --unit <ID>       With --run: the captures folder (default: the branch)",
     ].join("\n") + "\n",
   );
 }
@@ -868,6 +912,8 @@ const flags = parseArgs();
 
 if (flags["init"]) {
   init(cwd, flags);
+} else if (flags["run"]) {
+  await runCmd(cwd, flags);
 } else if (flags["auto"]) {
   auto(cwd, flags);
 } else if (flags["detect"]) {

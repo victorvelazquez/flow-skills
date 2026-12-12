@@ -10,6 +10,8 @@
  *   --stash [<branch-or-alias>]                   Direct switch carrying a dirty worktree: stash (incl. untracked) → switch → update → pop
  *                                                 A fast-forward adds `playbookSync`: whether the pulled changes touch
  *                                                 dependencies, infrastructure or patterns (suggests /flow-playbook-sync)
+ *                                                 With .flow/ui.json, a successful switch adds `pendingScreens`
+ *                                                 ({ path, count }) when screens still wait for a review
  *   --checkout --branch <name> [--pull]           Checkout local/remote branch → JSON
  *   --delete --branch <name>                      Delete local branch → JSON
  *   --delete --branch <name> --force              Force delete local branch → JSON
@@ -34,6 +36,7 @@ import {
   PROTECTED_BRANCHES as PROTECTED_BRANCH_NAMES,
 } from "./lib/helpers.mjs";
 import { playbookSignals } from "./lib/playbook-signals.mjs";
+import { countPendingScreens, readUiConfig } from "./lib/ui-rules.mjs";
 
 const TEMPLATES_DIR = path.join(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -622,6 +625,21 @@ function playbookSyncSuggestion(beforeOid) {
   }
 }
 
+// Advisory like the playbook suggestion: no UI config, an invalid one or nothing pending adds nothing.
+function pendingScreensReport() {
+  try {
+    const root = runGitSafe(["rev-parse", "--show-toplevel"]);
+    if (!root.ok) return null;
+    const ui = readUiConfig(root.output);
+    if (!ui.present) return null;
+    const pending = countPendingScreens(root.output, ui.config);
+    return pending.count > 0 ? pending : null;
+  } catch {
+    // An unreadable .flow/ui.json is reported by /flow-ui, never by a branch switch.
+    return null;
+  }
+}
+
 function stashRef() {
   const result = runGitSafe(["rev-parse", "-q", "--verify", "refs/stash"]);
   return result.ok ? result.output : null;
@@ -845,6 +863,7 @@ function checkoutDirectBranch(
     stashResult = { stashed: true, stashRestored: true };
   }
 
+  const pendingScreens = pendingScreensReport();
   output({
     success: true,
     mode: "direct",
@@ -864,6 +883,7 @@ function checkoutDirectBranch(
           ? "tracking-checkout"
           : "none",
     ...(playbookSync ? { playbookSync } : {}),
+    ...(pendingScreens ? { pendingScreens } : {}),
     ...stashResult,
     nextAction: "done",
   });

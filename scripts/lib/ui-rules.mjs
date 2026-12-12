@@ -108,9 +108,21 @@ export function uiFindings(linesByFile, config) {
   return findings;
 }
 
+const pendingScreensPath = (config) =>
+  typeof config.pendingScreens === "string" ? config.pendingScreens : DEFAULT_PENDING_SCREENS;
+
+/** How many screens still wait for a review (`- [ ] ` lines); 0 when the file does not exist. */
+export function countPendingScreens(cwd, config) {
+  const target = pendingScreensPath(config);
+  const file = path.join(cwd, target);
+  if (!fs.existsSync(file)) return { path: target, count: 0 };
+  const count = fs.readFileSync(file, "utf8").split(/\r?\n/).filter((line) => line.startsWith("- [ ] ")).length;
+  return { path: target, count };
+}
+
 /** Adds the screens the file does not list yet; returns the path and what it added. */
 export function recordPendingScreens(cwd, config, screens) {
-  const target = typeof config.pendingScreens === "string" ? config.pendingScreens : DEFAULT_PENDING_SCREENS;
+  const target = pendingScreensPath(config);
   const file = path.join(cwd, target);
   const current = fs.existsSync(file)
     ? fs.readFileSync(file, "utf8")

@@ -27,6 +27,7 @@ import { sizeGate, withoutSize, withSize } from "./lib/diff-size.mjs";
 import { reviewGate, withoutReview, withReview } from "./lib/flow-pr-review.mjs";
 import { rulesGate, withoutRules, withRules } from "./lib/flow-pr-diff-rules.mjs";
 import { criteriaGate, withCriteria, withoutCriteria } from "./lib/flow-pr-criteria.mjs";
+import { uiGate, withoutUi, withUi } from "./lib/flow-pr-ui.mjs";
 import { inspect } from "./lib/flow-pr-inspection.mjs";
 import { resolveTempRoot } from "./lib/flow-pr-temp.mjs";
 
@@ -357,6 +358,8 @@ function intentTemplate(snapshot) {
     regressionException: null,
     criteriaEvidence: null,
     dependencyReasons: null,
+    uiPilot: null,
+    uiReviewed: false,
     labels: { add: [], remove: [] },
     updateExisting: ["title", "body", "draft", "labels"],
     deliveryMode:
@@ -475,6 +478,7 @@ function approvalSummary(request) {
       adr: request.rules.adr,
     },
     criteria: request.criteria,
+    ui: request.ui,
     localChecks: {
       status: request.checks.status,
       reason: request.checks.reason,
@@ -558,7 +562,7 @@ function finalize(handle, verbose) {
     // real one. Removing one marker can splice another one together, so strip
     // until nothing changes; every pass only removes text, so it ends.
     let clean = intent.body;
-    const strip = (text) => withoutCriteria(withoutRules(withoutSize(withoutReview(withoutEvidence(text)))));
+    const strip = (text) => withoutUi(withoutCriteria(withoutRules(withoutSize(withoutReview(withoutEvidence(text))))));
     for (let next = strip(clean); next !== clean; next = strip(clean)) clean = next;
     // The diff rules read only git and the packs: cheap, before anything runs.
     substep = "rules";
@@ -596,7 +600,19 @@ function finalize(handle, verbose) {
       risk: intent.risk ?? null,
       riskException: intent.riskException ?? null,
     });
-    const body = withCriteria(withReview(withRules(withSize(withEvidence(clean, local), size), rules), review), criteria);
+    // The visual review opens a browser: the most expensive gate, so it goes last.
+    substep = "ui";
+    const ui = uiGate({
+      root: snapshot.root,
+      baseOid: snapshot.base.oid,
+      unit: criteria.task ?? snapshot.branch,
+      uiPilot: intent.uiPilot ?? null,
+      uiReviewed: intent.uiReviewed === true,
+    });
+    const body = withUi(
+      withCriteria(withReview(withRules(withSize(withEvidence(clean, local), size), rules), review), criteria),
+      ui,
+    );
     // Only the script sets the size-exception label: it adds it for an
     // exception and removes it from an existing PR once there is none.
     const exception = size.status === "EXCEPTION";
@@ -646,6 +662,7 @@ function finalize(handle, verbose) {
       review,
       rules,
       criteria,
+      ui,
     });
     const changes = changedFields(snapshot.pr.exact, { ...intent, body, labels });
     const missing = changes.filter(
@@ -852,6 +869,15 @@ try {
       code: "review",
       message:
         "Run /flow-review on the branch, record the missing verdicts, and run /flow-pr again; nothing was pushed or published.",
+    },
+    "ui-review-pending": {
+      code: "review-screens",
+      message:
+        "Look at the captures and findings, then set intent.uiReviewed to true, or set intent.uiPilot to \"auto-nowait\" to publish and leave the screens pending; nothing was pushed or published.",
+    },
+    "ui-config-invalid": {
+      code: "fix-ui-config",
+      message: "Fix .flow/ui.json and run /flow-pr again; nothing was pushed or published.",
     },
   };
   const failedChecks =

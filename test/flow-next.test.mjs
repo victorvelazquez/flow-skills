@@ -107,6 +107,20 @@ test("## Specs with S# count as criteria; the question is asked once per task, n
   assert.match(s, /`criteria-unverified`/);
 });
 
+test("a UI task ([ui] at the start of Notas or Tipo: interfaz in its ficha) is not taken with more than 10 pending screens; other tasks are not affected", () => {
+  const s = SKILL();
+  assert.match(s, /`Notas` START with `\[ui\]`/);
+  assert.match(s, /`Tipo: interfaz`/);
+  assert.match(s, /`\.flow\/ui\.json`/);
+  assert.match(s, /`pendingScreens`/);
+  assert.match(s, /`docs\/PANTALLAS-PENDIENTES\.md`/);
+  assert.match(s, /`- \[ \] `/);
+  assert.match(s, /more than 10 pending screens/i);
+  assert.match(s, /\| More than 10 pending screens and the row is a UI task \|/);
+  assert.match(s, /removes the reviewed ones from the file/i);
+  assert.match(s, /tasks that are not UI tasks are not affected/i);
+});
+
 test("the task stays in the principal conversation, but the harness's read-only verification and exploration are not suppressed; no agent is named", () => {
   for (const t of [SKILL(), PROMPT()]) {
     assert.doesNotMatch(t, /Do not delegate|No delegation/);

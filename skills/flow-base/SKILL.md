@@ -48,4 +48,4 @@ Use this workflow to return to the base branch (updated and clean) or to select,
 
 ## Output Contract
 
-Return the runtime status, resolved branch when present, update strategy/result, the `AGENTS.md` blocks offered or applied, the `/flow-playbook-sync` suggestion when `playbookSync.status` is `SUGGEST`, and required next action. For bare listing, preserve runtime-formatted output verbatim.
+Return the runtime status, resolved branch when present, update strategy/result, the `AGENTS.md` blocks offered or applied, the `/flow-playbook-sync` suggestion when `playbookSync.status` is `SUGGEST`, the pending-screens count when the result carries `pendingScreens` (for example «Quedan 3 pantallas pendientes de revisión en `docs/PANTALLAS-PENDIENTES.md`»; advisory, it never blocks the cycle), and required next action. For bare listing, preserve runtime-formatted output verbatim.
