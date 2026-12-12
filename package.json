@@ -98,6 +98,7 @@
     "scripts/lib/git-scope.mjs",
     "scripts/lib/helpers.mjs",
     "scripts/lib/playbook-signals.mjs",
+    "scripts/lib/release-setup.mjs",
     "scripts/lib/process-control.mjs",
     "scripts/lib/scope.mjs",
     "scripts/lib/secret-scan.mjs",
@@ -124,7 +125,8 @@
     "skills/flow-review/**",
     "skills/flow-ui/**",
     "skills/ui-design-system/**",
-    "templates/agents/**"
+    "templates/agents/**",
+    "templates/release/**"
   ],
   "license": "MIT"
 }
