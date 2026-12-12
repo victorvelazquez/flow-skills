@@ -17,6 +17,8 @@
  *   --delete --branch <name> --force              Force delete local branch → JSON
  *   --agents-blocks                               Compare AGENTS.md blocks with templates/agents/ → JSON (read-only)
  *   --agents-blocks --apply --block <a,b>         Insert missing / update outdated AGENTS.md blocks → JSON
+ *   --release-setup                               Report which release-please files of templates/release/ are missing → JSON (read-only)
+ *   --release-setup --apply                       Create the missing release-please files, never overwriting one → JSON
  */
 
 import { execFileSync } from "child_process";
@@ -36,6 +38,7 @@ import {
   PROTECTED_BRANCHES as PROTECTED_BRANCH_NAMES,
 } from "./lib/helpers.mjs";
 import { playbookSignals } from "./lib/playbook-signals.mjs";
+import { detectRelease, installRelease } from "./lib/release-setup.mjs";
 import { countPendingScreens, readUiConfig } from "./lib/ui-rules.mjs";
 
 const TEMPLATES_DIR = path.join(
@@ -44,6 +47,7 @@ const TEMPLATES_DIR = path.join(
   "templates",
   "agents",
 );
+const RELEASE_TEMPLATES_DIR = path.join(path.dirname(TEMPLATES_DIR), "release");
 
 const PROTECTED_BRANCHES = new Set(PROTECTED_BRANCH_NAMES);
 const DEVELOPMENT_FALLBACK = ["dev", "develop", "development"];
@@ -955,6 +959,37 @@ function agentsBlocks(flags) {
   });
 }
 
+function releaseSetup(flags) {
+  const mode = flags["apply"] ? "release-setup-apply" : "release-setup";
+  const toplevel = runGitSafe(["rev-parse", "--show-toplevel"]);
+  if (!toplevel.ok) failJson(mode, `Not inside a Git repository: ${toplevel.output}`);
+  const root = toplevel.output;
+
+  if (!flags["apply"]) {
+    const report = detectRelease(root);
+    output({
+      success: true,
+      mode,
+      dryRun: true,
+      root,
+      ...report,
+      nextAction: report.offer.length > 0 ? "ask-release-setup" : "done",
+    });
+    return;
+  }
+
+  const created = installRelease(root, RELEASE_TEMPLATES_DIR);
+  output({
+    success: true,
+    mode,
+    dryRun: false,
+    root,
+    created,
+    ...detectRelease(root),
+    nextAction: "done",
+  });
+}
+
 function printHelp() {
   process.stderr.write(
     [
@@ -971,6 +1006,7 @@ function printHelp() {
       "  node flow-base.mjs --delete --branch <name> [--force]",
       "  node flow-base.mjs --agents-blocks",
       "  node flow-base.mjs --agents-blocks --apply --block <name[,name]>",
+      "  node flow-base.mjs --release-setup [--apply]   (release-please files from templates/release/; --apply never overwrites)",
     ].join("\n") + "\n",
   );
 }
@@ -994,6 +1030,8 @@ const exactBranchArg =
 try {
   if (flags["agents-blocks"]) {
     agentsBlocks(flags);
+  } else if (flags["release-setup"]) {
+    releaseSetup(flags);
   } else if (flags["auto-list"] || rawArgs[0] === "list") {
     autoList();
   } else if (flags["default"] || (stashMode && rawArgs.length === 0)) {
@@ -1020,6 +1058,10 @@ try {
     ? flags["apply"]
       ? "agents-blocks-apply"
       : "agents-blocks"
+    : flags["release-setup"]
+      ? flags["apply"]
+        ? "release-setup-apply"
+        : "release-setup"
     : flags["auto-list"] || rawArgs[0] === "list"
       ? "auto-list"
       : flags["default"] || stashMode || directBranchArg || rawArgs[0] === "--exact-branch"
