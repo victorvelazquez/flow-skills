@@ -15,13 +15,16 @@
  *   --scope [<path>] [--since <ref> | --all]
  *   --detect
  *   --init
+ *   --except <file>[:<line>] --rule <id> --reason <text> [--days <n>]
  *   --report --file <results.json>
  *
  * A full run (--auto, --run-all) stores its evidence bound to the tree in
  * `.git/flow/check-evidence.json`; --evidence says whether it still matches.
+ * Findings covered by a valid exception of `.flow/exceptions.json` are silenced
+ * (ADR 0005).
  */
 
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
@@ -31,6 +34,7 @@ import { terminateProcessTree } from "./lib/process-control.mjs";
 import { classifyFiles, detectPacks, loadPacks, proposeChecks, scanAddedLines, scanRemovedLines } from "./lib/flow-check-packs.mjs";
 import { legacyProposal } from "./lib/flow-check-legacy.mjs";
 import { budgetsError, measureBudgets } from "./lib/flow-check-budgets.mjs";
+import { appendException, applyExceptions, loadExceptions, newException, today } from "./lib/flow-check-exceptions.mjs";
 import {
   addedLines,
   currentHead,
@@ -231,6 +235,13 @@ function recommend(results, findings, configured, fixWhere = `fix its command in
   return out;
 }
 
+function recommendExpired(expired) {
+  return expired.map((entry) => {
+    const where = entry.line === null ? entry.file : `${entry.file}:${entry.line}`;
+    return `${where} exception for '${entry.rule}' expired on ${entry.expiresAt}: fix the finding or renew it with --except.`;
+  });
+}
+
 function scopeEvidence(scope, packs) {
   return {
     mode: scope.mode,
@@ -259,6 +270,8 @@ function storeEvidence(mode, status, evidence, scope) {
     configured: evidence.configured,
     checks: evidence.checks,
     findings: evidence.findings,
+    // The run is only true until the first exception it relied on expires.
+    exceptionsExpireAt: evidence.exceptionsExpireAt,
   };
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -331,6 +344,7 @@ function evidenceMode(flags) {
     if (record.tree !== tree) reasons.push("tree changed");
     if (!sameScope(record.scope, wanted)) reasons.push("scope changed");
   }
+  if (record.exceptionsExpireAt && record.exceptionsExpireAt < today()) reasons.push("exception expired");
   emit("evidence", reasons.length ? "STALE" : "FRESH", {
     evidence: { file, head: reasons.length ? null : head, stored: record, reasons },
     recommendations: reasons.length ? [`The stored evidence is stale (${reasons.join(", ")}): run /flow-check --auto again.`] : [],
@@ -354,10 +368,20 @@ async function runChecks(mode, flags, only) {
   for (const check of checks) results.push(await runCheck(check, scope));
   // Budgets, like findings, describe the whole tree: a partial --run measures none.
   const budgets = only ? { budgets: [], findings: [], recommendations: [] } : measureBudgets(config?.budgets, process.cwd());
-  const findings = only ? [] : [...scanAddedLines(packs, addedLines(scope)), ...scanRemovedLines(packs, removedLines(scope)), ...budgets.findings];
+  const found = only ? [] : [...scanAddedLines(packs, addedLines(scope)), ...scanRemovedLines(packs, removedLines(scope)), ...budgets.findings];
+  const { findings, silenced, expired, expiresAt } = applyExceptions(found, loadExceptions());
   const status = overallStatus(results, findings, configured);
-  const evidence = { configured, packs: packs.map((pack) => pack.id), scope: scopeEvidence(scope, packs), checks: results, findings, budgets: budgets.budgets };
-  const recommendations = [...recommend(results, findings, configured), ...budgets.recommendations];
+  const evidence = {
+    configured,
+    packs: packs.map((pack) => pack.id),
+    scope: scopeEvidence(scope, packs),
+    checks: results,
+    findings,
+    budgets: budgets.budgets,
+    exceptions: { silenced, expired },
+    exceptionsExpireAt: expiresAt,
+  };
+  const recommendations = [...recommend(results, findings, configured), ...recommendExpired(expired), ...budgets.recommendations];
   // Only a full run is evidence of the tree: --run <id> checked a part of it.
   if (!only) {
     const saved = storeEvidence(mode, status, evidence, scope);
@@ -412,6 +436,23 @@ function init() {
   });
 }
 
+function gitUserEmail() {
+  const result = spawnSync("git", ["config", "user.email"], { encoding: "utf8" });
+  return result.status === 0 ? result.stdout.trim() : "";
+}
+
+function except(flags) {
+  const entry = newException({
+    target: flags.except,
+    rule: value(flags, "rule"),
+    reason: flags.reason,
+    days: flags.days,
+    by: gitUserEmail(),
+  });
+  appendException(entry);
+  emit("except", "INFO", { evidence: { written: ".flow/exceptions.json", added: entry }, recommendations: [] });
+}
+
 function scopeOnly(flags) {
   const scope = getScope(flags);
   const packs = detectPacks(loadPacks(), process.cwd());
@@ -419,7 +460,8 @@ function scopeOnly(flags) {
 }
 
 const USAGE =
-  "usage: flow-check.mjs --auto | --run-all | --run <id> | --evidence | --scope [<path>] | --detect | --init | --report --file <results.json>" +
+  "usage: flow-check.mjs --auto | --run-all | --run <id> | --evidence | --scope [<path>] | --detect | --init" +
+  " | --except <file>[:<line>] --rule <id> --reason <text> [--days <n>] | --report --file <results.json>" +
   " (scope modifiers: --scope <path>, --since <ref>, --all)";
 
 async function main() {
@@ -427,7 +469,7 @@ async function main() {
   let mode = "usage";
   try {
     // Errors raised before a mode runs still report the mode that was asked for.
-    const asked = ["fix", "checks-only", "detect", "init", "report", "evidence", "run", "auto", "run-all", "scope"].find((name) => name in flags);
+    const asked = ["fix", "checks-only", "detect", "init", "except", "report", "evidence", "run", "auto", "run-all", "scope"].find((name) => name in flags);
     if (asked) mode = asked;
     moveToRoot(flags);
     if (flags.fix) {
@@ -440,6 +482,7 @@ async function main() {
     }
     if (flags.detect) return detect((mode = "detect"));
     if (flags.init) return init((mode = "init"));
+    if ("except" in flags) return except(flags, (mode = "except"));
     if (flags.report) return report(flags, (mode = "report"));
     if (flags.evidence) return evidenceMode(flags, (mode = "evidence"));
     if ("run" in flags) {

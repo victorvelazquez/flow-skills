@@ -12,7 +12,7 @@ Use the runtime resource `../../scripts/flow-check.mjs`, resolved relative to th
 
 `flow-check` is read-only. It never edits code and never runs fixes; to change files the person separately invokes `/flow-check-fix`, which previews its fix commands and requires explicit host-native approval.
 
-The only write is `--init`, which creates `.flow/checks.json`. Run it ONLY after showing the person the `--detect` proposal and getting their confirmation. Ask; never confirm on their behalf.
+The only writes are `--init`, which creates `.flow/checks.json`, and `--except`, which appends to `.flow/exceptions.json`. Run `--init` ONLY after showing the person the `--detect` proposal and getting their confirmation, and `--except` ONLY after the person confirms the finding, the reason and the days. Ask; never confirm on their behalf.
 
 ## Three levels
 
@@ -40,6 +40,7 @@ node "$SCRIPT" --evidence                      # same scope modifiers as --auto
 node "$SCRIPT" --scope
 node "$SCRIPT" --detect
 node "$SCRIPT" --init                          # only after the person confirms --detect
+node "$SCRIPT" --except a.js:2 --rule debugger-statement --reason "<the person's reason>" [--days 30]
 node "$SCRIPT" --report --file <results.json>
 ```
 
@@ -49,18 +50,30 @@ Everything runs from the repository root, whatever the current directory: `.flow
 
 `--fix` and `--checks-only` are rejected: the pass cache was removed in favour of evidence bound to the tree.
 
+## Exceptions with expiry
+
+A finding the person decided to live with goes in `.flow/exceptions.json`, versioned with the project (ADR 0005):
+
+```json
+{"schema": "flow-check-exceptions/v1", "exceptions": [{"rule": "debugger-statement", "file": "a.js", "line": 2, "reason": "kept for the demo", "by": "person@example.com", "createdAt": "2026-12-12", "expiresAt": "2027-01-11"}]}
+```
+
+`rule` is the finding's `pattern` (its `checklist` for a budget finding, whose `line` is `null`). `--except <file>[:<line>] --rule <id> --reason <text> [--days <n>]` appends one entry: `by` is `git config user.email` (refused when unset), `createdAt` today in UTC, `expiresAt` today plus `--days` (30 by default, 1 to 365); `reason` is one line of at most 500 characters. Without `:<line>` the entry has `line: null`.
+
+A full run silences every finding with the same `rule`, `file` and `line` while today (UTC) is on or before `expiresAt`: it leaves `findings`, so it neither fails the run nor appears in the recommendations, and is listed in `evidence.exceptions.silenced` with its `exception`. After that day the finding comes back and the entry is listed in `evidence.exceptions.expired`, with a recommendation to fix it or renew it. A malformed registry is an `ERROR` naming the entry and the field. `secret-detected` of `/flow-commit` is not a `/flow-check` finding and cannot be ignored here.
+
 ## Evidence bound to the tree
 
-A full run (`--auto`, `--run-all`) stores `flow-check-evidence/v1` in `.git/flow/check-evidence.json` (per worktree, never in the working tree): `at`, `mode`, `status`, `head`, `tree` (a fingerprint of every tracked or untracked, not ignored file), `scope` (`mode`, `base`, `since`, `path`), the changed `files`, `configured`, `checks` with their `keyLines` and `findings`. Each full run replaces it, failing or not; `--run <id>` is partial and stores nothing. The run's output gives the path in `evidence.stored`.
+A full run (`--auto`, `--run-all`) stores `flow-check-evidence/v1` in `.git/flow/check-evidence.json` (per worktree, never in the working tree): `at`, `mode`, `status`, `head`, `tree` (a fingerprint of every tracked or untracked, not ignored file), `scope` (`mode`, `base`, `since`, `path`), the changed `files`, `configured`, `checks` with their `keyLines`, `findings` and `exceptionsExpireAt` (the earliest expiry of the exceptions the run relied on, or `null`). Each full run replaces it, failing or not; `--run <id>` is partial and stores nothing. The run's output gives the path in `evidence.stored`.
 
-`--evidence` reads it and changes nothing: `FRESH` when `head`, `tree` and the scope asked for (with the same `--since`, `--all` or `--scope`) all match, or when HEAD only commits the tree the run checked: the stored `head` is an ancestor of HEAD, `tree` matches, the working tree is clean, no file changed its mode or was added as other than a plain `100644` file and no submodule pointer moved since the stored `head` (the fingerprint hashes bytes, not modes) and the scope names the same files (the same scope, or a working-tree run read with `--since` whose merge base is the stored `head`); `evidence.head` is then the commit the evidence describes (`null` unless `FRESH`); `STALE` with `reasons` (`head changed`, `tree changed`, `scope changed`); `MISSING` when there is none; `ERROR` (exit 1) when the file is not valid evidence. `evidence.stored` carries the stored run, whose own `status` may be `FAIL`: `--evidence` reports freshness, not a pass.
+`--evidence` reads it and changes nothing: `FRESH` when `head`, `tree` and the scope asked for (with the same `--since`, `--all` or `--scope`) all match, or when HEAD only commits the tree the run checked: the stored `head` is an ancestor of HEAD, `tree` matches, the working tree is clean, no file changed its mode or was added as other than a plain `100644` file and no submodule pointer moved since the stored `head` (the fingerprint hashes bytes, not modes) and the scope names the same files (the same scope, or a working-tree run read with `--since` whose merge base is the stored `head`); `evidence.head` is then the commit the evidence describes (`null` unless `FRESH`); `STALE` with `reasons` (`head changed`, `tree changed`, `scope changed`, `exception expired` once today is after `exceptionsExpireAt`); `MISSING` when there is none; `ERROR` (exit 1) when the file is not valid evidence. `evidence.stored` carries the stored run, whose own `status` may be `FAIL`: `--evidence` reports freshness, not a pass.
 
 ## Output
 
 Every mode prints `flow-check/v1` with:
 
 - `status`: `PASS`, `FAIL`, `SKIP`, `UNCONFIGURED`, `INFO` or `ERROR`, and `FRESH`, `STALE` or `MISSING` for `--evidence`;
-- `evidence`: `configured`, `packs`, `scope` (with `classes`), `checks` (`id`, `command`, `scopeApplied`, `files`, `status`, `exitCode`, `duration`, `keyLines`) `findings` (`file`, `line`, `checklist`, `severity`, `message`) and `budgets` (`id`, `files`, `gzipBytes`, `maxGzipKb`, `status`: `within`, `over` or `not-covered`; empty without budgets or on `--run <id>`);
+- `evidence`: `configured`, `packs`, `scope` (with `classes`), `checks` (`id`, `command`, `scopeApplied`, `files`, `status`, `exitCode`, `duration`, `keyLines`) `findings` (`file`, `line`, `checklist`, `severity`, `message`), `budgets` (`id`, `files`, `gzipBytes`, `maxGzipKb`, `status`: `within`, `over` or `not-covered`; empty without budgets or on `--run <id>`) and `exceptions` (`silenced` and `expired`, see above);
 - `recommendations`: built from the evidence; empty when there is nothing to do.
 
 Exit code 1 on `FAIL` or `ERROR` (a failed or unstartable check, an error-severity finding, invalid input); 0 otherwise. `UNCONFIGURED` and `SKIP` are never `PASS`.
