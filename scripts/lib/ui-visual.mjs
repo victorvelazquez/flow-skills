@@ -2,7 +2,10 @@
  * ui-visual.mjs — the visual review of /flow-ui --run (ADR 0003): every changed
  * screen with a route in .flow/ui.json, opened with the project's own Playwright
  * in every size and theme, checked with axe (WCAG AA), for horizontal overflow
- * and for touch targets, with one screenshot each in capturas/<unit>/.
+ * and for touch targets, with one screenshot each in capturas/<unit>/. Each
+ * screenshot is compared with its approved one in capturas/aprobadas/ (ADR
+ * 0004), and untouched screens with approved captures are opened too, so a
+ * visual change nobody asked for shows up.
  *
  * Nothing here is a dependency of flow-skills: Playwright and axe come from the
  * project's node_modules. Whatever cannot run is UNCOVERED with its reason,
@@ -14,7 +17,11 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 
+import { comparePngs } from "./ui-compare.mjs";
+
 export const CAPTURES_DIR = "capturas";
+// Inside CAPTURES_DIR, so the same exclude keeps the approved captures out of Git.
+export const APPROVED_DIR = "aprobadas";
 export const DEFAULT_VIEWPORTS = [
   { name: "mobile", width: 375, height: 812 },
   { name: "desktop", width: 1280, height: 800 },
@@ -136,11 +143,56 @@ function pageFindings(where, axe, metrics) {
   return findings;
 }
 
-const uncovered = (reason, message, unmapped = []) => ({ status: "UNCOVERED", reason, message, captures: [], findings: [], unmapped });
+const uncovered = (reason, message, unmapped = []) => ({
+  status: "UNCOVERED", reason, message, captures: [], findings: [], unmapped, comparison: { same: [], changed: [], noReference: [] },
+});
+
+export const approvedPath = (capture) => path.posix.join(CAPTURES_DIR, APPROVED_DIR, path.posix.basename(capture));
+
+// The screens the branch does not touch but that have an approved capture: a
+// change in them is one nobody asked for. Only their approved combinations count.
+function untouchedScreens(cwd, visual, changedRoutes) {
+  const seen = new Set(changedRoutes);
+  const screens = [];
+  for (const screen of visual.screens) {
+    if (seen.has(screen.path)) continue;
+    seen.add(screen.path);
+    const approved = (viewport, theme) => fs.existsSync(path.join(cwd, approvedPath(`${slug(screen.path)}-${viewport.name}-${theme}.png`)));
+    if (visual.viewports.some((viewport) => visual.themes.some((theme) => approved(viewport, theme))))
+      screens.push({ file: screen.file, route: screen.path, untouched: true, approved });
+  }
+  return screens;
+}
+
+const percent = (share) => `${Number((share * 100).toFixed(2))}%`;
+
+// Compares one capture with its approved one: the outcome for `comparison` and its finding, if any.
+function compareCapture(cwd, capture, where, untouched) {
+  const approved = approvedPath(capture);
+  if (!fs.existsSync(path.join(cwd, approved))) return { outcome: "noReference" };
+  let result;
+  try {
+    result = comparePngs(fs.readFileSync(path.join(cwd, approved)), fs.readFileSync(path.join(cwd, capture)));
+  } catch (error) {
+    return {
+      outcome: "noReference",
+      finding: { rule: "ui-visual-uncompared", ...where, message: `could not compare with ${approved} (${error.message}): review the capture by eye` },
+    };
+  }
+  if (result.same) return { outcome: "same" };
+  const change = result.sizeChanged
+    ? `changed size from ${result.sizeChanged} against ${approved}`
+    : `differs from ${approved} in ${percent(result.changedShare)} of pixels`;
+  const finding = untouched
+    ? { rule: "ui-visual-unrequested", ...where, message: `the branch does not touch this screen, but it ${change}` }
+    : { rule: "ui-visual-change", ...where, message: `${change}: approve it with --approve if it is the change you asked for` };
+  return { outcome: "changed", finding };
+}
 
 /**
  * The visual review of `screens` (changed screen files) for `unit`. Returns
- * { status: COVERED | UNCOVERED, reason, message, captures, findings, unmapped }.
+ * { status: COVERED | UNCOVERED, reason, message, captures, findings, unmapped,
+ * comparison: { same, changed, noReference } } (capture paths by outcome).
  */
 export async function runVisualReview({ cwd, unit, config, screens }) {
   const visual = visualConfig(config);
@@ -161,12 +213,15 @@ export async function runVisualReview({ cwd, unit, config, screens }) {
   const directory = path.posix.join(CAPTURES_DIR, unit);
   const captures = [];
   const findings = [];
+  const comparison = { same: [], changed: [], noReference: [] };
+  const pages = [...targets, ...untouchedScreens(cwd, visual, targets.map((item) => item.route))];
   try {
     excludeCaptures(cwd);
     fs.mkdirSync(path.join(cwd, directory), { recursive: true });
-    for (const { file, route } of targets) {
+    for (const { file, route, untouched = false, approved } of pages) {
       for (const viewport of visual.viewports) {
         for (const theme of visual.themes) {
+          if (untouched && !approved(viewport, theme)) continue;
           const context = await browser.newContext({ viewport: { width: viewport.width, height: viewport.height }, colorScheme: theme });
           try {
             const page = await context.newPage();
@@ -179,9 +234,16 @@ export async function runVisualReview({ cwd, unit, config, screens }) {
             const capture = path.posix.join(directory, `${slug(route)}-${viewport.name}-${theme}.png`);
             await page.screenshot({ path: path.join(cwd, capture), fullPage: true });
             captures.push(capture);
-            const axe = await new tools.AxeBuilder({ page }).withTags(AXE_TAGS).analyze();
-            const metrics = await page.evaluate(measurePage, MIN_TARGET);
-            findings.push(...pageFindings({ file, route, viewport: viewport.name, theme }, axe, metrics));
+            const where = { file, route, viewport: viewport.name, theme };
+            // An untouched screen is only compared: its own problems are not this branch's.
+            if (!untouched) {
+              const axe = await new tools.AxeBuilder({ page }).withTags(AXE_TAGS).analyze();
+              const metrics = await page.evaluate(measurePage, MIN_TARGET);
+              findings.push(...pageFindings(where, axe, metrics));
+            }
+            const compared = compareCapture(cwd, capture, where, untouched);
+            comparison[compared.outcome].push(capture);
+            if (compared.finding) findings.push(compared.finding);
           } finally {
             await context.close();
           }
@@ -191,5 +253,5 @@ export async function runVisualReview({ cwd, unit, config, screens }) {
   } finally {
     await browser.close();
   }
-  return { status: "COVERED", reason: null, message: `${captures.length} captures in ${directory}/`, captures, findings, unmapped };
+  return { status: "COVERED", reason: null, message: `${captures.length} captures in ${directory}/`, captures, findings, unmapped, comparison };
 }

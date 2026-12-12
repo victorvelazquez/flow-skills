@@ -68,8 +68,13 @@ const STATES = {
 
 function coverage(result) {
   const { visual } = result;
-  if (visual.status === "COVERED")
-    return `Revisión visual: cubierta: ${visual.captures.length} capturas en ${code(`capturas/${result.unit}/`)} (locales, no se publican).`;
+  if (visual.status === "COVERED") {
+    const lines = [`Revisión visual: cubierta: ${visual.captures.length} capturas en ${code(`capturas/${result.unit}/`)} (locales, no se publican).`];
+    // ADR 0004: how the captures compared with the person's approved ones.
+    const { same, changed, noReference } = visual.comparison;
+    lines.push(`Comparación con las aprobadas: ${same.length} iguales, ${changed.length} con cambios, ${noReference.length} sin referencia.`);
+    return lines.join("\n");
+  }
   return `Revisión visual: no cubierta: ${code(visual.reason)}: ${plain(visual.message)}.`;
 }
 

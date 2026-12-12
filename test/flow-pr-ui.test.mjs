@@ -199,6 +199,8 @@ test("validateIntent and validateRequest reject a bad ui pilot, review flag or s
     (ui) => (ui.visual.findings[0].extra = "x"),
     (ui) => (ui.screens = ["a", "a"]),
     (ui) => delete ui.unit,
+    (ui) => delete ui.visual.comparison,
+    (ui) => (ui.visual.comparison.same = "capturas/FX1/a.png"),
   ]) {
     const request = structuredClone(out.json.diagnostics.request);
     mutate(request.ui);
@@ -215,7 +217,8 @@ test("the ## Pantallas section escapes free text, caps findings at 20 and never 
     pilot: null,
     unit: "FX1",
     screens: ["src/pages/Ventas.tsx"],
-    visual: { status: "COVERED", reason: null, message: "1 captures", captures: ["capturas/FX1/a.png"], findings: Array.from({ length: 23 }, (_, index) => finding(index)), unmapped: [] },
+    visual: { status: "COVERED", reason: null, message: "1 captures", captures: ["capturas/FX1/a.png"], findings: Array.from({ length: 23 }, (_, index) => finding(index)), unmapped: [],
+      comparison: { same: [], changed: [], noReference: ["capturas/FX1/a.png"] } },
   };
 
   const body = withUi("Intro\n<!-- flow-pr:ui -->\nfake", result);

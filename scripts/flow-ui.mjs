@@ -13,13 +13,15 @@
  *   node flow-ui.mjs --detect
  *   node flow-ui.mjs --scope [--since <ref>] [--staged] [--working-tree]
  *   node flow-ui.mjs --init [--confirm]
+ *   node flow-ui.mjs --run [--since <ref>] [--unit <ID>]
+ *   node flow-ui.mjs --approve [--unit <ID>]
  */
 
 import { execSync } from "child_process";
 import { runSafe, parseArgs, exists, WALK_SKIP_DIRS, walkDir } from "./lib/helpers.mjs";
 import { addedLines, changedFiles, git, names } from "./lib/git-scope.mjs";
 import { proposeUiConfig, readUiConfig, recordPendingScreens, uiFindings, UI_CONFIG_PATH } from "./lib/ui-rules.mjs";
-import { runVisualReview } from "./lib/ui-visual.mjs";
+import { APPROVED_DIR, CAPTURES_DIR, approvedPath, runVisualReview } from "./lib/ui-visual.mjs";
 import process from "process";
 import path from "path";
 import fs from "fs";
@@ -827,11 +829,20 @@ function auto(cwd, flags) {
 
 // ─── --run ──────────────────────────────────────────────────────────────────
 
-// The unit names the captures folder: --unit, else the branch; never a path.
+// The unit names the captures folder: --unit, else the branch; never a path,
+// and never the folder of the approved captures, in any letter case: Windows
+// and macOS file systems ignore case.
 function unitName(flags) {
   const given = typeof flags["unit"] === "string" ? flags["unit"] : git(["branch", "--show-current"], { allowFail: true })?.trim();
-  return (given || "sin-unidad").replace(/[^A-Za-z0-9._-]+/g, "-");
+  const unit = (given || "sin-unidad").replace(/[^A-Za-z0-9._-]+/g, "-");
+  if (unit.toLowerCase() === APPROVED_DIR) {
+    output({ success: false, error: `the unit cannot be named "${APPROVED_DIR}": that folder holds the approved captures; pass another --unit` });
+    process.exit(1);
+  }
+  return unit;
 }
+
+const NO_COMPARISON = { same: [], changed: [], noReference: [] };
 
 // The browser pass over the changed screens. It writes only the captures; the
 // pending list stays with --auto, so /flow-pr can run it on a clean tree.
@@ -851,9 +862,9 @@ async function runCmd(cwd, flags) {
   const unit = unitName(flags);
   let visual;
   if (!uiConfig.present) {
-    visual = { status: "UNCOVERED", reason: "no-config", message: `create ${UI_CONFIG_PATH} with /flow-ui --init`, captures: [], findings: [], unmapped: screens };
+    visual = { status: "UNCOVERED", reason: "no-config", message: `create ${UI_CONFIG_PATH} with /flow-ui --init`, captures: [], findings: [], unmapped: screens, comparison: NO_COMPARISON };
   } else if (!screens.length) {
-    visual = { status: "UNCOVERED", reason: "no-screens", message: "no changed screen in scope", captures: [], findings: [], unmapped: [] };
+    visual = { status: "UNCOVERED", reason: "no-screens", message: "no changed screen in scope", captures: [], findings: [], unmapped: [], comparison: NO_COMPARISON };
   } else {
     try {
       visual = await runVisualReview({ cwd, unit, config: uiConfig.config, screens });
@@ -862,6 +873,28 @@ async function runCmd(cwd, flags) {
     }
   }
   output({ success: true, mode: "run", unit, screens, visual });
+}
+
+// ─── --approve ──────────────────────────────────────────────────────────────
+
+// The person's explicit approval (ADR 0004): the unit's captures become the
+// reference the next --run compares against. Nothing else approves a capture.
+function approveCmd(cwd, flags) {
+  const unit = unitName(flags);
+  const directory = path.posix.join(CAPTURES_DIR, unit);
+  const full = path.join(cwd, directory);
+  const captures = fs.existsSync(full) ? fs.readdirSync(full).filter((name) => name.endsWith(".png")).sort() : [];
+  if (!captures.length) {
+    output({ success: false, error: `no captures in ${directory}/: run /flow-ui --run first` });
+    process.exit(1);
+  }
+  fs.mkdirSync(path.join(cwd, CAPTURES_DIR, APPROVED_DIR), { recursive: true });
+  const approved = captures.map((name) => {
+    const target = approvedPath(path.posix.join(directory, name));
+    fs.copyFileSync(path.join(full, name), path.join(cwd, target));
+    return target;
+  });
+  output({ success: true, mode: "approve", unit, approved });
 }
 
 function hasTruthyFlag(value) {
@@ -882,6 +915,7 @@ function printHelp() {
       "  node flow-ui.mjs --scope [--since <ref>] [--staged] [--working-tree]",
       "  node flow-ui.mjs --init [--confirm]",
       "  node flow-ui.mjs --run [--since <ref>] [--unit <ID>]",
+      "  node flow-ui.mjs --approve [--unit <ID>]",
       "",
       "Modes (auto-detected):",
       "  project   — docs/ui-guide.md exists, compare against it",
@@ -900,7 +934,9 @@ function printHelp() {
       "  --confirm         With --init: write the proposed .flow/ui.json",
       "  --run             Open the changed screens with the project's Playwright and axe;",
       "                    captures go to capturas/<unit>/ (ignored by Git)",
-      "  --unit <ID>       With --run: the captures folder (default: the branch)",
+      "                    each one compared with its approved capture in capturas/aprobadas/",
+      "  --approve         Copy the unit's captures to capturas/aprobadas/ as the new reference",
+      "  --unit <ID>       With --run or --approve: the captures folder (default: the branch)",
     ].join("\n") + "\n",
   );
 }
@@ -914,6 +950,8 @@ if (flags["init"]) {
   init(cwd, flags);
 } else if (flags["run"]) {
   await runCmd(cwd, flags);
+} else if (flags["approve"]) {
+  approveCmd(cwd, flags);
 } else if (flags["auto"]) {
   auto(cwd, flags);
 } else if (flags["detect"]) {
