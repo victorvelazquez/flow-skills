@@ -213,3 +213,11 @@ test("a clean C# change stays clean (no false findings in .NET)", () => {
   });
   assert.equal(run(root).json.status, "clean");
 });
+
+test("debug-output: a console.log or console.debug call is reported; a logger or a console-named identifier is not", () => {
+  const root = repo({}, {
+    "a.js": "console.debug(value);\nlogger.log(value);\nconst consoleLog = value;\nconsole.error(value);\n",
+  });
+  const report = run(root);
+  assert.deepEqual(rulesOf(report).filter((rule) => rule.startsWith("debug-output:")), ["debug-output:1"]);
+});

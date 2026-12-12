@@ -644,6 +644,14 @@ test("with the node pack a new dependency, a schema change and a new config file
   });
 });
 
+test("with the node pack a dependency version bump and a non-schema file are not signals", () => {
+  const repo = branchRepo({ "package.json": manifest({ pad: "^1.0.0" }), "prisma/schema.prisma": "model A {}\n" });
+  commit(repo, { "package.json": manifest({ pad: "^1.1.0" }), "prisma/seed.ts": "export {};\n" });
+  const { adr } = gate(repo);
+  assert.equal(adr.status, "NO_SIGNAL");
+  assert.deepEqual(adr.signals, []);
+});
+
 test("the ADR warning never blocks, never writes a body section, and leaves the repository alone", () => {
   const repo = branchRepo({ "src/a.js": "a\n" });
   commit(repo, { "src/a.js": "b\n" }, "feat!: drop");
