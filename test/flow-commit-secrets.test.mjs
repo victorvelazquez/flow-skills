@@ -136,6 +136,25 @@ test("look-alikes, placeholders and example env files do not block", () => {
   assert.equal(result.json.status, "ready");
 });
 
+test("github-token and slack-token look-alikes do not block", () => {
+  const root = repo();
+  write(
+    root,
+    "notes.md",
+    [
+      join("gh", "p_", "shortToken123"),
+      join("gh", "x_", "abcdefghijklmnopqrstuvwxyz0123456789AB"),
+      join("github", "_pat_", "short1"),
+      join("xo", "xb-", "abcdefghijklmnop"),
+      join("xo", "xq-", "1234567890abcdef"),
+      "",
+    ].join("\n"),
+  );
+  const result = prepare(root);
+  assert.equal(result.status, 0, result.stdout);
+  assert.equal(result.json.status, "ready");
+});
+
 test("a secret already in HEAD does not block an unrelated edit, a new copy does", () => {
   const root = repo({ "legacy.js": `const k = "${AWS}";\n` });
   write(root, "legacy.js", `const k = "${AWS}";\nconst other = 2;\n`);

@@ -159,6 +159,26 @@ test("a migration or a CI workflow makes the risk high too", () => {
   assert.deepEqual(signals, ["migrations", "delivery"]);
 });
 
+test("each high-risk signal of the pack is raised by its example path and not by a look-alike", () => {
+  const examples = {
+    auth: { detect: "src/auth/login.ts", ignore: "src/authors.ts" },
+    migrations: { detect: "db/migrations/001_init.sql", ignore: "prisma/seed.ts" },
+    contracts: { detect: "src/users.controller.ts", ignore: "src/users.service.ts" },
+    delivery: { detect: ".github/workflows/ci.yml", ignore: "scripts/deploy.sh" },
+  };
+  const pack = JSON.parse(fs.readFileSync(path.join(root, "packs", "node.json"), "utf8"));
+  assert.deepEqual(pack.review.highRisk.map((signal) => signal.id).sort(), Object.keys(examples).sort());
+  for (const [id, { detect, ignore }] of Object.entries(examples)) {
+    const detected = repo();
+    write(detected, detect, "export const a = 1;\n");
+    const ignored = repo();
+    write(ignored, ignore, "export const a = 1;\n");
+    const signalsOf = (dir) => review(dir, "--prepare").json.review.risk.signals.map((s) => s.id);
+    assert.deepEqual(signalsOf(detected), [id], `${id} must be raised by ${detect}`);
+    assert.deepEqual(signalsOf(ignored), [], `${id} must not be raised by ${ignore}`);
+  }
+});
+
 test("--risk high raises the risk without signals; lowering it is refused and stores nothing", () => {
   const dir = repo();
   write(dir, "src/a.js", "export const a = 1;\n");
