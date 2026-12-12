@@ -624,10 +624,41 @@ function validateCriteria(value) {
     throw new ContractError("request.criteria is invalid.");
 }
 
+function validateUi(value) {
+  exact(value, ["pilot", "screens", "status", "unit", "visual"], "request.ui");
+  text(value.unit, "request.ui.unit");
+  list(value.screens, "request.ui.screens");
+  const none = value.status === "NONE";
+  if (
+    !["NONE", "UNCOVERED", "PENDING", "REVIEWED"].includes(value.status) ||
+    ![null, "auto-nowait"].includes(value.pilot) ||
+    none !== (value.visual === null) ||
+    none !== (value.screens.length === 0)
+  )
+    throw new ContractError("request.ui is invalid.");
+  if (none) return;
+  const { visual } = value;
+  exact(visual, ["captures", "findings", "message", "reason", "status", "unmapped"], "request.ui.visual");
+  if (
+    !["COVERED", "UNCOVERED"].includes(visual.status) ||
+    (visual.status === "COVERED") !== (visual.reason === null) ||
+    !Array.isArray(visual.findings)
+  )
+    throw new ContractError("request.ui.visual is invalid.");
+  if (visual.reason !== null) text(visual.reason, "request.ui.visual.reason");
+  text(visual.message, "request.ui.visual.message");
+  list(visual.captures, "request.ui.visual.captures");
+  list(visual.unmapped, "request.ui.visual.unmapped");
+  for (const item of visual.findings) {
+    exact(item, ["file", "message", "route", "rule", "theme", "viewport"], "request.ui.visual.findings");
+    for (const key of ["file", "message", "route", "rule", "theme", "viewport"]) text(item[key], `request.ui.visual.findings.${key}`);
+  }
+}
+
 export function validateRequest(value) {
   exact(
     value,
-    ["checks", "criteria", "delivery", "expected", "pr", "review", "rules", "schema", "size"],
+    ["checks", "criteria", "delivery", "expected", "pr", "review", "rules", "schema", "size", "ui"],
     "request",
   );
   if (value.schema !== "flow-pr/request-v2")
@@ -692,6 +723,7 @@ export function validateRequest(value) {
   validateReview(value.review, value.expected.snapshot.headOid);
   validateRules(value.rules, value.expected.snapshot.headOid);
   validateCriteria(value.criteria);
+  validateUi(value.ui);
   return value;
 }
 
@@ -704,8 +736,9 @@ function motive(value, label) {
 }
 
 export function validateIntent(value) {
-  // commitStatus, criteriaEvidence, risk, riskException, sizeException, regressionException
-  // and dependencyReasons are optional so an intent written before they existed stays valid.
+  // commitStatus, criteriaEvidence, risk, riskException, sizeException, regressionException,
+  // dependencyReasons, uiPilot and uiReviewed are optional so an intent written before
+  // they existed stays valid.
   const optional = [
     "commitStatus",
     "criteriaEvidence",
@@ -714,6 +747,8 @@ export function validateIntent(value) {
     "risk",
     "riskException",
     "sizeException",
+    "uiPilot",
+    "uiReviewed",
   ].filter(
     (key) => value && Object.hasOwn(value, key),
   );
@@ -734,6 +769,11 @@ export function validateIntent(value) {
   );
   if ("commitStatus" in value && typeof value.commitStatus !== "boolean")
     throw new ContractError("intent.commitStatus is invalid.");
+  // Only the person confirms the screens, or chooses to publish with them pending.
+  if ("uiPilot" in value && ![null, "auto-nowait"].includes(value.uiPilot))
+    throw new ContractError('intent.uiPilot must be null or "auto-nowait".');
+  if ("uiReviewed" in value && typeof value.uiReviewed !== "boolean")
+    throw new ContractError("intent.uiReviewed must be true or false.");
   // Only the person raises the risk or lowers it, with their own motive; never both.
   if ("risk" in value && ![null, "high"].includes(value.risk))
     throw new ContractError("intent.risk must be null or high.");

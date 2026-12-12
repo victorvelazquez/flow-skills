@@ -37,6 +37,7 @@ Arguments: `/flow-next` (take the next task), `/flow-next <ID>` (take that row),
 | `?` | Report the row that would be taken, its dependencies and which readiness conditions it meets. Change nothing. |
 | `<ID>` | Take that row. If it does not exist, is not `Pendiente` or has an open dependency, say so and stop. |
 | The row's `Notas` START with «Migrada; sin verificar» | Take the verification path below. Never implement it directly. |
+| More than 10 pending screens and the row is a UI task | Do not take it: say how many screens are pending, that they must be reviewed first (the person removes the reviewed ones from the file), and stop. See Pending screens below. |
 | Every readiness condition holds and `--confirm` is absent | Start the task (see Execution Steps). |
 | Any condition fails, or `--confirm` is present | Show the summary and ask for confirmation. |
 
@@ -57,6 +58,10 @@ Read the row and its ficha completely. The task may advance without asking only 
 7. The `Notas` do not START with «Migrada; sin verificar».
 
 The words «sin verificar» anywhere else in `Notas` do not count: they are ordinary prose.
+
+## Pending screens
+
+A UI task is a row whose `Notas` START with `[ui]`, or whose ficha has a line `Tipo: interfaz`. When the repo has `.flow/ui.json`, count the lines that start with `- [ ] ` in its pending-screens file (the `pendingScreens` key, or `docs/PANTALLAS-PENDIENTES.md` when the key is absent; a missing file counts 0). With more than 10 pending screens, `/flow-next` does not take a UI task, neither selected nor forced with `<ID>`: it says how many screens are pending, that they must be reviewed first (the person removes the reviewed ones from the file), and stops. Tasks that are not UI tasks are not affected, and without `.flow/ui.json` there is no limit.
 
 ## Acceptance criteria
 
