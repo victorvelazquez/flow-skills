@@ -1,0 +1,31 @@
+name: Release Please
+
+# Every push runs the trigger, but only the default branch releases, so the template does not
+# need to know whether the repository uses main, dev or another base branch.
+on:
+  push:
+
+# Needed to open the release PR and, once it is merged, to create the tag and the GitHub release.
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: release-please-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release-please:
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: googleapis/release-please-action@668c1de704f17c706ec89857d41bc761a4835d9a # v5.0.2
+        with:
+          # Pull requests opened with the default GITHUB_TOKEN do not trigger other workflows, so the
+          # required CI checks would never run on the release PR. A personal token in
+          # RELEASE_PLEASE_TOKEN avoids that; without it the action falls back to GITHUB_TOKEN.
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          target-branch: ${{ github.event.repository.default_branch }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
