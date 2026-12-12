@@ -101,6 +101,7 @@
     "scripts/lib/scope.mjs",
     "scripts/lib/secret-scan.mjs",
     "scripts/lib/smell-rules.mjs",
+    "scripts/lib/ui-compare.mjs",
     "scripts/lib/ui-rules.mjs",
     "scripts/lib/ui-visual.mjs",
     "skills/flow-avance/**",

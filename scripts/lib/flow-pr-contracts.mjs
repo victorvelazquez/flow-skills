@@ -638,7 +638,7 @@ function validateUi(value) {
     throw new ContractError("request.ui is invalid.");
   if (none) return;
   const { visual } = value;
-  exact(visual, ["captures", "findings", "message", "reason", "status", "unmapped"], "request.ui.visual");
+  exact(visual, ["captures", "comparison", "findings", "message", "reason", "status", "unmapped"], "request.ui.visual");
   if (
     !["COVERED", "UNCOVERED"].includes(visual.status) ||
     (visual.status === "COVERED") !== (visual.reason === null) ||
@@ -649,6 +649,9 @@ function validateUi(value) {
   text(visual.message, "request.ui.visual.message");
   list(visual.captures, "request.ui.visual.captures");
   list(visual.unmapped, "request.ui.visual.unmapped");
+  // ADR 0004: the captures by outcome of the comparison with the approved ones.
+  exact(visual.comparison, ["changed", "noReference", "same"], "request.ui.visual.comparison");
+  for (const key of ["changed", "noReference", "same"]) list(visual.comparison[key], `request.ui.visual.comparison.${key}`);
   for (const item of visual.findings) {
     exact(item, ["file", "message", "route", "rule", "theme", "viewport"], "request.ui.visual.findings");
     for (const key of ["file", "message", "route", "rule", "theme", "viewport"]) text(item[key], `request.ui.visual.findings.${key}`);

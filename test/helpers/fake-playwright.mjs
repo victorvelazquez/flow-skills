@@ -3,8 +3,9 @@ import path from "node:path";
 
 // A fake `playwright` and `@axe-core/playwright` installed in a test repo's
 // node_modules, where /flow-ui loads the real ones from. Each page is scripted
-// by `pages` (route → { overflow, smallTargets, violations }); a route that is
-// not listed fails to load, like a server that does not answer.
+// by `pages` (route → { overflow, smallTargets, violations, png }); a route
+// that is not listed fails to load, like a server that does not answer. With
+// `png` (base64) the screenshot is that image; without it, a line of text.
 
 const PLAYWRIGHT = `
 const fs = require("node:fs");
@@ -17,7 +18,10 @@ function newPage(options) {
       if (!pages()[pathname]) throw new Error("page.goto: net::ERR_CONNECTION_REFUSED at " + url);
       route = pathname;
     },
-    async screenshot({ path }) { fs.writeFileSync(path, "png " + route + " " + options.viewport.width + " " + options.colorScheme); },
+    async screenshot({ path }) {
+      const png = pages()[route].png;
+      fs.writeFileSync(path, png ? Buffer.from(png, "base64") : "png " + route + " " + options.viewport.width + " " + options.colorScheme);
+    },
     async evaluate() { const page = pages()[route]; return { overflow: page.overflow === true, smallTargets: page.smallTargets || [] }; },
     get route() { return route; },
   };
