@@ -14,6 +14,7 @@ import {
   loadLimits,
   scanSmells,
   smellDraft,
+  smellsCover,
 } from "./lib/smell-rules.mjs";
 
 const PROTECTED_BRANCHES = new Set([
@@ -37,6 +38,7 @@ const TTL_MS = 30 * 60 * 1000;
 const SECRET_HINT =
   "Remove each secret from the file, or stop tracking the file, then run /flow-commit again.";
 const MAX_SMELL_WARNINGS = 50;
+const MAX_NOT_COVERED_LISTED = 20;
 const MAX_IGNORE_REASON_CHARS = 500;
 const SMELL_BASE_BYTES = 64 * 1024 * 1024;
 const SMELL_HINT =
@@ -1226,10 +1228,12 @@ function smellWarnings(state) {
     .map((fact) => headBlob(fact.path))
     .filter((text) => text !== null);
   const findings = [];
+  const notCovered = [];
   for (const fact of state.contentFacts) {
     if (fact.kind !== "file") continue;
     const bytes = fs.readFileSync(path.resolve(state.root, ...fact.path.split("/")));
     if (isBinary(bytes)) continue;
+    if (!smellsCover(fact.path)) notCovered.push(fact.path);
     const base = headBlob(fact.originalPath || fact.path) ?? (moved.length ? moved.join("\n") : null);
     findings.push(
       ...scanSmells({ path: fact.path, text: bytes.toString("utf8"), base, limits }),
@@ -1260,7 +1264,18 @@ function smellWarnings(state) {
       code: "code-smell-truncated",
       message: `${hidden} more code smells are not listed: run /flow-refactor for the full report.`,
     });
+  if (notCovered.length) listed.push(notCoveredWarning(notCovered.sort()));
   return listed;
+}
+
+// FS36: a file the rules do not know is reported as not covered, never as clean.
+function notCoveredWarning(paths) {
+  const shown = paths.slice(0, MAX_NOT_COVERED_LISTED).join(", ");
+  const more = paths.length > MAX_NOT_COVERED_LISTED ? ` and ${paths.length - MAX_NOT_COVERED_LISTED} more` : "";
+  return {
+    code: "smells-not-covered",
+    message: `The code-smell rules do not cover ${paths.length} file${paths.length === 1 ? "" : "s"} (no cubierto): ${shown}${more}.`,
+  };
 }
 
 function envWarnings(root) {

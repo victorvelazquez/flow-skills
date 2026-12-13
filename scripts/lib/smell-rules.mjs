@@ -187,6 +187,12 @@ function emptyCatchAt(lines, index) {
 }
 
 // Returns findings { rule, path, line, severity, summary } for one text file.
+/** False for a file the rules do not know: neither generated nor of a known code type. */
+export function smellsCover(filePath) {
+  const extension = path.posix.extname(filePath).toLowerCase();
+  return GENERATED.test(filePath) || SLASH.includes(extension) || HASH.includes(extension);
+}
+
 export function scanSmells({ path: filePath, text, base = null, limits = DEFAULT_LIMITS }) {
   const extension = path.posix.extname(filePath).toLowerCase();
   const slash = SLASH.includes(extension);

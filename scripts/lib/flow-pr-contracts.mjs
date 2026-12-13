@@ -558,7 +558,7 @@ function validateRules(value, headOid) {
   exact(dependencies, ["added", "lockfile", "status", "uncovered"], "request.rules.dependencies");
   if (
     value.head !== headOid ||
-    !["NOT_FIX", "TESTED", "EXCEPTION"].includes(regression.status) ||
+    !["NOT_FIX", "TESTED", "EXCEPTION", "UNCOVERED"].includes(regression.status) ||
     typeof regression.fix !== "boolean" ||
     (regression.status === "NOT_FIX") === regression.fix ||
     (regression.status === "EXCEPTION") !== (regression.exception !== null) ||

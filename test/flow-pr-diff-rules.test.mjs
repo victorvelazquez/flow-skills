@@ -72,7 +72,7 @@ function gateError(repo, options = {}) {
 // ─── S1: a fix without a new test ────────────────────────────────────────────
 
 test("a fix commit without a new test blocks with regression-test-missing", () => {
-  const repo = branchRepo({ "src/a.js": "a\n" });
+  const repo = branchRepo({ "package.json": manifest(), "src/a.js": "a\n" });
   commit(repo, { "src/a.js": "b\n" }, "fix(core): wrong value");
   const error = gateError(repo);
   assert.equal(error.code, "regression-test-missing");
@@ -80,7 +80,7 @@ test("a fix commit without a new test blocks with regression-test-missing", () =
 });
 
 test("a fix title blocks even when every commit is a feat", () => {
-  const repo = branchRepo({ "src/a.js": "a\n" });
+  const repo = branchRepo({ "package.json": manifest(), "src/a.js": "a\n" });
   commit(repo, { "src/a.js": "b\n" });
   assert.equal(gateError(repo, { title: "fix: wrong value" }).code, "regression-test-missing");
   assert.equal(gateError(repo, { title: "fix(ui)!: wrong value" }).code, "regression-test-missing");
@@ -96,7 +96,7 @@ test("a fix with an added or modified test passes as TESTED", () => {
 });
 
 test("deleting a test is not a new test", () => {
-  const repo = branchRepo({ "src/a.js": "a\n", "test/a.test.mjs": "old\n" });
+  const repo = branchRepo({ "package.json": manifest(), "src/a.js": "a\n", "test/a.test.mjs": "old\n" });
   commit(repo, { "src/a.js": "b\n" }, "fix: wrong value", ["test/a.test.mjs"]);
   assert.equal(gateError(repo).code, "regression-test-missing");
 });
@@ -109,20 +109,20 @@ test("a branch without a fix is NOT_FIX and ignores an unused exception", () => 
 });
 
 test("fix! and a fix buried among 25 later commits still block", () => {
-  const repo = branchRepo({ "src/a.js": "a\n" });
+  const repo = branchRepo({ "package.json": manifest(), "src/a.js": "a\n" });
   commit(repo, { "src/a.js": "b\n" }, "fix(api)!: x");
   for (let i = 0; i < 25; i++) commit(repo, { [`src/f${i}.js`]: "x\n" }, `feat: ${i}`);
   assert.equal(gateError(repo).code, "regression-test-missing");
 });
 
 test("a test only moved is not a new test", () => {
-  const repo = branchRepo({ "src/a.js": "a\n", "test/a.test.js": "same\n" });
+  const repo = branchRepo({ "package.json": manifest(), "src/a.js": "a\n", "test/a.test.js": "same\n" });
   commit(repo, { "src/a.js": "b\n", "test/b.test.js": "same\n" }, "fix: x", ["test/a.test.js"]);
   assert.equal(gateError(repo).code, "regression-test-missing");
 });
 
 test("tests the base changed after the branch point are not the branch's tests", () => {
-  const repo = branchRepo({ "src/a.js": "a\n", "test/a.test.js": "old\n" });
+  const repo = branchRepo({ "package.json": manifest(), "src/a.js": "a\n", "test/a.test.js": "old\n" });
   commit(repo, { "src/a.js": "b\n" }, "fix: x");
   git(repo.dir, "switch", "-q", "main");
   commit(repo, { "test/a.test.js": "new on main\n" }, "test: more");
@@ -246,13 +246,22 @@ test("an unreadable manifest is uncovered, not a pass or a crash", () => {
 
 // ─── S6: a project no pack covers ────────────────────────────────────────────
 
-test("without a pack, dependencies are UNCOVERED and the fix rule still applies", () => {
+test("without a pack, dependencies are UNCOVERED and a fix without a known test is UNCOVERED, never a block", () => {
   const repo = branchRepo({ "app.csproj": "<Project />\n" });
   commit(repo, { "app.csproj": "<Project><ItemGroup /></Project>\n" });
   const rules = gate(repo);
   assert.deepEqual(rules.dependencies, { status: "UNCOVERED", added: [], lockfile: [], uncovered: [] });
-  commit(repo, { "src/a.cs": "class A {}\n" }, "fix: crash");
-  assert.equal(gateError(repo).code, "regression-test-missing");
+  commit(repo, { "src/a.cs": "class A {}\n", "App.Tests/ATests.cs": "class ATests {}\n" }, "fix: crash");
+  assert.deepEqual(gate(repo).regression, { status: "UNCOVERED", fix: true, tests: [], exception: null });
+});
+
+test("without a pack, a known test is still TESTED and the person's exception still counts", () => {
+  const repo = branchRepo({ "app.csproj": "<Project />\n" });
+  commit(repo, { "src/a.cs": "class A {}\n", "tests/a.test.sh": "x\n" }, "fix: crash");
+  assert.equal(gate(repo).regression.status, "TESTED");
+  const other = branchRepo({ "app.csproj": "<Project />\n" });
+  commit(other, { "src/a.cs": "class A {}\n" }, "fix: crash");
+  assert.equal(gate(other, { regressionException: "Typo." }).regression.status, "EXCEPTION");
 });
 
 // ─── S7: a rejection leaves the repo untouched ───────────────────────────────
@@ -294,6 +303,25 @@ test("withRules adds escaped ## Regresión and ## Dependencias sections", () => 
     dependencies: { status: "COVERED", added: [], lockfile: [], uncovered: [] },
   };
   assert.equal(withRules("## Resumen", quiet), "## Resumen");
+});
+
+test("withRules names every rule the project's packs do not cover as no cubierto", () => {
+  const rules = {
+    head: "a".repeat(40),
+    regression: { status: "UNCOVERED", fix: true, tests: [], exception: null },
+    dependencies: { status: "UNCOVERED", added: [], lockfile: [], uncovered: [] },
+    rollback: { status: "UNCOVERED", findings: [] },
+  };
+  const body = withRules("## Resumen", rules);
+  assert.equal(
+    body,
+    "## Resumen\n\n<!-- flow-pr:rules -->\n## Reglas no cubiertas\n\n" +
+      "No cubierto (ningún paquete reconoce este proyecto): regresión, dependencias, migración y rollback.\n" +
+      "<!-- /flow-pr:rules -->",
+  );
+  // A fix that is not part of the branch leaves regression out of the list.
+  const notFix = { ...rules, regression: { status: "NOT_FIX", fix: false, tests: [], exception: null } };
+  assert.match(withRules("", notFix), /: dependencias, migración y rollback\.\n/);
 });
 
 test("every free-text field is escaped in the rules section", () => {
@@ -556,7 +584,7 @@ test("without a pack that declares migrations the rule is not covered and never 
 });
 
 test("the warnings never block, never write a body section, and leave the repository alone", () => {
-  const repo = branchRepo({ "src/a.js": "a\n" });
+  const repo = branchRepo({ "package.json": manifest(), "src/a.js": "a\n" });
   commit(repo, { "src/a.js": "b\n" }, "feat!: drop");
   const before = git(repo.dir, "status", "--porcelain");
   const rules = gate(repo, { title: "feat!: drop", body: "## Resumen" });
@@ -653,7 +681,7 @@ test("with the node pack a dependency version bump and a non-schema file are not
 });
 
 test("the ADR warning never blocks, never writes a body section, and leaves the repository alone", () => {
-  const repo = branchRepo({ "src/a.js": "a\n" });
+  const repo = branchRepo({ "package.json": manifest(), "src/a.js": "a\n" });
   commit(repo, { "src/a.js": "b\n" }, "feat!: drop");
   const before = git(repo.dir, "status", "--porcelain");
   const rules = gate(repo, { title: "feat!: drop", body: "## Resumen" });
@@ -713,7 +741,7 @@ function finalize(repo, edit = {}) {
 const pushedBranches = (repo) => git(repo.bare, "for-each-ref", "--format=%(refname)", "refs/heads/feat");
 
 test("finalize blocks a fix without a test with regression-test-missing and exit 2", () => {
-  const repo = cliRepo({ "src/a.txt": "a\n" }, { "src/a.txt": "b\n" }, "fix: load");
+  const repo = cliRepo({ "package.json": manifest(), "src/a.txt": "a\n" }, { "src/a.txt": "b\n" }, "fix: load");
   const out = finalize(repo);
   assert.equal(out.code, 2, JSON.stringify(out.json));
   assert.equal(out.json.status, "blocked");
@@ -800,7 +828,7 @@ test("finalize seals a documented risky migration in approval.rules.rollback and
 });
 
 test("finalize reports the docs and migration warnings in approval.rules and still passes", () => {
-  const repo = cliRepo({ "src/a.txt": "a\n" }, { "src/a.txt": "b\n" }, "feat!: drop the old load");
+  const repo = cliRepo({ "package.json": manifest(), "src/a.js": "a\n" }, { "src/a.js": "b\n" }, "feat!: drop the old load");
   const out = finalize(repo, { title: "feat!: drop the old load" });
   assert.equal(out.code, 0, JSON.stringify(out.json));
   assert.deepEqual(out.json.approval.rules.docs, { status: "WARN", code: 1, docs: [] });
@@ -809,7 +837,7 @@ test("finalize reports the docs and migration warnings in approval.rules and sti
     status: "WARN",
     signals: ["breaking"],
     adrs: [],
-    uncovered: ["config", "dependency", "schema"],
+    uncovered: [],
   });
   const { request } = out.json.diagnostics;
   // The warnings write no body section of their own.
