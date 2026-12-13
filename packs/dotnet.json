@@ -67,5 +67,116 @@
         "ignore": "            migrationBuilder.AddColumn<string>("
       }
     }
-  ]
+  ],
+  "review": {
+    "files": {
+      "docs": ["*.md", "*.mdx", "*.txt", "*.rst", "docs/**"],
+      "tests": ["*Tests.cs", "*Test.cs", "**/*Tests/**", "test/**", "tests/**"],
+      "data": [
+        "*.json", "*.yml", "*.yaml", "*.xml", "*.config", "*.props", "*.targets", "*.csproj", "*.sln", "*.slnx", "*.resx",
+        ".editorconfig", ".gitignore", ".gitattributes", "Dockerfile", "*.Dockerfile", "*.sql", "*.css", "*.scss", "*.html", "*.svg"
+      ]
+    },
+    "codeExtensions": [".cs"],
+    "blocks": ["3", "4", "6", "7"],
+    "highRisk": [
+      {
+        "id": "auth",
+        "reason": "authentication, authorization or the startup that configures them",
+        "checklist": "6.5",
+        "globs": ["**/Auth/**", "**/auth/**", "*Auth*.cs", "*Permission*.cs", "*Policy*.cs", "*Policies*.cs", "Program.cs"]
+      },
+      { "id": "migrations", "reason": "EF Core migrations", "checklist": "7.1", "fileClass": "migrations" },
+      { "id": "contracts", "reason": "public API contracts", "globs": ["**/openapi*.json", "**/openapi*.yaml", "**/openapi*.yml", "**/swagger*.json"] },
+      {
+        "id": "delivery",
+        "reason": "CI, build or deployment configuration",
+        "globs": [".github/workflows/**", ".gitlab-ci.yml", "Dockerfile", "*.Dockerfile", "docker-compose*.yml", "**/k8s/**", "**/helm/**"]
+      }
+    ],
+    "patterns": [
+      {
+        "id": "ef-sql-raw-interpolation",
+        "checklist": "6.3",
+        "severity": "warning",
+        "message": "raw SQL built from an interpolated string is injectable; use FromSql or FromSqlInterpolated, or parameters",
+        "regex": "^(?!\\s*//).*\\b(FromSqlRaw|ExecuteSqlRaw|ExecuteSqlRawAsync|SqlQueryRaw)\\s*(<[^(]*>)?\\s*\\(\\s*(\\$+@?|@\\$+)\"",
+        "extensions": [".cs"],
+        "examples": {
+          "file": "src/App/OrdersRepository.cs",
+          "detect": "var users = db.Users.FromSqlRaw($\"SELECT * FROM Users WHERE Id = {id}\");",
+          "ignore": "var users = db.Users.FromSqlInterpolated($\"SELECT * FROM Users WHERE Id = {id}\");"
+        }
+      },
+      {
+        "id": "allow-anonymous",
+        "checklist": "6.6",
+        "severity": "warning",
+        "message": "AllowAnonymous opens the endpoint to unauthenticated callers; confirm it is meant to be public",
+        "regex": "^(?!\\s*//).*\\bAllowAnonymous(Attribute)?\\s*[\\](,]",
+        "extensions": [".cs"],
+        "examples": {
+          "file": "src/App/OrdersController.cs",
+          "detect": "    [AllowAnonymous]",
+          "ignore": "    [Authorize(Roles = \"Admin\")]"
+        }
+      },
+      {
+        "id": "empty-catch",
+        "checklist": "4.1",
+        "severity": "warning",
+        "message": "empty catch hides the error; handle it or let it fail",
+        "regex": "^(?!\\s*//).*\\bcatch\\s*(\\([^)]*\\))?\\s*\\{\\s*\\}",
+        "extensions": [".cs"],
+        "examples": {
+          "file": "src/App/Orders.cs",
+          "detect": "        catch (Exception) { }",
+          "ignore": "        catch (Exception ex) { logger.LogError(ex, \"load\"); throw; }"
+        }
+      },
+      {
+        "id": "binary-formatter",
+        "checklist": "6.1",
+        "severity": "warning",
+        "message": "BinaryFormatter deserializes attacker-chosen types (insecure deserialization); use System.Text.Json",
+        "regex": "^(?!\\s*//).*\\bBinaryFormatter\\b",
+        "extensions": [".cs"],
+        "examples": {
+          "file": "src/App/Orders.cs",
+          "detect": "var formatter = new BinaryFormatter();",
+          "ignore": "var order = JsonSerializer.Deserialize<Order>(body);"
+        }
+      },
+      {
+        "id": "appsettings-secret",
+        "checklist": "6.7",
+        "severity": "warning",
+        "message": "a secret is written in appsettings; read it from user secrets, environment variables or a vault",
+        "regex": "\"[^\"]*(password|secret|api_?key|token)[^\"]*\"\\s*:\\s*\"(?![\"]|\\$\\{|\\$\\(|\\{\\{|<|%|#\\{)[^\"]+\"",
+        "flags": "i",
+        "extensions": [".json"],
+        "paths": ["appsettings*.json"],
+        "examples": {
+          "file": "src/App/appsettings.json",
+          "detect": "  \"Password\": \"hunter2\",",
+          "ignore": "  \"Password\": \"\","
+        }
+      },
+      {
+        "id": "appsettings-connection-password",
+        "checklist": "6.7",
+        "severity": "warning",
+        "message": "a connection string in appsettings carries a password; read it from user secrets, environment variables or a vault",
+        "regex": "\"\\s*:\\s*\"[^\"]*\\b(password|pwd)\\s*=\\s*(?![;\"]|\\$\\{|\\$\\(|\\{\\{|<|%|#\\{)[^;\"]+",
+        "flags": "i",
+        "extensions": [".json"],
+        "paths": ["appsettings*.json"],
+        "examples": {
+          "file": "src/App/appsettings.json",
+          "detect": "    \"Default\": \"Server=db;Database=app;User Id=sa;Password=Sup3r;\",",
+          "ignore": "    \"Default\": \"Server=db;Database=app;Integrated Security=true;\","
+        }
+      }
+    ]
+  }
 }

@@ -48,7 +48,7 @@ Scope modifiers, as in `/flow-check`: `--since <ref>`, `--all`, `--scope <path>`
 
 - `PENDING`: items without a verdict (`review.pending` counts them).
 - `COMPLETE`: every item has a verdict, or there was nothing to review (a documentation-only diff spends no tokens).
-- `UNCOVERED`: no pack with a `review` section covers the project: the review is «no cubierto» and blocks nothing. Files of an unknown language in a covered project are listed in `coverage.uncovered`.
+- `UNCOVERED`: no pack with a `review` section covers the project: the review is «no cubierto» and blocks nothing. Files of an unknown language in a covered project are listed in `coverage.uncovered`. Today `node` and `dotnet` (C#: raw SQL interpolation, `AllowAnonymous`, empty catch, `BinaryFormatter`, secrets in `appsettings*.json`) have one. Data files are not scanned, except those a pattern asks for by `paths` (the `dotnet` secrets patterns read `appsettings*.json`); only those patterns judge them.
 - `ERROR` (exit 1): invalid input or a refused verdict; the stored review is left untouched.
 
 `--evidence` reads `.git/flow/review-evidence.json` and changes nothing: `FRESH` when `head`, `tree` and the scope asked for match; `STALE` with `reasons` (`head changed`, `tree changed`, `scope changed`), which asks for another `--prepare`; `MISSING` when there is none. Verdicts are refused on a stale review.

@@ -221,3 +221,45 @@ test("debug-output: a console.log or console.debug call is reported; a logger or
   const report = run(root);
   assert.deepEqual(rulesOf(report).filter((rule) => rule.startsWith("debug-output:")), ["debug-output:1"]);
 });
+
+test("C# test files only report blocking smells, like JS tests", () => {
+  const body = "public class T\n{\n    void A()\n    {\n        Console.WriteLine(42 * 7);\n    }\n}\n";
+  const root = repo({}, { "OrdersTests.cs": body, "Api.Tests/Helpers.cs": body, "src/OrderTest.cs": body, "src/Orders.cs": body });
+  const report = run(root);
+  assert.deepEqual(rulesOf(report, "OrdersTests.cs"), []);
+  assert.deepEqual(rulesOf(report, "Api.Tests/Helpers.cs"), []);
+  assert.deepEqual(rulesOf(report, "src/OrderTest.cs"), []);
+  assert.deepEqual(rulesOf(report, "src/Orders.cs"), ["debug-output:5", "magic-number:5"]);
+});
+
+test("C# Console.WriteLine is debug output; attribute arguments are not magic numbers", () => {
+  const root = repo({}, {
+    "Order.cs": [
+      "public class Order",
+      "{",
+      "    [Range(18, 120)]",
+      "    [StringLength(50, MinimumLength = 3)]",
+      "    [HttpGet(\"{id:int}\"), ProducesResponseType(404)]",
+      "    public int Age { get; set; }",
+      "    void Log() { Console.Write(\"x\"); Console.WriteLine(\"y\"); }",
+      "}",
+      "",
+    ].join("\n"),
+  });
+  assert.deepEqual(rulesOf(run(root), "Order.cs"), ["debug-output:7"]);
+});
+
+test("C# attributes sharing a line with a member or a parameter are not magic numbers; an index still is", () => {
+  const root = repo({}, {
+    "M.cs": [
+      "public class M",
+      "{",
+      "    [Range(18, 120)] public int Age { get; set; }",
+      "    public IActionResult Get([FromQuery, Range(1, 500)] int size) => Ok();",
+      "    int Pick(int[] a) => a[42];",
+      "}",
+      "",
+    ].join("\n"),
+  });
+  assert.deepEqual(rulesOf(run(root), "M.cs"), ["magic-number:5"]);
+});

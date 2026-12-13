@@ -84,6 +84,19 @@ function riskSignals(packs, files) {
 }
 
 /**
+ * Data files a pattern of its pack's review blocks asks for by `paths` (an
+ * `appsettings*.json`): they are scanned like code, and only by those patterns.
+ */
+function askedData(packs, dataFiles) {
+  const asked = packs.flatMap((pack) =>
+    [...pack.patterns, ...pack.review.patterns]
+      .filter((pattern) => pattern.paths && pack.review.blocks.includes(blockOf(pattern.checklist)))
+      .map((pattern) => pattern.paths),
+  );
+  return dataFiles.filter((file) => asked.some((paths) => matchesAny(paths, file)));
+}
+
+/**
  * Added lines of code files that match a pattern of the review blocks. The key
  * leaves the line number out, so a verdict survives lines moving around.
  */
@@ -202,14 +215,15 @@ function prepare(flags) {
   const level = risk.level === "high" ? "full" : "light";
   // A full review also judges the files that raised the risk, even when they are not code.
   const reviewed = level === "full" ? [...new Set([...classes.code, ...signals.flatMap((signal) => signal.files)])].sort(byName) : classes.code;
-  const blocks = reviewed.length ? [...new Set(packs.flatMap((pack) => pack.review.blocks))] : [];
+  const scanned = [...classes.code, ...askedData(packs, classes.data)].sort(byName);
+  const blocks = reviewed.length || scanned.length ? [...new Set(packs.flatMap((pack) => pack.review.blocks))] : [];
   const review = {
     level,
     risk,
     coverage: { packs: packs.map((pack) => pack.id), uncovered },
     files: classes,
     blocks,
-    candidates: findCandidates(packs, blocks, scope, classes.code),
+    candidates: findCandidates(packs, blocks, scope, scanned),
     pairs: level === "full" ? findPairs(blocks, reviewed) : [],
     pending: 0,
   };

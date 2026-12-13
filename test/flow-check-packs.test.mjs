@@ -30,9 +30,10 @@ test("every pack is valid data and each pattern detects its example and ignores 
     for (const pattern of pack.review?.patterns ?? []) {
       assert.match(pattern.checklist, /^\d+\.\d+$/, `${pack.id}/review/${pattern.id} checklist`);
       const reviewPack = { ...pack, patterns: pack.review.patterns };
-      const detected = scanAddedLines([reviewPack], { "x.js": [[1, pattern.examples.detect]] });
+      const file = pattern.examples.file ?? "x.js";
+      const detected = scanAddedLines([reviewPack], { [file]: [[1, pattern.examples.detect]] });
       assert.ok(detected.some((finding) => finding.pattern === pattern.id), `${pack.id}/review/${pattern.id} misses its detect example`);
-      const ignored = scanAddedLines([reviewPack], { "x.js": [[1, pattern.examples.ignore]] });
+      const ignored = scanAddedLines([reviewPack], { [file]: [[1, pattern.examples.ignore]] });
       assert.equal(ignored.some((finding) => finding.pattern === pattern.id), false, `${pack.id}/review/${pattern.id} flags its ignore example`);
     }
   }
