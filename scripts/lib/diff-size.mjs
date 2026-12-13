@@ -12,7 +12,7 @@ export const LIMITS = { warn: 450, block: 600 };
 export const CONFIG_FILE = ".flow/size.json";
 const CONFIG_SCHEMA = "flow-size-config/v1";
 /** Test files: never handwritten size, and the new test a `fix` must bring. */
-export const TEST_PATTERNS = ["*.test.*", "*.spec.*", "**/__tests__/**", "test/**", "tests/**", "e2e/**"];
+export const TEST_PATTERNS = ["*.test.*", "*.spec.*", "**/__tests__/**", "test/**", "tests/**", "e2e/**", "*Tests.cs", "*Test.cs", "**/*Tests/**"];
 export const DEFAULT_EXCLUDE = [
   // Lockfiles.
   "package-lock.json",

@@ -247,20 +247,20 @@ test("an unreadable manifest is uncovered, not a pass or a crash", () => {
 // ─── S6: a project no pack covers ────────────────────────────────────────────
 
 test("without a pack, dependencies are UNCOVERED and a fix without a known test is UNCOVERED, never a block", () => {
-  const repo = branchRepo({ "app.csproj": "<Project />\n" });
-  commit(repo, { "app.csproj": "<Project><ItemGroup /></Project>\n" });
+  const repo = branchRepo({ "go.mod": "module demo\n" });
+  commit(repo, { "go.mod": "module demo\n\ngo 1.22\n" });
   const rules = gate(repo);
   assert.deepEqual(rules.dependencies, { status: "UNCOVERED", added: [], lockfile: [], uncovered: [] });
-  commit(repo, { "src/a.cs": "class A {}\n", "App.Tests/ATests.cs": "class ATests {}\n" }, "fix: crash");
+  commit(repo, { "src/a.go": "package a\n", "src/a_check.go": "package a\n" }, "fix: crash");
   assert.deepEqual(gate(repo).regression, { status: "UNCOVERED", fix: true, tests: [], exception: null });
 });
 
 test("without a pack, a known test is still TESTED and the person's exception still counts", () => {
-  const repo = branchRepo({ "app.csproj": "<Project />\n" });
-  commit(repo, { "src/a.cs": "class A {}\n", "tests/a.test.sh": "x\n" }, "fix: crash");
+  const repo = branchRepo({ "go.mod": "module demo\n" });
+  commit(repo, { "src/a.go": "package a\n", "tests/a.test.sh": "x\n" }, "fix: crash");
   assert.equal(gate(repo).regression.status, "TESTED");
-  const other = branchRepo({ "app.csproj": "<Project />\n" });
-  commit(other, { "src/a.cs": "class A {}\n" }, "fix: crash");
+  const other = branchRepo({ "go.mod": "module demo\n" });
+  commit(other, { "src/a.go": "package a\n" }, "fix: crash");
   assert.equal(gate(other, { regressionException: "Typo." }).regression.status, "EXCEPTION");
 });
 
@@ -316,7 +316,7 @@ test("withRules names every rule the project's packs do not cover as no cubierto
   assert.equal(
     body,
     "## Resumen\n\n<!-- flow-pr:rules -->\n## Reglas no cubiertas\n\n" +
-      "No cubierto (ningún paquete reconoce este proyecto): regresión, dependencias, migración y rollback.\n" +
+      "No cubierto (ningún paquete cubre estas reglas en este proyecto): regresión, dependencias, migración y rollback.\n" +
       "<!-- /flow-pr:rules -->",
   );
   // A fix that is not part of the branch leaves regression out of the list.
@@ -859,4 +859,65 @@ test("finalize reports the docs and migration warnings in approval.rules and sti
   assert.doesNotThrow(tampered({ ...request.rules, adr: { ...request.rules.adr, signals: ["breaking", "folder:\u2028dir"] } }));
   const { adr: _adr, ...withoutAdr } = request.rules;
   assert.throws(tampered(withoutAdr), /request.rules/);
+});
+
+// ─── FS37a: a .NET project goes through the same gates as a Node one ─────────────
+
+const SOLUTION = { "Animus.sln": "Microsoft Visual Studio Solution File\n", "src/Animus.Api/Animus.Api.csproj": "<Project />\n" };
+const EF_MIGRATION = "src/Animus.Data/Migrations/20261212093000_DropEmail.cs";
+const EF_DROP = [
+  "public partial class DropEmail : Migration",
+  "{",
+  "    protected override void Up(MigrationBuilder migrationBuilder)",
+  "    {",
+  "        migrationBuilder.DropColumn(",
+  '            name: "Email",',
+  '            table: "Users");',
+  "    }",
+  "}",
+  "",
+].join("\n");
+
+test("a .NET migration that drops a column without ## Migración y rollback blocks with migration-rollback-missing", () => {
+  const repo = branchRepo(SOLUTION);
+  commit(repo, { [EF_MIGRATION]: EF_DROP });
+  const error = gateError(repo, { body: "## Resumen\n\nDrops Email." });
+  assert.equal(error.code, "migration-rollback-missing");
+  assert.match(error.message, /src\/Animus\.Data\/Migrations\/20261212093000_DropEmail\.cs:5 \(migration-drop\)/);
+  assert.deepEqual(gate(repo, { body: ROLLBACK }).rollback, {
+    status: "DOCUMENTED",
+    findings: [{ file: EF_MIGRATION, line: 5, pattern: "migration-drop" }],
+  });
+});
+
+test("a .NET migration that only creates a table, and its generated Designer file, require no section", () => {
+  const repo = branchRepo(SOLUTION);
+  commit(repo, {
+    [EF_MIGRATION]: 'migrationBuilder.CreateTable(\n    name: "Users");\n',
+    "src/Animus.Data/Migrations/20261212093000_DropEmail.Designer.cs": "migrationBuilder.DropColumn(\n",
+  });
+  assert.deepEqual(gate(repo, { body: "## Resumen" }).rollback, { status: "NO_RISK", findings: [] });
+});
+
+test("a .NET fix with a C# test is TESTED, and without one it blocks with regression-test-missing like Node", () => {
+  for (const testFile of ["tests/Animus.Tests/UsersTests.cs", "src/Animus.Api/UserTest.cs", "Animus.Tests/Fixtures/Users.json", "Animus.UnitTests/UsersSpecs.cs"]) {
+    const repo = branchRepo(SOLUTION);
+    commit(repo, { "src/Animus.Api/Users.cs": "class Users {}\n", [testFile]: "x\n" }, "fix: crash");
+    assert.deepEqual(gate(repo).regression, { status: "TESTED", fix: true, tests: [testFile], exception: null }, testFile);
+  }
+  const repo = branchRepo(SOLUTION);
+  commit(repo, { "src/Animus.Api/Users.cs": "class Users {}\n" }, "fix: crash");
+  assert.equal(gateError(repo).code, "regression-test-missing");
+});
+
+test(".NET dependencies stay UNCOVERED until the pack reads XML manifests", () => {
+  const repo = branchRepo(SOLUTION);
+  commit(repo, { "src/Animus.Api/Animus.Api.csproj": '<Project><ItemGroup><PackageReference Include="Serilog" Version="4.0.0" /></ItemGroup></Project>\n' });
+  assert.deepEqual(gate(repo).dependencies, { status: "UNCOVERED", added: [], lockfile: [], uncovered: [] });
+});
+
+test("a .NET migration in a Migrations subfolder is scanned too", () => {
+  const repo = branchRepo(SOLUTION);
+  commit(repo, { "src/Animus.Data/Migrations/AuthDb/20261212093000_DropEmail.cs": EF_DROP });
+  assert.equal(gateError(repo, { body: "## Resumen" }).code, "migration-rollback-missing");
 });

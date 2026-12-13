@@ -114,7 +114,7 @@ test("flow-base --default does not suggest flow-playbook-sync when the merged PR
 
 test("flow-base --default reports dependencies and infrastructure as uncovered when no pack knows the project", () => {
   const root = repoBehindMergedPr({}, {
-    "App.csproj": "<Project />\n",
+    "go.mod": "module app\n",
     ".agent/rules/playbook.md": "# rules\n",
   });
 

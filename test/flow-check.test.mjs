@@ -208,6 +208,22 @@ test("--detect only proposes from the pack and --init writes it once", () => {
   assert.equal(fs.readFileSync(path.join(dir, ".flow", "checks.json"), "utf8"), written);
 });
 
+test("--detect keeps the earlier proposal when the detected packs propose no check (a .NET solution)", () => {
+  const dir = repo({ "Animus.sln": "Microsoft Visual Studio Solution File\n", "src/Animus.Api/Animus.Api.csproj": "<Project />\n" });
+  const detected = check(dir, "--detect");
+  assert.equal(detected.status, 0, detected.stdout);
+  assert.deepEqual(detected.json.evidence.packs, ["dotnet"]);
+  const typecheck = detected.json.evidence.proposal.checks.find((entry) => entry.id === "typecheck");
+  assert.deepEqual(typecheck, { id: "typecheck", command: 'dotnet build "Animus.sln"' });
+  assert.equal(detected.json.evidence.sources.typecheck, "legacy-detector");
+});
+
+test("--detect on a Node project with nothing to propose keeps proposing nothing", () => {
+  const detected = check(repo({ "package.json": "{}\n" }), "--detect");
+  assert.deepEqual(detected.json.evidence.packs, ["node"]);
+  assert.deepEqual(detected.json.evidence.proposal.checks, []);
+});
+
 test("pack patterns look only at added lines; an error finding fails and a warning only recommends", () => {
   const files = { "package.json": "{}\n", "old.js": "debugger;\n", "a.js": "const a = 1;\n" };
   const dir = repo(files, [{ id: "ok", command: exitWith(0) }]);

@@ -332,7 +332,7 @@ Ordenado por impacto. Todas las filas están aprobadas y en `docs/ROADMAP.md`; F
 | FS26 | `/flow-base` | Sugiere `/flow-playbook-sync` después de fusionar; corrige su descripción | — | Aprobada |
 | FS27 | Implementación y `/flow-review` | Secciones nuevas del playbook: diseño, N+1, idempotencia, CSRF, restricciones en la base, restaurar backups | 3.1, 3.2, 3.7, 6.11, 7.3, 7.5, 7.6, 12.3 | Aprobada |
 | FS36 | `/flow-commit` y `/flow-pr` | Compatibilidad: ninguna compuerta bloquea ni da PASS falso en un proyecto que no conoce; lo no cubierto se informa | — | Aprobada |
-| FS37 | Todas las compuertas | Paquete .NET sobre el motor de FS18: soporte profundo de .NET y C# (dependencias, EF Core, Swagger, prefiltro, reglas, playbook); trabajo futuro | 6.x, 7.1, 10.x, 15.4 | Aprobada |
+| FS37 | Todas las compuertas | Paquete .NET sobre el motor de FS18: soporte profundo de .NET y C# (dependencias, EF Core, Swagger, prefiltro, reglas, playbook); partida en FS37a–FS37d | 6.x, 7.1, 10.x, 15.4 | Aprobada |
 
 Fuera del plan: 13.2 y 13.5 son de la infraestructura de cada producto.
 

@@ -105,15 +105,17 @@ function loadConfig() {
   return config;
 }
 
+// Packs that recognise the project but declare no proposals at all (they only
+// bring patterns) keep the earlier detector's proposal instead of an empty one.
 function proposal(cwd) {
   const packs = detectPacks(loadPacks(), cwd);
-  if (packs.length) {
+  if (packs.some((pack) => pack.proposals.length)) {
     const { checks, sources } = proposeChecks(packs, cwd);
     return { packs: packs.map((pack) => pack.id), config: { schema: CONFIG_SCHEMA, checks }, sources };
   }
   const checks = legacyProposal();
   return {
-    packs: [],
+    packs: packs.map((pack) => pack.id),
     config: { schema: CONFIG_SCHEMA, checks },
     sources: Object.fromEntries(checks.map((check) => [check.id, "legacy-detector"])),
   };

@@ -1,0 +1,58 @@
+{
+  "schema": "flow-check-pack/v1",
+  "id": "dotnet",
+  "detect": { "anyFile": ["*.sln", "*.slnx", "*.csproj", "Directory.Packages.props"] },
+  "files": {
+    "manifests": ["*.csproj", "Directory.Packages.props"],
+    "lockfiles": ["packages.lock.json"],
+    "migrations": ["**/Migrations/*.cs", "**/Migrations/**/*.cs"],
+    "contracts": [],
+    "generated": ["**/bin/**", "**/obj/**", "*.Designer.cs", "*ModelSnapshot.cs"]
+  },
+  "variables": {},
+  "proposals": [],
+  "patterns": [
+    {
+      "id": "migration-drop",
+      "checklist": "7.1",
+      "severity": "warning",
+      "message": "EF Core migration drops a table or column: the data it holds is lost; explain the rollback.",
+      "regex": "^(?!\\s*//).*\\.\\s*(DropTable|DropColumn)\\s*\\(",
+      "extensions": [".cs"],
+      "class": "migrations",
+      "examples": {
+        "file": "src/App.Data/Migrations/20261212093000_DropEmail.cs",
+        "detect": "            migrationBuilder.DropColumn(",
+        "ignore": "            migrationBuilder.DropIndex("
+      }
+    },
+    {
+      "id": "migration-rename",
+      "checklist": "7.1",
+      "severity": "warning",
+      "message": "EF Core migration renames a table or column: code and consumers that use the old name break; explain the rollback.",
+      "regex": "^(?!\\s*//).*\\.\\s*(RenameTable|RenameColumn)\\s*\\(",
+      "extensions": [".cs"],
+      "class": "migrations",
+      "examples": {
+        "file": "src/App.Data/Migrations/20261212093000_RenameName.cs",
+        "detect": "            migrationBuilder.RenameColumn(",
+        "ignore": "            migrationBuilder.RenameIndex("
+      }
+    },
+    {
+      "id": "migration-type-change",
+      "checklist": "7.1",
+      "severity": "warning",
+      "message": "EF Core migration alters a column (type, nullability or default): existing rows may fail or be truncated; explain the rollback.",
+      "regex": "^(?!\\s*//).*\\.\\s*AlterColumn\\s*(<[^(]*>)?\\s*\\(",
+      "extensions": [".cs"],
+      "class": "migrations",
+      "examples": {
+        "file": "src/App.Data/Migrations/20261212093000_RequireName.cs",
+        "detect": "            migrationBuilder.AlterColumn<string>(",
+        "ignore": "            migrationBuilder.AddColumn<string>("
+      }
+    }
+  ]
+}
