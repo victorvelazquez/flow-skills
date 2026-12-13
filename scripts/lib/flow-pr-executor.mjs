@@ -306,6 +306,107 @@ export function classifyGhCreateFailure(response, env = process.env) {
 function gh(env) {
     return env.FLOW_PR_GH_SCRIPT ? process.execPath : env.FLOW_PR_GH || "gh";
 }
+// Fixed look of the labels /flow-pr creates. `gh pr create --label` and
+// `gh pr edit --add-label` fail when the label does not exist, and their
+// diagnostics are withheld, so missing labels are created up front.
+const LABEL_STYLES = {
+    "size-exception": {
+        color: "D93F0B",
+        description:
+            "Over the /flow-pr size limit, accepted with the author's motive",
+    },
+};
+const DEFAULT_LABEL_STYLE = {
+    color: "EDEDED",
+    description: "Added by /flow-pr",
+};
+// The name goes after `--` so a name that starts with `-` is never a flag.
+function labelCreateArgs(target, label) {
+    const style = LABEL_STYLES[label] || DEFAULT_LABEL_STYLE;
+    return [
+        "label",
+        "create",
+        "--repo",
+        `${target.owner}/${target.name}`,
+        "--color",
+        style.color,
+        "--description",
+        style.description,
+        "--",
+        label,
+    ];
+}
+// GitHub label names are case-insensitive.
+function labelKey(label) {
+    return label.toLowerCase();
+}
+function repositoryLabels(target, { cwd, env, runner }) {
+    const listed = runner(
+        gh(env),
+        ghArgs(env, [
+            "label",
+            "list",
+            "--repo",
+            `${target.owner}/${target.name}`,
+            "--json",
+            "name",
+            "--limit",
+            "1000",
+        ]),
+        { cwd, env },
+    );
+    if (!listed.ok) return null;
+    try {
+        return new Set(
+            JSON.parse(listed.stdout).map(({ name }) => labelKey(name)),
+        );
+    } catch {
+        return null;
+    }
+}
+// Returns null when every label exists or was created, otherwise the static
+// error naming the first label that could not be made available.
+// Labels already on the PR exist in the repository and are never listed.
+// A create that fails because the label exists (beyond the list limit, or an
+// unreadable list) is a success; gh output is matched here, never relayed.
+function ensureLabels(target, labels, onPr, context) {
+    const onPrKeys = new Set(onPr.map(labelKey));
+    const wanted = labels.filter((label) => !onPrKeys.has(labelKey(label)));
+    if (!wanted.length) return null;
+    const existing = repositoryLabels(target, context);
+    for (const label of wanted) {
+        if (existing?.has(labelKey(label))) continue;
+        const args = labelCreateArgs(target, label);
+        const created = context.runner(
+            gh(context.env),
+            ghArgs(context.env, args),
+            { cwd: context.cwd, env: context.env },
+        );
+        if (created.ok || /already exists/i.test(created.stderr)) continue;
+        const command = [
+            ...args.slice(0, 7),
+            JSON.stringify(args[7]),
+            "--",
+            JSON.stringify(label),
+        ].join(" ");
+        return staticError(
+            "label-missing",
+            "label-missing",
+            `Label ${JSON.stringify(label)} is missing in ${target.owner}/${target.name}${existing ? "" : " (labels could not be checked)"} and could not be created. Create it with: gh ${command}`,
+            { label },
+        );
+    }
+    return null;
+}
+function labelFailure(failure, effects, phase, snapshot) {
+    return result(mutationFailureStatus(effects), phase, snapshot, effects, {
+        error: failure,
+        recovery: recovery(
+            "create-label",
+            "Create the missing label with the command in the error, then run /flow-pr again.",
+        ),
+    });
+}
 function ghArgs(env, args) {
     return env.FLOW_PR_GH_SCRIPT ? [env.FLOW_PR_GH_SCRIPT, ...args] : args;
 }
@@ -794,6 +895,20 @@ export function execute(
                     effects,
                     { pr },
                 );
+            const missingLabel = changes.includes("labels")
+                ? ensureLabels(
+                      request.delivery.target,
+                      request.pr.labels.add,
+                      pr.labels,
+                      { cwd, env, runner },
+                  )
+                : null;
+            if (missingLabel)
+                return labelFailure(missingLabel, effects, "reconcile", {
+                    expected: expected.identity,
+                    observed: current.identity,
+                    facts: current,
+                });
             effects.prUpdate = effect("attempted", pr, null);
             if (changes.includes("labels"))
                 effects.labels = effect("attempted", pr.labels, null);
@@ -904,6 +1019,18 @@ export function execute(
                     pr.labels,
                 );
         } else {
+            const missingLabel = ensureLabels(
+                request.delivery.target,
+                request.pr.labels.add,
+                [],
+                { cwd, env, runner },
+            );
+            if (missingLabel)
+                return labelFailure(missingLabel, effects, "reconcile", {
+                    expected: expected.identity,
+                    observed: current.identity,
+                    facts: current,
+                });
             effects.prCreate = effect("attempted", null, null);
             if (request.pr.labels.add.length)
                 effects.labels = effect("attempted", [], null);
