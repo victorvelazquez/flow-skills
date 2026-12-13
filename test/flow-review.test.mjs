@@ -233,7 +233,7 @@ test("invalid verdicts are refused with exit 1 and leave the evidence untouched"
     [["--verdict", "maybe", "--id", "c1"], "--verdict must be ok, fixed or accepted"],
     [["--verdict", "ok", "--id", "c9"], "c9 is not a candidate or pair of the stored review"],
     [["--verdict", "ok"], "--verdict needs --id <candidate or pair id>"],
-    [["--verdict", "ok", "--id", "c1", "--by", "boss"], "--by must be agent or person"],
+    [["--verdict", "ok", "--id", "c1", "--by", "boss"], "--by must be agent, person or reviewer"],
   ];
   for (const [args, error] of cases) {
     const run = review(dir, ...args);
@@ -243,6 +243,47 @@ test("invalid verdicts are refused with exit 1 and leave the evidence untouched"
     assert.equal(storedBytes(dir), before);
   }
 });
+
+test("the independent reviewer signs ok and fixed with --by reviewer", () => {
+  const dir = repo();
+  write(dir, "src/load.js", UNSAFE);
+  review(dir, "--prepare");
+  const ok = review(dir, "--verdict", "ok", "--id", "c1", "--by", "reviewer");
+  assert.equal(ok.status, 0, ok.stdout);
+  const fixed = review(dir, "--verdict", "fixed", "--id", "c2", "--by", "reviewer");
+  assert.equal(fixed.status, 0, fixed.stdout);
+  assert.equal(fixed.json.status, "COMPLETE");
+  assert.deepEqual(
+    stored(dir).review.candidates.map((c) => [c.id, c.verdict.value, c.verdict.by]),
+    [
+      ["c1", "ok", "reviewer"],
+      ["c2", "fixed", "reviewer"],
+    ],
+  );
+});
+
+for (const [risk, file] of [
+  ["normal", "src/load.js"],
+  ["high", "src/auth/load.js"],
+]) {
+  test(`the reviewer can never record accepted, even with a motive (${risk} risk)`, () => {
+    const dir = repo();
+    write(dir, file, UNSAFE);
+    assert.equal(review(dir, "--prepare").json.review.risk.level, risk);
+    const before = storedBytes(dir);
+    // The last --by wins, so a person signature followed by reviewer is still refused.
+    for (const by of [["--by", "reviewer"], ["--by", "person", "--by", "reviewer"]]) {
+      const run = review(dir, "--verdict", "accepted", "--id", "c1", "--reason", "looks intentional", ...by);
+      assert.equal(run.status, 1);
+      assert.equal(run.json.status, "ERROR");
+      assert.equal(
+        run.json.error,
+        "the reviewer never records accepted: stop and ask the person, who records it with --by person",
+      );
+      assert.equal(storedBytes(dir), before);
+    }
+  });
+}
 
 test("in a high-risk review, accepted must come from the person", () => {
   const dir = repo();

@@ -24,6 +24,7 @@ node "$SCRIPT" --prepare --since main          # the branch against its base, be
 node "$SCRIPT" --prepare --risk high           # only when the person asks for it
 node "$SCRIPT" --verdict ok --id c1 --reason "raw is validated by the caller"
 node "$SCRIPT" --verdict fixed --id c2
+node "$SCRIPT" --verdict ok --id c4 --by reviewer   # only the independent flow-review agent
 node "$SCRIPT" --verdict accepted --id c3 --reason "<the motive>"
 node "$SCRIPT" --verdict accepted --id r1 --reason "<the person's motive>" --by person
 node "$SCRIPT" --evidence                      # same scope modifiers as --prepare
@@ -39,6 +40,7 @@ Scope modifiers, as in `/flow-check`: `--since <ref>`, `--all`, `--scope <path>`
    - `ok`: looked at, nothing to change (a short `--reason` helps);
    - `fixed`: you changed that code and it is still flagged; a candidate that disappears after a fix needs no verdict;
    - `accepted`: the problem stays on purpose, always with `--reason <motive>`. In a high-risk review `accepted` is the person's decision: ask them, and record it with `--by person` only after they gave the motive. Never invent it.
+   - `--by` signs the verdict: `agent` (the default), `person`, or `reviewer` for the independent `flow-review` agent (`hosts/pi/agents/flow-review.md`), which judges without the implementer's conversation and records only `ok` or `fixed`; the script refuses `accepted` from `--by reviewer` at any risk. `--by reviewer` is a declaration, not proof of who ran the script. `/flow-pr` shows the count per signature in `## Revisión`.
 4. After any edit, run `--prepare` again: verdicts of unchanged candidates carry over (even if the line moved); pairs of changed files start over.
 5. The review is done when the status is `COMPLETE`.
 
