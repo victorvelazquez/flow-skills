@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 import { DEFAULT_EXCLUDE, TEST_PATTERNS } from "./diff-size.mjs";
@@ -92,14 +93,72 @@ function regression({ title, log, files, exception, packs }) {
   return { status: "EXCEPTION", fix, tests, exception };
 }
 
-function readJson(root, oid, file) {
+const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+const decode = (text) => text.replace(/&(amp|lt|gt|quot|apos);/g, (_, name) => ENTITIES[name]);
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+// The `name` elements of an XML text outside comments and CDATA sections, each
+// with its decoded attributes and its inner text; null when one of them is not
+// well formed, or the text is not UTF-8 (a NUL), so a manifest the reader does
+// not understand is never read as empty. Element names ignore case, as MSBuild
+// item types do.
+function xmlElements(text, name) {
+  if (text.includes("\0")) return null;
+  // One pass in document order: a `<!--` inside a CDATA section opens no comment.
+  const source = text.replace(/<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>/g, "");
+  const tag = escapeRegExp(name);
+  const element = new RegExp(
+    `<${tag}((?:\\s+[A-Za-z_][\\w.:-]*\\s*=\\s*(?:"[^"<]*"|'[^'<]*'))*)\\s*(?:/>|>([\\s\\S]*?)</${tag}\\s*>)`,
+    "iy",
+  );
+  const found = [];
+  for (const opening of source.matchAll(new RegExp(`<${tag}(?=[\\s/>])`, "gi"))) {
+    element.lastIndex = opening.index;
+    const parsed = element.exec(source);
+    if (!parsed) return null;
+    const attributes = Object.fromEntries(
+      [...parsed[1].matchAll(/([A-Za-z_][\w.:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)].map((match) => [match[1], decode(match[2] ?? match[3])]),
+    );
+    found.push({ attributes, inner: parsed[2] ?? "" });
+  }
+  return found;
+}
+
+// name -> { section, version } of an XML manifest: each section is an element
+// whose `attributes.name` names the dependency and whose first `attributes.version`
+// attribute, or child element, gives its version. An element without the name
+// attribute (an MSBuild `Update`) declares nothing. Null when unreadable.
+function declaredXml(text, { sections, attributes: names }) {
+  const found = new Map();
+  for (const section of sections) {
+    const elements = xmlElements(text, section);
+    if (!elements) return null;
+    for (const { attributes, inner } of elements) {
+      const name = attributes[names.name];
+      if (name === undefined || found.has(name)) continue;
+      let version = names.version.map((key) => attributes[key]).find((value) => value !== undefined);
+      for (const key of names.version) {
+        if (version !== undefined) break;
+        const child = xmlElements(inner, key);
+        if (!child) return null;
+        if (child.length) version = decode(child[0].inner);
+      }
+      found.set(name, { section, version: version ?? "" });
+    }
+  }
+  return found;
+}
+
+// The declared dependencies of `file` at `oid`, read as the pack's format says.
+function readManifest(root, oid, file, rule) {
   const shown = git(root, ["show", `${oid}:${file}`]);
   if (!shown.ok) return { missing: true };
+  if (rule.format === "xml") return { deps: declaredXml(shown.stdout, rule) };
   try {
     const value = JSON.parse(shown.stdout);
-    return value && typeof value === "object" && !Array.isArray(value) ? { value } : { invalid: true };
+    return { deps: value && typeof value === "object" && !Array.isArray(value) ? declared(value, rule.sections) : null };
   } catch {
-    return { invalid: true };
+    return { deps: null };
   }
 }
 
@@ -116,22 +175,63 @@ function declared(value, sections) {
   return found;
 }
 
-// The license read offline next to the manifest, then at the root; null when not installed.
-function license(root, manifest, name, rule) {
+// A version that can be part of a cache path: no separator, no `..`, no range.
+const PATH_VERSION = /^[0-9A-Za-z][0-9A-Za-z.+-]*$/;
+
+// A license `dirs` entry with `{home}` and `{env:NAME}` resolved; null when a variable is unset.
+function licenseDir(template) {
+  let unset = false;
+  const dir = template.replace(/\{(home|env:([A-Za-z_][A-Za-z0-9_]*))\}/g, (_, token, variable) => {
+    const value = token === "home" ? os.homedir() : process.env[variable];
+    if (!value) unset = true;
+    return value ?? "";
+  });
+  return unset ? null : dir;
+}
+
+function licenseValue(text, rule) {
+  if (rule.element !== undefined) {
+    const wanted = Object.entries(rule.attributes ?? {});
+    const element = xmlElements(text, rule.element)?.find(({ attributes }) => wanted.every(([key, value]) => attributes[key] === value));
+    return element ? decode(element.inner) : null;
+  }
+  try {
+    let value = JSON.parse(text);
+    for (const key of rule.key) value = value?.[key];
+    return value;
+  } catch {
+    return null;
+  }
+}
+
+// The license read offline under the pack's `dirs` (a package cache), or next
+// to the manifest and then at the root; null when not installed.
+function license(root, manifest, name, version, rule) {
   if (!new RegExp(rule.name).test(name)) return null;
-  const relative = rule.file.replace("{name}", name);
-  for (const dir of [...new Set([path.posix.dirname(manifest), "."])]) {
+  if (rule.file.includes("{version}") && !PATH_VERSION.test(version)) return null;
+  const relative = rule.file
+    .replaceAll("{name}", () => name)
+    .replaceAll("{lower}", () => name.toLowerCase())
+    .replaceAll("{version}", () => version);
+  const dirs = rule.dirs
+    ? rule.dirs.map(licenseDir).filter(Boolean)
+    : [...new Set([path.posix.dirname(manifest), "."])].map((dir) => path.join(root, dir));
+  for (const dir of dirs) {
+    let text;
     try {
-      let value = JSON.parse(fs.readFileSync(path.join(root, dir, relative), "utf8"));
-      for (const key of rule.key) value = value?.[key];
-      if (typeof value === "string" && value.trim() && !CONTROL.test(value)) return value.trim();
+      text = fs.readFileSync(path.join(dir, relative), "utf8");
     } catch {
       // Not installed or unreadable: try the next place.
       continue;
     }
+    const value = licenseValue(text, rule);
+    if (typeof value === "string" && value.trim() && !CONTROL.test(value)) return value.trim();
   }
   return null;
 }
+
+// `dir` is `parent` or inside it.
+const within = (dir, parent) => parent === "." || dir === parent || dir.startsWith(`${parent}/`);
 
 function dependencies({ root, mergeBase, headOid, files, reasons, packs: detected }) {
   const packs = detected.filter((pack) => pack.dependencies);
@@ -142,36 +242,47 @@ function dependencies({ root, mergeBase, headOid, files, reasons, packs: detecte
     files.filter((file) => packs.some((pack) => matchesAny(pack.files.lockfiles, file.path))).map((file) => path.posix.dirname(file.path)),
   );
   const lockfileChanged = (manifest) => lockDirs.has(path.posix.dirname(manifest)) || lockDirs.has(".");
+  // An `optional` lockfile (.NET) is expected only where the base already had
+  // one, at the manifest or below it (a Directory.Packages.props covers the
+  // projects under it), and any lockfile changed there counts.
+  let baseLockDirs = null;
+  const optionalLockfileMissing = (manifest, pack) => {
+    const dir = path.posix.dirname(manifest);
+    if (lockDirs.has(".") || [...lockDirs].some((lockDir) => within(lockDir, dir))) return false;
+    baseLockDirs ??= must(root, ["ls-tree", "-r", "--name-only", "-z", mergeBase]).split("\0").filter(Boolean);
+    return baseLockDirs.some((file) => matchesAny(pack.files.lockfiles, file) && within(path.posix.dirname(file), dir));
+  };
   const added = [];
   const lockfile = [];
   const uncovered = [];
   for (const { old: oldPath, path: file } of changed) {
     const pack = packs.find((candidate) => matchesAny(candidate.files.manifests, file));
     if (!pack) continue;
-    const { sections } = pack.dependencies;
-    const before = readJson(root, mergeBase, oldPath);
-    const after = readJson(root, headOid, file);
-    const old = before.missing ? new Map() : before.value ? declared(before.value, sections) : null;
-    const now = after.value ? declared(after.value, sections) : null;
+    const before = readManifest(root, mergeBase, oldPath, pack.dependencies);
+    const after = readManifest(root, headOid, file, pack.dependencies);
+    const old = before.missing ? new Map() : before.deps;
+    const now = after.deps ?? null;
     if (!old || !now) {
       uncovered.push(file);
       continue;
     }
     const sameDeps =
       old.size === now.size && [...now].every(([name, entry]) => old.get(name)?.version === entry.version && old.get(name)?.section === entry.section);
-    if (!sameDeps && !lockfileChanged(file)) lockfile.push(file);
+    const lockfileMissing = pack.dependencies.lockfile === "optional" ? optionalLockfileMissing(file, pack) : !lockfileChanged(file);
+    if (!sameDeps && lockfileMissing) lockfile.push(file);
     for (const [name, entry] of now) {
       if (old.has(name)) continue;
       if (CONTROL.test(name) || !name) {
         uncovered.push(file);
         continue;
       }
+      const version = entry.version.replace(/[\u0000-\u001f\u007f\s]+/g, " ").trim() || "*";
       added.push({
         manifest: file,
         section: entry.section,
         name,
-        version: entry.version.replace(/[\u0000-\u001f\u007f\s]+/g, " ").trim() || "*",
-        license: license(root, file, name, pack.dependencies.license),
+        version,
+        license: license(root, file, name, version, pack.dependencies.license),
         reason: reasons.get(name) ?? null,
       });
     }

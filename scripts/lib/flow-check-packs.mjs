@@ -113,21 +113,34 @@ function reviewErrors(review) {
   return errors;
 }
 
+const isStringMap = (value) => isObject(value) && Object.values(value).every((item) => typeof item === "string");
+
 /**
- * The optional `dependencies` section: the JSON sections of a manifest that
- * declare dependencies, and where the license of an installed one is read.
+ * The optional `dependencies` section: the sections of a manifest that declare
+ * dependencies (JSON keys, or XML elements whose `attributes` name the
+ * dependency and its version), whether its lockfile is `optional`, and where
+ * the license of an installed one is read (a JSON `key` path or an XML
+ * `element`, under `dirs` or next to the manifest).
  */
 function dependencyErrors(dependencies) {
   if (dependencies === undefined) return [];
   if (!isObject(dependencies)) return ["dependencies must be an object"];
   const errors = [];
   if (!isStringArray(dependencies.sections) || dependencies.sections.length === 0) errors.push("dependencies.sections must list manifest sections");
+  if (![undefined, "json", "xml"].includes(dependencies.format)) errors.push("dependencies.format must be json or xml");
+  const names = dependencies.attributes;
+  if (dependencies.format === "xml" && (!isObject(names) || typeof names.name !== "string" || !isStringArray(names.version)))
+    errors.push("dependencies.attributes needs name and a version list for an xml manifest");
+  if (![undefined, "optional"].includes(dependencies.lockfile)) errors.push("dependencies.lockfile must be optional when present");
   const rule = dependencies.license;
-  if (!isObject(rule) || typeof rule.file !== "string" || !rule.file.includes("{name}") || !isStringArray(rule.key) || rule.key.length === 0 || typeof rule.name !== "string") {
-    errors.push("dependencies.license needs file with {name}, key and name");
+  const reads = isObject(rule) && (isStringArray(rule.key) && rule.key.length > 0 ? rule.element === undefined : typeof rule.element === "string");
+  if (!isObject(rule) || typeof rule.file !== "string" || !/\{(name|lower)\}/.test(rule.file) || !reads || typeof rule.name !== "string") {
+    errors.push("dependencies.license needs file with {name} or {lower}, key or element, and name");
   } else {
     const problem = regexError(rule.name);
     if (problem) errors.push(`dependencies.license.name: ${problem}`);
+    if (rule.attributes !== undefined && !isStringMap(rule.attributes)) errors.push("dependencies.license.attributes must map names to values");
+    if (rule.dirs !== undefined && !isStringArray(rule.dirs)) errors.push("dependencies.license.dirs must be a list");
   }
   return errors;
 }
