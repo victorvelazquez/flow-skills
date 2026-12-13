@@ -21,6 +21,7 @@ const SEVERITIES = new Set(["error", "warning"]);
 const LINE_SIDES = ["added", "removed"];
 const isStringArray = (value) => Array.isArray(value) && value.every((item) => typeof item === "string");
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+const hasWildcard = (text) => /[*?]/.test(text);
 
 function conditionErrors(when, where) {
   if (when === undefined) return [];
@@ -29,6 +30,11 @@ function conditionErrors(when, where) {
   for (const key of Object.keys(when)) {
     if (key === "anyFile") {
       if (!isStringArray(when.anyFile) || when.anyFile.length === 0) errors.push(`${where}.when.anyFile must list files`);
+      else {
+        for (const file of when.anyFile.filter((entry) => hasWildcard(path.posix.dirname(entry)))) {
+          errors.push(`${where}.when.anyFile may use a wildcard only in the file name: ${file}`);
+        }
+      }
     } else if (key === "jsonKey") {
       const { file, path: keyPath } = when.jsonKey || {};
       if (typeof file !== "string" || !isStringArray(keyPath) || keyPath.length === 0) {
@@ -208,10 +214,21 @@ function readJsonKey(cwd, file, keyPath) {
   }
 }
 
+// A wildcard in the file name matches any entry of that directory (a project
+// file named after the project); the directory itself is always literal.
+function fileExists(cwd, file) {
+  const name = path.posix.basename(file);
+  if (!hasWildcard(name)) return fs.existsSync(path.join(cwd, file));
+  const dir = path.join(cwd, path.posix.dirname(file));
+  if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) return false;
+  const pattern = globToRegExp(name);
+  return fs.readdirSync(dir, { withFileTypes: true }).some((entry) => entry.isFile() && pattern.test(entry.name));
+}
+
 /** Every condition of `when` must hold; a missing `when` always holds. */
 export function conditionHolds(when, cwd) {
   if (!when) return true;
-  if (when.anyFile && !when.anyFile.some((file) => fs.existsSync(path.join(cwd, file)))) return false;
+  if (when.anyFile && !when.anyFile.some((file) => fileExists(cwd, file))) return false;
   if (when.jsonKey && readJsonKey(cwd, when.jsonKey.file, when.jsonKey.path) === undefined) return false;
   return true;
 }

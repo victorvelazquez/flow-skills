@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { classifyFiles, loadPacks, scanAddedLines, scanRemovedLines, validatePack } from "../scripts/lib/flow-check-packs.mjs";
+import { classifyFiles, detectPacks, loadPacks, scanAddedLines, scanRemovedLines, validatePack } from "../scripts/lib/flow-check-packs.mjs";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const packsDir = path.join(root, "packs");
@@ -227,4 +228,99 @@ test("the engine and the core name no language or tool", () => {
     const hit = source.split("\n").findIndex((line) => !line.startsWith("#!") && banned.test(line.replace(/["'`]node:[a-z_/]+["'`]/g, "").replace(/process\.execPath/g, "")));
     assert.equal(hit, -1, `${file}:${hit + 1} names a language or tool`);
   }
+});
+
+// FS37a: the dotnet pack recognises a .NET root and its EF Core migrations.
+function projectWith(file) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fcp-"));
+  fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+  fs.writeFileSync(path.join(dir, file), "<Project />\n");
+  return dir;
+}
+const detectedIds = (dir) => detectPacks(loadPacks(), dir).map((pack) => pack.id);
+
+test("a wildcard in detect.anyFile matches the file name, so any .NET solution or project at the root is recognised", () => {
+  for (const file of ["Animus.sln", "Animus.slnx", "Animus.Api.csproj", "Directory.Packages.props"]) {
+    assert.deepEqual(detectedIds(projectWith(file)), ["dotnet"], file);
+  }
+  assert.deepEqual(detectedIds(projectWith("package.json")), ["node"]);
+  assert.deepEqual(detectedIds(projectWith("src/Animus.Api/Animus.Api.csproj")), []);
+});
+
+test("a wildcard in detect.anyFile matches only files, and a directory that is a file just does not match", () => {
+  const dotnet = loadPacks().find((pack) => pack.id === "dotnet");
+  const folder = projectWith("App.csproj/readme.md");
+  assert.deepEqual(detectPacks([dotnet], folder), []);
+  const notDir = projectWith("src");
+  assert.deepEqual(detectPacks([{ ...dotnet, detect: { anyFile: ["src/*.csproj"] } }], notDir), []);
+});
+
+test("a wildcard in detect.anyFile is accepted only in the file name", () => {
+  const dotnet = loadPacks().find((pack) => pack.id === "dotnet");
+  assert.deepEqual(validatePack({ ...dotnet, detect: { anyFile: ["src/*.csproj"] } }), []);
+  assert.deepEqual(validatePack({ ...dotnet, detect: { anyFile: ["src/*/Api.csproj"] } }), [
+    "detect.when.anyFile may use a wildcard only in the file name: src/*/Api.csproj",
+  ]);
+});
+
+const EF_MIGRATION_RULES = [
+  ["migration-drop", '            migrationBuilder.DropTable('],
+  ["migration-drop", '            migrationBuilder.DropColumn('],
+  ["migration-drop", '            migrationBuilder.DropColumn(name: "Email", table: "Users");'],
+  ["migration-rename", '            migrationBuilder.RenameTable('],
+  ["migration-rename", '            migrationBuilder.RenameColumn('],
+  ["migration-type-change", '            migrationBuilder.AlterColumn<string>('],
+  ["migration-type-change", '            migrationBuilder.AlterColumn<decimal?>('],
+];
+const dotnetPack = () => loadPacks().find((pack) => pack.id === "dotnet");
+const efMigration = "src/Animus.Data/Migrations/20261212093000_DropEmail.cs";
+
+test("the dotnet pack flags each risky EF Core call in a migration as a 7.1 warning", () => {
+  for (const [id, line] of EF_MIGRATION_RULES) {
+    const findings = scanAddedLines([dotnetPack()], { [efMigration]: [[12, line]] });
+    assert.deepEqual(
+      findings.map(({ pack, pattern, checklist, severity, file, line: at }) => ({ pack, pattern, checklist, severity, file, line: at })),
+      [{ pack: "dotnet", pattern: id, checklist: "7.1", severity: "warning", file: efMigration, line: 12 }],
+      line,
+    );
+  }
+});
+
+test("safe EF Core calls, comments, generated migration files and code outside the migrations are not flagged", () => {
+  const safe = [
+    "            migrationBuilder.CreateTable(",
+    "            migrationBuilder.AddColumn<string>(",
+    "            migrationBuilder.DropIndex(",
+    "            migrationBuilder.DropForeignKey(",
+    '                name: "Email",',
+    "                nullable: false,",
+    "            // migrationBuilder.DropTable(",
+  ];
+  const lines = safe.map((text, index) => [index + 1, text]);
+  assert.deepEqual(scanAddedLines([dotnetPack()], { [efMigration]: lines }), []);
+  const risky = [[1, "            migrationBuilder.DropColumn("]];
+  assert.deepEqual(
+    scanAddedLines([dotnetPack()], {
+      "src/Animus.Data/Migrations/20261212093000_DropEmail.Designer.cs": risky,
+      "src/Animus.Data/Migrations/ApplicationDbContextModelSnapshot.cs": risky,
+      "src/Animus.Data/Services/Cleanup.cs": risky,
+    }),
+    [],
+  );
+});
+
+test("classifyFiles puts .NET manifests, lockfiles, migrations and generated files in their classes", () => {
+  const classes = classifyFiles([dotnetPack()], [
+    "src/Animus.Api/Animus.Api.csproj",
+    "Directory.Packages.props",
+    "src/Animus.Api/packages.lock.json",
+    efMigration,
+    "src/Animus.Data/Migrations/20261212093000_DropEmail.Designer.cs",
+    "src/Animus.Api/obj/project.assets.json",
+    "src/Animus.Api/Program.cs",
+  ]);
+  assert.deepEqual(classes.manifests, ["src/Animus.Api/Animus.Api.csproj", "Directory.Packages.props"]);
+  assert.deepEqual(classes.lockfiles, ["src/Animus.Api/packages.lock.json"]);
+  assert.deepEqual(classes.migrations, [efMigration, "src/Animus.Data/Migrations/20261212093000_DropEmail.Designer.cs"]);
+  assert.deepEqual(classes.generated, ["src/Animus.Data/Migrations/20261212093000_DropEmail.Designer.cs", "src/Animus.Api/obj/project.assets.json"]);
 });

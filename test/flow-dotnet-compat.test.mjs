@@ -6,9 +6,10 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-// FS36: a minimal .NET project, which no pack knows, goes through /flow-commit
-// and /flow-pr without false blocks, and nothing reports PASS for a gate that
-// did not run.
+// FS36: a minimal .NET project goes through /flow-commit and /flow-pr without
+// false blocks, and nothing reports PASS for a gate that did not run. Since
+// FS37a the dotnet pack knows it: its C# test counts and its dependencies stay
+// not covered until FS37b.
 
 const scripts = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "scripts");
 const flowCommit = path.join(scripts, "flow-commit.mjs");
@@ -65,6 +66,7 @@ function dotnetRepo() {
   git(dir, "switch", "-q", "-c", "fix/app");
   write(dir, "App.csproj", '<Project Sdk="Microsoft.NET.Sdk">\n</Project>\n');
   write(dir, "Program.cs", "namespace App;\n\npublic static class Program\n{\n    public static int Main() => Run();\n}\n");
+  write(dir, "App.Tests/ProgramTests.cs", "namespace App.Tests;\n\npublic class ProgramTests\n{\n    public void HandlesEmptyInput() { }\n}\n");
   write(dir, "Form1.Designer.cs", "partial class Form1 { void Init() { try { } catch { } } }\n");
   write(dir, "Migrations/AppDbContextModelSnapshot.cs", "partial class AppDbContextModelSnapshot { }\n");
   write(dir, "packages.lock.json", `${JSON.stringify({ version: 1, dependencies: {} })}\n`);
@@ -121,14 +123,14 @@ test("a minimal .NET project goes through /flow-commit and /flow-pr without fals
   assert.equal(out.code, 0, JSON.stringify(out.json));
   const { approval } = out.json;
   assert.equal(approval.size.status, "OK");
-  assert.deepEqual(approval.rules.regression, { status: "UNCOVERED", fix: true, tests: [], exception: null });
+  assert.deepEqual(approval.rules.regression, { status: "TESTED", fix: true, tests: ["App.Tests/ProgramTests.cs"], exception: null });
   assert.equal(approval.rules.dependencies.status, "UNCOVERED");
-  assert.equal(approval.rules.rollback.status, "UNCOVERED");
+  assert.deepEqual(approval.rules.rollback, { status: "NO_RISK", findings: [] });
   assert.equal(approval.localChecks.status, "UNCOVERED");
   assert.equal(approval.review.status, "UNCOVERED");
   assert.equal(approval.criteria.status, "UNCOVERED");
   const body = out.json.diagnostics.request.pr.body;
-  assert.match(body, /No cubierto \(ningún paquete reconoce este proyecto\): regresión, dependencias, migración y rollback\./);
+  assert.match(body, /No cubierto \(ningún paquete cubre estas reglas en este proyecto\): dependencias\./);
   assert.doesNotMatch(body, /PASS/);
   assert.equal(git(repo.dir, "status", "--porcelain"), "");
 });

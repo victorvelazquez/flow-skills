@@ -358,7 +358,7 @@ function section(rules) {
   ];
   if (uncovered.length) {
     if (lines.length > 1) lines.push("");
-    lines.push("## Reglas no cubiertas", "", `No cubierto (ningún paquete reconoce este proyecto): ${uncovered.join(", ")}.`);
+    lines.push("## Reglas no cubiertas", "", `No cubierto (ningún paquete cubre estas reglas en este proyecto): ${uncovered.join(", ")}.`);
   }
   if (lines.length === 1) return null;
   lines.push(END);
