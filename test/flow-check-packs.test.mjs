@@ -346,3 +346,37 @@ test("classifyFiles puts .NET manifests, lockfiles, migrations and generated fil
   assert.deepEqual(classes.migrations, [efMigration, "src/Animus.Data/Migrations/20261212093000_DropEmail.Designer.cs"]);
   assert.deepEqual(classes.generated, ["src/Animus.Data/Migrations/20261212093000_DropEmail.Designer.cs", "src/Animus.Api/obj/project.assets.json"]);
 });
+
+// FS37d: the exported Swagger of a .NET project is its contract, as in Node.
+const DOTNET_CONTRACTS = [
+  ["openapi.json", '    "/api/users/{id}": {'],
+  ["docs/openapi/openapi-animus.yaml", "  /api/users/{id}:"],
+  ["src/Animus.Api/swagger.json", '        "required": ["email"],'],
+  ["swagger-auth.yml", "  /api/auth/login:"],
+];
+
+test("the dotnet pack flags each removed or changed line of an exported Swagger as a 14.2 warning", () => {
+  for (const [file, text] of DOTNET_CONTRACTS) {
+    const findings = scanRemovedLines([dotnetPack()], { [file]: [[7, text]] });
+    assert.deepEqual(
+      findings.map(({ pack, pattern, checklist, severity, file: at, line }) => ({ pack, pattern, checklist, severity, file: at, line })),
+      [{ pack: "dotnet", pattern: "contract-openapi", checklist: "14.2", severity: "warning", file, line: 7 }],
+      file,
+    );
+  }
+});
+
+test("added Swagger lines, blank removed lines and removed lines of other .NET JSON files are not flagged", () => {
+  for (const [file, text] of DOTNET_CONTRACTS) assert.deepEqual(scanAddedLines([dotnetPack()], { [file]: [[1, text]] }), [], file);
+  assert.deepEqual(scanRemovedLines([dotnetPack()], { "openapi.json": [[1, "   "]] }), []);
+  const removed = [[1, '  "ConnectionStrings": {'], [2, '    "/api/users/{id}": {']];
+  assert.deepEqual(
+    scanRemovedLines([dotnetPack()], { "src/Animus.Api/appsettings.json": removed, "src/Animus.Api/Properties/launchSettings.json": removed }),
+    [],
+  );
+});
+
+test("classifyFiles puts an exported .NET Swagger in the contracts class", () => {
+  const classes = classifyFiles([dotnetPack()], ["openapi.json", "docs/openapi/openapi-animus.yaml", "src/Animus.Api/swagger.json", "src/Animus.Api/appsettings.json"]);
+  assert.deepEqual(classes.contracts, ["openapi.json", "docs/openapi/openapi-animus.yaml", "src/Animus.Api/swagger.json"]);
+});

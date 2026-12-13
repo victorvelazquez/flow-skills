@@ -26,6 +26,7 @@
 11. [Cliente HTTP — fetch tipado](#11-cliente-http--fetch-tipado)
 12. [Configuración de TanStack Query](#12-configuración-de-tanstack-query)
 13. [Contrato compartido](#13-contrato-compartido)
+14. [.NET — contrato desde el Swagger exportado](#14-net--contrato-desde-el-swagger-exportado)
 
 ---
 
@@ -525,6 +526,38 @@ OpenAPI, con tipos generados en el frontend.
 - Repos distintos: en CI, el backend genera la spec y se compara con la publicada (un cambio que rompe sin versión
   mayor falla); el frontend regenera los tipos y corre el typecheck.
 - Pruebas de los esquemas con casos válidos e inválidos, y pruebas e2e de que un cuerpo inválido devuelve `422` con `VAL_001`.
+
+---
+
+## 14. .NET — contrato desde el Swagger exportado
+
+**Problema:** en una API ASP.NET Core el contrato son los controladores, pero Swashbuckle arma el Swagger en runtime
+(`/swagger/{doc}/swagger.json`) y nadie ve en el PR que una ruta o un campo cambió.
+
+**Por defecto:** el Swagger se **exporta a un archivo y se commitea**, uno por documento, con un nombre que empiece con
+`openapi` o `swagger` en minúsculas (`.json`, `.yaml` o `.yml`), fuera de `bin/` y `obj/`. Por ejemplo, `docs/openapi/openapi-<doc>.json`.
+
+- Con la CLI de Swashbuckle (herramienta local `Swashbuckle.AspNetCore.Cli`, en `.config/dotnet-tools.json`), después del build:
+  `dotnet swagger tofile --output docs/openapi/openapi-<doc>.json <ruta al .dll de la API> <doc>`.
+- Con `Microsoft.Extensions.ApiDescription.Server`, que lo genera en cada build: `OpenApiDocumentsDirectory` apunta a
+  `docs/openapi/`, y el nombre se cambia para que empiece con `openapi` (en .NET 9 o más,
+  `<OpenApiGenerateDocumentsOptions>--file-name openapi</OpenApiGenerateDocumentsOptions>`). Los nombres por defecto
+  (`<Proyecto>.json` y `<Proyecto>_<doc>.json`) no los ve ninguna compuerta.
+
+**Qué hacen las compuertas de `flow-*` en un proyecto .NET** (paquete `packs/dotnet.json`):
+
+- `/flow-pr` bloquea con `migration-rollback-missing` si la rama **borra o cambia** una línea del Swagger exportado sin
+  `## Migración y rollback` en el cuerpo. Agregar rutas o campos no rompe el contrato y no pide nada.
+- Lo mismo para las migraciones de EF Core que borran, renombran o alteran columnas o tablas.
+- Las dependencias nuevas de `*.csproj` y `Directory.Packages.props` piden un motivo; la licencia sale del caché de NuGet.
+- `/flow-review` marca `FromSqlRaw` con interpolación, `[AllowAnonymous]`, `catch` vacío, `BinaryFormatter` y secretos en
+  `appsettings*.json`.
+
+**Desvío permitido:** no commitear el export, por ejemplo en una API que nadie más consume. Entonces la compuerta no ve
+los cambios de contrato: el riesgo lo explica la persona en el PR.
+
+**Control:** en CI, volver a exportar el Swagger y fallar si difiere del commiteado o si aparece un documento nuevo sin
+commitear (`git status --porcelain docs/openapi/` vacío), para que el archivo nunca quede atrás del código.
 
 ---
 
