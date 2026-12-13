@@ -400,3 +400,112 @@ test("no mode prints the usage as an ERROR", () => {
   assert.equal(run.status, 1);
   assert.match(run.json.error, /^usage: flow-review\.mjs --prepare/);
 });
+
+// FS37c: the dotnet pack reviews C#, and its appsettings*.json only through the patterns that ask for them.
+function dotnetRepo() {
+  const dir = repo({ node: false });
+  write(dir, "App.csproj", '<Project Sdk="Microsoft.NET.Sdk.Web">\n</Project>\n');
+  git(dir, "add", ".");
+  git(dir, "commit", "-q", "-m", "csproj");
+  return dir;
+}
+
+const CS_UNSAFE = [
+  "namespace App;",
+  "",
+  "public class OrdersController",
+  "{",
+  "    [AllowAnonymous]",
+  "    public object Get(int id) => db.Users.FromSqlRaw($\"SELECT * FROM Users WHERE Id = {id}\");",
+  "    public object Health() => db.Users.FromSqlInterpolated($\"SELECT * FROM Users WHERE Id = {id}\");",
+  "    [Authorize(Roles = \"Admin\")]",
+  "    public object Load(byte[] raw)",
+  "    {",
+  "        try { return new BinaryFormatter().Deserialize(raw); }",
+  "        catch (Exception) { }",
+  "        try { return JsonSerializer.Deserialize<Order>(raw); }",
+  "        catch (Exception ex) { logger.LogError(ex, \"load\"); throw; }",
+  "    }",
+  "}",
+  "",
+].join("\n");
+
+const APPSETTINGS = [
+  "{",
+  '  "Jwt": { "Secret": "s3cr3t-value", "Issuer": "app" },',
+  '  "Smtp": { "Password": "", "ApiKey": "${SMTP_KEY}", "Token": "#{Token}#" },',
+  '  "ConnectionStrings": {',
+  '    "Default": "Server=db;Database=app;User Id=sa;Password=Sup3r;",',
+  '    "Reports": "Server=db;Database=reports;Integrated Security=true;"',
+  "  }",
+  "}",
+  "",
+].join("\n");
+
+test("a .NET change is reviewed by the dotnet pack: C# patterns and appsettings secrets are candidates, their safe forms are not", () => {
+  const dir = dotnetRepo();
+  write(dir, "src/Api/OrdersController.cs", CS_UNSAFE);
+  write(dir, "src/Api/appsettings.json", APPSETTINGS);
+  write(dir, "src/Api/data.json", '{ "Password": "not-a-setting" }\n');
+  write(dir, "App.Tests/OrdersTests.cs", "public class OrdersTests { void T() { try { } catch (Exception) { } } }\n");
+  const run = review(dir, "--prepare");
+  assert.equal(run.status, 0, run.stdout);
+  assert.equal(run.json.status, "PENDING");
+  assert.deepEqual(run.json.review.coverage, { packs: ["dotnet"], uncovered: [] });
+  assert.equal(run.json.review.level, "light");
+  assert.deepEqual(run.json.review.files.code, ["src/Api/OrdersController.cs"]);
+  assert.deepEqual(run.json.review.files.tests, ["App.Tests/OrdersTests.cs"]);
+  assert.deepEqual(run.json.review.files.data, ["src/Api/appsettings.json", "src/Api/data.json"]);
+  assert.deepEqual(run.json.review.blocks, ["3", "4", "6", "7"]);
+  assert.deepEqual(
+    run.json.review.candidates.map((c) => `${c.file}:${c.line}:${c.pattern}:${c.checklist}`),
+    [
+      "src/Api/OrdersController.cs:5:allow-anonymous:6.6",
+      "src/Api/OrdersController.cs:6:ef-sql-raw-interpolation:6.3",
+      "src/Api/OrdersController.cs:11:binary-formatter:6.1",
+      "src/Api/OrdersController.cs:12:empty-catch:4.1",
+      "src/Api/appsettings.json:2:appsettings-secret:6.7",
+      "src/Api/appsettings.json:5:appsettings-connection-password:6.7",
+    ],
+  );
+});
+
+test("an appsettings change alone is reviewed; a Node project with appsettings.json is not", () => {
+  const dir = dotnetRepo();
+  write(dir, "appsettings.Development.json", '{ "Auth": { "ClientSecret": "abc123" } }\n');
+  const run = review(dir, "--prepare");
+  assert.equal(run.status, 0, run.stdout);
+  assert.deepEqual(run.json.review.candidates.map((c) => `${c.file}:${c.pattern}`), ["appsettings.Development.json:appsettings-secret"]);
+
+  const node = repo();
+  write(node, "appsettings.json", '{ "ClientSecret": "abc123" }\n');
+  const nodeRun = review(node, "--prepare");
+  assert.equal(nodeRun.status, 0, nodeRun.stdout);
+  assert.deepEqual(nodeRun.json.review.coverage.packs, ["node"]);
+  assert.deepEqual(nodeRun.json.review.candidates, []);
+  assert.equal(nodeRun.json.status, "COMPLETE");
+});
+
+test("a .NET change raises high risk on migrations, auth, permission and policy files and Program.cs", () => {
+  const cases = [
+    ["src/Data/Migrations/20261213_AddOrders.cs", "migrations"],
+    ["src/Api/Auth/TokenService.cs", "auth"],
+    ["src/Api/JwtAuthHandler.cs", "auth"],
+    ["src/Api/OrderPermissions.cs", "auth"],
+    ["src/Api/AdminPolicy.cs", "auth"],
+    ["src/Api/Program.cs", "auth"],
+  ];
+  for (const [file, signal] of cases) {
+    const dir = dotnetRepo();
+    write(dir, file, "namespace App;\n\npublic class X { }\n");
+    const run = review(dir, "--prepare");
+    assert.equal(run.status, 0, run.stdout);
+    assert.equal(run.json.review.level, "full", file);
+    assert.deepEqual(run.json.review.risk.signals.map((s) => [s.id, s.files]), [[signal, [file]]], file);
+  }
+  const dir = dotnetRepo();
+  write(dir, "src/Api/OrdersService.cs", "namespace App;\n\npublic class OrdersService { }\n");
+  const run = review(dir, "--prepare");
+  assert.equal(run.json.review.level, "light");
+  assert.deepEqual(run.json.review.risk.signals, []);
+});

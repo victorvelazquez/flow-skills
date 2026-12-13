@@ -8,12 +8,14 @@ import { fileURLToPath } from "node:url";
 
 // FS36: a minimal .NET project goes through /flow-commit and /flow-pr without
 // false blocks, and nothing reports PASS for a gate that did not run. Since
-// FS37a the dotnet pack knows it: its C# test counts, and since FS37b its
-// dependencies are read from its XML manifests.
+// FS37a the dotnet pack knows it: its C# test counts, since FS37b its
+// dependencies are read from its XML manifests, and since FS37c /flow-pr asks
+// for its review like in Node.
 
 const scripts = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "scripts");
 const flowCommit = path.join(scripts, "flow-commit.mjs");
 const flowPr = path.join(scripts, "flow-pr.mjs");
+const flowReview = path.join(scripts, "flow-review.mjs");
 const TITLE = "fix(app): handle empty input";
 // --execute commits through the script's own git: give it an identity, CI has none.
 const IDENTITY = { GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
@@ -119,6 +121,17 @@ test("a minimal .NET project goes through /flow-commit and /flow-pr without fals
   ]);
   assert.equal(git(repo.dir, "status", "--porcelain"), "");
 
+  // Program.cs and the snapshot under Migrations/ raise high risk: without verdicts the review gate blocks, like in Node.
+  const blocked = finalizePr(repo);
+  assert.equal(blocked.code, 2, JSON.stringify(blocked.json));
+  assert.equal(blocked.json.blocker.code, "review-missing");
+  assert.equal(blocked.json.recovery.code, "review");
+  const reviewed = run(repo.dir, repo.env, flowReview, "--prepare", "--since", git(repo.dir, "rev-parse", "main"));
+  assert.equal(reviewed.json.review.level, "full");
+  assert.deepEqual(reviewed.json.review.risk.signals.map((signal) => signal.id), ["auth", "migrations"]);
+  for (const item of [...reviewed.json.review.candidates, ...reviewed.json.review.pairs])
+    assert.equal(run(repo.dir, repo.env, flowReview, "--verdict", "ok", "--id", item.id).code, 0);
+
   const out = finalizePr(repo);
   assert.equal(out.code, 0, JSON.stringify(out.json));
   const { approval } = out.json;
@@ -127,7 +140,8 @@ test("a minimal .NET project goes through /flow-commit and /flow-pr without fals
   assert.deepEqual(approval.rules.dependencies, { status: "COVERED", added: [], lockfile: [], uncovered: [] });
   assert.deepEqual(approval.rules.rollback, { status: "NO_RISK", findings: [] });
   assert.equal(approval.localChecks.status, "UNCOVERED");
-  assert.equal(approval.review.status, "UNCOVERED");
+  assert.equal(approval.review.status, "COMPLETE");
+  assert.equal(approval.review.level, "full");
   assert.equal(approval.criteria.status, "UNCOVERED");
   const body = out.json.diagnostics.request.pr.body;
   assert.doesNotMatch(body, /No cubierto \(ningún paquete cubre estas reglas en este proyecto\)/);

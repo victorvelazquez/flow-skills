@@ -19,7 +19,7 @@ const JS = [".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".vue"
 const CATCH = [...JS, ".cs", ".java", ".kt", ".kts", ".swift", ".php", ".dart", ".scala", ".cc", ".cpp", ".hpp"];
 const SLASH = [...CATCH, ".go", ".rs", ".c", ".h"];
 const HASH = [".py", ".rb", ".sh"];
-const TEST_FILE = /(?:^|\/)(?:test|tests|__tests__|spec)\/|\.(?:test|spec)\.[^/]+$|_test\.go$/;
+const TEST_FILE = /(?:^|\/)(?:test|tests|__tests__|spec)\/|\.(?:test|spec)\.[^/]+$|_test\.go$|(?:Tests?|Tests\/.*)\.cs$/;
 const GENERATED =
   /(?:^|\/)(?:node_modules|dist|build|coverage|bin|obj|\.next|\.nuxt)\/|\.min\.js$|\.Designer\.cs$|ModelSnapshot\.cs$/;
 
@@ -52,6 +52,11 @@ const PYTHON_HEAD = /^\s*(?:async\s+)?def\s.*:\s*$/;
 const SIGNATURE = /\)\s*$/;
 const OPEN_BRACE = /^\s*\{\s*$/;
 const TRIVIAL = /^[\s{}()[\];,]*$/;
+const DEBUG_OUTPUT = /\bconsole\.(?:log|debug)\s*\(/;
+const CS_DEBUG_OUTPUT = /\bConsole\.Write(?:Line)?\s*\(/;
+// A C# attribute group at the start of a line or of a parameter: its numbers are
+// declared constraints (`[Range(18, 120)]`), not magic. `a[42]` is an index, not one.
+const CS_ATTRIBUTE = /(?<=^|[(,])\s*\[\s*[A-Z][^\]]*\]/g;
 
 export class RefactorConfigError extends Error {
   constructor(message) {
@@ -217,14 +222,14 @@ export function scanSmells({ path: filePath, text, base = null, limits = DEFAULT
     }
     if (!changed.has(index + 1)) return;
     if (JS.includes(extension) && /^\s*debugger\s*;?\s*$/.test(line)) add("debugger-statement", index);
-    if (/\bconsole\.(?:log|debug)\s*\(/.test(line)) add("debug-output", index);
+    if (DEBUG_OUTPUT.test(line) || (extension === ".cs" && CS_DEBUG_OUTPUT.test(line))) add("debug-output", index);
     const comment = commentOf(line, slash);
     if (comment !== null) {
       if (/\b(?:TODO|FIXME)\b/.test(comment) && !TASK_REFERENCE.test(comment)) add("todo-without-task", index);
       else if (!COMMENT_SKIP.test(comment) && COMMENT_CODE.test(comment)) add("commented-code", index);
       return;
     }
-    const bare = code[index];
+    const bare = extension === ".cs" ? code[index].replace(CS_ATTRIBUTE, "") : code[index];
     if (!CONSTANT_DECLARATION.test(bare) && [...bare.matchAll(NUMBER)].some(([value]) => !PLAIN_NUMBERS.has(value)))
       add("magic-number", index);
   });

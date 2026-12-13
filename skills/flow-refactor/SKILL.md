@@ -41,9 +41,9 @@ The rules read lines, indentation, and literal patterns; there is no syntax anal
 | --- | --- | --- |
 | `debugger-statement` | error | A `debugger` statement line in a JavaScript-family file |
 | `empty-catch` | error | A `catch` with an empty body in a C-like language (JavaScript family, C#, Java, Kotlin, Swift, PHP, Dart, Scala, C++) |
-| `debug-output` | warning | `console.log(...)` or `console.debug(...)` |
+| `debug-output` | warning | `console.log(...)`, `console.debug(...)`, or C# `Console.Write(...)` and `Console.WriteLine(...)` |
 | `commented-code` | warning | A line comment that reads as code |
-| `magic-number` | warning | A number other than 0, 1, 2, 10, 100, or 1000 outside a named constant |
+| `magic-number` | warning | A number other than 0, 1, 2, 10, 100, or 1000 outside a named constant or a C# attribute line (`[Range(18, 120)]`) |
 | `long-function` | warning | A function longer than 50 lines, measured by indentation |
 | `deep-nesting` | warning | A control statement nested more than 4 levels inside a function |
 | `large-file` | warning | A file that grew past 300 lines |
@@ -53,7 +53,7 @@ The rules read lines, indentation, and literal patterns; there is no syntax anal
 Each finding carries `rule`, `path`, `line`, `severity` (`error` or `warning`), and `summary`. Findings are sorted by path, line, and rule. The runtime reads only portable working-directory-relative paths so every generated draft has a valid Flow Debt `scope`.
 
 - **Changed lines.** The base is the revision the scope was measured against: `HEAD` for working-tree changes, the merge base for `--since`, and `HEAD~1` for the last-commit fallback. An explicit `--scope <path>` or `--module <path>` and the directory scan have no base, so every line counts as added; a file absent from the base is new as a whole.
-- **Tests and generated files.** Test paths (`test/`, `tests/`, `__tests__/`, `spec/`, `*.test.*`, `*.spec.*`, `*_test.go`) get only the error rules. Generated paths (`node_modules`, `dist`, `build`, `coverage`, `bin`, `obj`, minified and designer files), binary files, and unknown extensions are skipped.
+- **Tests and generated files.** Test paths (`test/`, `tests/`, `__tests__/`, `spec/`, `*.test.*`, `*.spec.*`, `*_test.go`, C# `*Tests.cs`, `*Test.cs` and folders ending in `Tests/`) get only the error rules. Generated paths (`node_modules`, `dist`, `build`, `coverage`, `bin`, `obj`, minified and designer files), binary files, and unknown extensions are skipped.
 - **Limits.** `.flow/refactor.json` may override the limits: `{ "schema": "flow-refactor-config/v1", "limits": { "functionLines": 50, "nesting": 4, "fileLines": 300, "duplicateLines": 6 } }`. Every limit is optional and a positive integer; no other key is accepted.
 - **`/flow-commit`.** `/flow-commit --prepare` runs the same rules on the prepared files against `HEAD`: error findings block the commit and warnings are reported with their drafts.
 
