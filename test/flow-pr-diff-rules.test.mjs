@@ -910,14 +910,137 @@ test("a .NET fix with a C# test is TESTED, and without one it blocks with regres
   assert.equal(gateError(repo).code, "regression-test-missing");
 });
 
-test(".NET dependencies stay UNCOVERED until the pack reads XML manifests", () => {
-  const repo = branchRepo(SOLUTION);
-  commit(repo, { "src/Animus.Api/Animus.Api.csproj": '<Project><ItemGroup><PackageReference Include="Serilog" Version="4.0.0" /></ItemGroup></Project>\n' });
-  assert.deepEqual(gate(repo).dependencies, { status: "UNCOVERED", added: [], lockfile: [], uncovered: [] });
-});
-
 test("a .NET migration in a Migrations subfolder is scanned too", () => {
   const repo = branchRepo(SOLUTION);
   commit(repo, { "src/Animus.Data/Migrations/AuthDb/20261212093000_DropEmail.cs": EF_DROP });
   assert.equal(gateError(repo, { body: "## Resumen" }).code, "migration-rollback-missing");
+});
+
+// ─── FS37b: .NET dependencies come from XML manifests ─────────────────────────
+
+const csproj = (...refs) => `<Project Sdk="Microsoft.NET.Sdk">\n  <ItemGroup>\n${refs.map((ref) => `    ${ref}\n`).join("")}  </ItemGroup>\n</Project>\n`;
+const API = "src/Animus.Api/Animus.Api.csproj";
+
+// A NuGet cache of its own: NUGET_PACKAGES points at it while `run` executes.
+function withNugetCache(nuspecs, run) {
+  const cache = temp("flow-nuget-");
+  for (const [file, content] of Object.entries(nuspecs)) write(cache, file, content);
+  const saved = process.env.NUGET_PACKAGES;
+  process.env.NUGET_PACKAGES = cache;
+  try {
+    return run();
+  } finally {
+    if (saved === undefined) delete process.env.NUGET_PACKAGES;
+    else process.env.NUGET_PACKAGES = saved;
+  }
+}
+const nuspec = (license) => `<?xml version="1.0" encoding="utf-8"?>\n<package xmlns="http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd">\n  <metadata>\n    ${license}\n  </metadata>\n</package>\n`;
+
+test("a new .NET PackageReference without the person's reason blocks with dependency-unjustified", () => {
+  const repo = branchRepo(SOLUTION);
+  commit(repo, { [API]: csproj('<PackageReference Include="Acme.Pad" Version="1.2.0" />') });
+  const error = gateError(repo);
+  assert.equal(error.code, "dependency-unjustified");
+  assert.match(error.message, /Acme\.Pad/);
+});
+
+test("a justified .NET dependency lists its version and the license of its cached .nuspec", () => {
+  const repo = branchRepo({ ...SOLUTION, [API]: csproj('<PackageReference Include="Old.Lib" Version="1.0.0" />') });
+  commit(repo, {
+    [API]: csproj(
+      '<PackageReference Include="Old.Lib" Version="2.0.0" />',
+      '<PackageReference Include="Acme.Pad" Version="1.2.0" />',
+      '<PackageReference Include="Acme.Old">\n      <Version>3.1.0</Version>\n    </PackageReference>',
+      '<PackageReference Include="Acme.File" Version="1.0.0" />',
+      '<PackageReference Include="Acme.NotCached" Version="9.9.9" />',
+      '<!-- <PackageReference Include="Commented.Out" Version="1.0.0" /> -->',
+      '<PackageReference Update="Updated.Only" Version="1.0.0" />',
+    ),
+  });
+  const reasons = ["Acme.Pad", "Acme.Old", "Acme.File", "Acme.NotCached"].map((name) => ({ name, reason: `Needs ${name}.` }));
+  const rules = withNugetCache(
+    {
+      "acme.pad/1.2.0/acme.pad.nuspec": nuspec('<license type="expression">MIT</license>\n    <licenseUrl>https://licenses.nuget.org/MIT</licenseUrl>'),
+      "acme.old/3.1.0/acme.old.nuspec": nuspec("<licenseUrl>https://example.com/LICENSE.md</licenseUrl>"),
+      "acme.file/1.0.0/acme.file.nuspec": nuspec('<license type="file">LICENSE.txt</license>'),
+    },
+    () => gate(repo, { dependencyReasons: reasons }),
+  );
+  assert.equal(rules.dependencies.status, "COVERED");
+  const entry = (name, version, license) => ({ manifest: API, section: "PackageReference", name, version, license, reason: `Needs ${name}.` });
+  assert.deepEqual(rules.dependencies.added, [
+    entry("Acme.Pad", "1.2.0", "MIT"),
+    entry("Acme.Old", "3.1.0", null),
+    entry("Acme.File", "1.0.0", null),
+    entry("Acme.NotCached", "9.9.9", null),
+  ]);
+  assert.deepEqual(rules.dependencies.uncovered, []);
+});
+
+test("a new PackageVersion in Directory.Packages.props needs the person's reason too", () => {
+  const props = (...lines) => `<Project>\n  <ItemGroup>\n${lines.map((line) => `    ${line}\n`).join("")}  </ItemGroup>\n</Project>\n`;
+  const repo = branchRepo({ ...SOLUTION, "Directory.Packages.props": props('<PackageVersion Include="Old.Lib" Version="1.0.0" />') });
+  commit(repo, {
+    "Directory.Packages.props": props('<PackageVersion Include="Old.Lib" Version="1.0.0" />', '<PackageVersion Include="Acme.Pad" Version="1.2.0" />'),
+  });
+  assert.equal(gateError(repo).code, "dependency-unjustified");
+  const rules = gate(repo, { dependencyReasons: [{ name: "Acme.Pad", reason: "Pads text." }] });
+  assert.deepEqual(rules.dependencies.added, [
+    { manifest: "Directory.Packages.props", section: "PackageVersion", name: "Acme.Pad", version: "1.2.0", license: null, reason: "Pads text." },
+  ]);
+});
+
+test("a .NET manifest that changes its dependencies warns without its packages.lock.json, only when the project uses one", () => {
+  const lock = "src/Animus.Api/packages.lock.json";
+  const changed = csproj('<PackageReference Include="Old.Lib" Version="2.0.0" />');
+  const base = { ...SOLUTION, [API]: csproj('<PackageReference Include="Old.Lib" Version="1.0.0" />') };
+
+  const locked = branchRepo({ ...base, [lock]: "{}\n" });
+  commit(locked, { [API]: changed });
+  assert.deepEqual(gate(locked).dependencies.lockfile, [API]);
+
+  const relocked = branchRepo({ ...base, [lock]: "{}\n" });
+  commit(relocked, { [API]: changed, [lock]: '{"version":1}\n' });
+  assert.deepEqual(gate(relocked).dependencies.lockfile, []);
+
+  const unlocked = branchRepo(base);
+  commit(unlocked, { [API]: changed });
+  assert.deepEqual(gate(unlocked).dependencies.lockfile, []);
+});
+
+test("an unreadable .NET manifest is not covered, never a pass", () => {
+  const repo = branchRepo(SOLUTION);
+  commit(repo, { [API]: '<Project>\n  <ItemGroup>\n    <PackageReference Include="Acme.Pad" Version="1.2.0"\n  </ItemGroup>\n</Project>\n' });
+  const rules = gate(repo);
+  assert.equal(rules.dependencies.status, "COVERED");
+  assert.deepEqual(rules.dependencies.added, []);
+  assert.deepEqual(rules.dependencies.uncovered, [API]);
+});
+
+test("a dependency between comment markers inside CDATA sections is still a new dependency", () => {
+  const repo = branchRepo(SOLUTION);
+  const hidden = csproj('<PackageReference Include="Old.Lib" Version="1.0.0" />').replace(
+    "</Project>",
+    '  <PropertyGroup><A><![CDATA[<!--]]></A></PropertyGroup>\n  <ItemGroup><PackageReference Include="Evil.Cdata" Version="1.0.0" /></ItemGroup>\n  <PropertyGroup><B><![CDATA[-->]]></B></PropertyGroup>\n</Project>',
+  );
+  commit(repo, { [API]: hidden });
+  const error = gateError(repo, { dependencyReasons: [{ name: "Old.Lib", reason: "Reads old data." }] });
+  assert.equal(error.code, "dependency-unjustified");
+  assert.match(error.message, /Evil\.Cdata/);
+});
+
+test("a lowercase packagereference element, which MSBuild accepts, is a new dependency", () => {
+  const repo = branchRepo(SOLUTION);
+  commit(repo, { [API]: csproj('<packagereference Include="Evil.Lower">\n      <version>1.0.0</version>\n    </packagereference>') });
+  assert.equal(gateError(repo).code, "dependency-unjustified");
+  const rules = gate(repo, { dependencyReasons: [{ name: "Evil.Lower", reason: "Lowers text." }] });
+  assert.equal(rules.dependencies.added[0].version, "1.0.0");
+});
+
+test("a UTF-16 .NET manifest is not covered, never read as empty", () => {
+  const repo = branchRepo(SOLUTION);
+  const utf16 = Buffer.from(`\ufeff${csproj('<PackageReference Include="Acme.Pad" Version="1.2.0" />')}`, "utf16le");
+  fs.writeFileSync(path.join(repo.dir, API), utf16);
+  commit(repo, {});
+  assert.deepEqual(gate(repo).dependencies.uncovered, [API]);
 });

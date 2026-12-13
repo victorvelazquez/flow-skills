@@ -9,6 +9,19 @@
     "contracts": [],
     "generated": ["**/bin/**", "**/obj/**", "*.Designer.cs", "*ModelSnapshot.cs"]
   },
+  "dependencies": {
+    "format": "xml",
+    "sections": ["PackageReference", "PackageVersion", "GlobalPackageReference"],
+    "attributes": { "name": "Include", "version": ["Version", "VersionOverride"] },
+    "lockfile": "optional",
+    "license": {
+      "dirs": ["{env:NUGET_PACKAGES}", "{home}/.nuget/packages"],
+      "file": "{lower}/{version}/{lower}.nuspec",
+      "element": "license",
+      "attributes": { "type": "expression" },
+      "name": "^[A-Za-z0-9_][A-Za-z0-9_.-]*$"
+    }
+  },
   "variables": {},
   "proposals": [],
   "patterns": [

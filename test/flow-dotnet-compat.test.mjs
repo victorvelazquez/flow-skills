@@ -8,8 +8,8 @@ import { fileURLToPath } from "node:url";
 
 // FS36: a minimal .NET project goes through /flow-commit and /flow-pr without
 // false blocks, and nothing reports PASS for a gate that did not run. Since
-// FS37a the dotnet pack knows it: its C# test counts and its dependencies stay
-// not covered until FS37b.
+// FS37a the dotnet pack knows it: its C# test counts, and since FS37b its
+// dependencies are read from its XML manifests.
 
 const scripts = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "scripts");
 const flowCommit = path.join(scripts, "flow-commit.mjs");
@@ -124,13 +124,13 @@ test("a minimal .NET project goes through /flow-commit and /flow-pr without fals
   const { approval } = out.json;
   assert.equal(approval.size.status, "OK");
   assert.deepEqual(approval.rules.regression, { status: "TESTED", fix: true, tests: ["App.Tests/ProgramTests.cs"], exception: null });
-  assert.equal(approval.rules.dependencies.status, "UNCOVERED");
+  assert.deepEqual(approval.rules.dependencies, { status: "COVERED", added: [], lockfile: [], uncovered: [] });
   assert.deepEqual(approval.rules.rollback, { status: "NO_RISK", findings: [] });
   assert.equal(approval.localChecks.status, "UNCOVERED");
   assert.equal(approval.review.status, "UNCOVERED");
   assert.equal(approval.criteria.status, "UNCOVERED");
   const body = out.json.diagnostics.request.pr.body;
-  assert.match(body, /No cubierto \(ningún paquete cubre estas reglas en este proyecto\): dependencias\./);
+  assert.doesNotMatch(body, /No cubierto \(ningún paquete cubre estas reglas en este proyecto\)/);
   assert.doesNotMatch(body, /PASS/);
   assert.equal(git(repo.dir, "status", "--porcelain"), "");
 });

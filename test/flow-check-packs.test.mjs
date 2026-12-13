@@ -182,6 +182,27 @@ test("validatePack rejects malformed packs", () => {
   assert.notDeepEqual(validatePack(badRegex), []);
 });
 
+test("an xml dependency section needs its attributes, and a malformed one is rejected", () => {
+  const [dotnet] = loadPacks().filter((pack) => pack.id === "dotnet");
+  assert.deepEqual(validatePack(dotnet), []);
+  const breakages = [
+    (deps) => (deps.format = "yaml"),
+    (deps) => delete deps.attributes,
+    (deps) => (deps.attributes.version = "Version"),
+    (deps) => (deps.lockfile = "required"),
+    (deps) => delete deps.license.element,
+    (deps) => (deps.license.key = ["license"]),
+    (deps) => (deps.license.file = "{version}/package.nuspec"),
+    (deps) => (deps.license.attributes = { type: 1 }),
+    (deps) => (deps.license.dirs = "{home}/.nuget/packages"),
+  ];
+  for (const breakage of breakages) {
+    const broken = structuredClone(dotnet);
+    breakage(broken.dependencies);
+    assert.notDeepEqual(validatePack(broken), [], String(breakage));
+  }
+});
+
 test("the review section is optional, and a malformed one is rejected", () => {
   const [node] = loadPacks().filter((pack) => pack.id === "node");
   const without = structuredClone(node);
