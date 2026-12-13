@@ -493,6 +493,7 @@ function approvalSummary(request) {
             level: request.review.level,
             risk: request.review.risk,
             counts: request.review.counts,
+            judges: request.review.judges,
             accepted: request.review.accepted,
             uncovered: request.review.uncovered,
           }

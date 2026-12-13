@@ -80,7 +80,15 @@ export function reviewGate({ root, baseOid, headOid, risk = null, riskException 
     );
   }
   const counts = { ok: 0, fixed: 0, accepted: 0 };
-  for (const item of items) counts[item.verdict.value] += 1;
+  const judges = { agent: 0, person: 0, reviewer: 0 };
+  for (const item of items) {
+    if (!Object.hasOwn(judges, item.verdict.by))
+      throw reviewMissing(
+        `${item.id} has a verdict with an unknown signature; record it again with /flow-review --verdict and run /flow-pr again.`,
+      );
+    counts[item.verdict.value] += 1;
+    judges[item.verdict.by] += 1;
+  }
   return {
     status: "COMPLETE",
     head: record.head,
@@ -94,6 +102,7 @@ export function reviewGate({ root, baseOid, headOid, risk = null, riskException 
       signals: review.risk.signals.map((signal) => signal.id),
     },
     counts,
+    judges,
     accepted: items
       .filter((item) => item.verdict.value === "accepted")
       .map((item) => ({ id: item.id, where: where(item), reason: item.verdict.reason, by: item.verdict.by })),
@@ -111,6 +120,12 @@ const plain = (text) =>
 const code = (text) =>
   `\`${oneLine(text).replace(/`/g, "'").replace(/</g, "‹").replace(/>/g, "›")}\``;
 
+const JUDGES = [
+  ["reviewer", "revisor"],
+  ["agent", "agente"],
+  ["person", "persona"],
+];
+
 function section(review) {
   const lines = [START, "## Revisión", ""];
   const head = review.head.slice(0, 7);
@@ -125,6 +140,8 @@ function section(review) {
     if (review.risk.requested === "high") lines.push("Riesgo subido a alto por la persona.");
     const { ok, fixed, accepted } = review.counts;
     lines.push(`Veredictos: ${ok} ok, ${fixed} fixed, ${accepted} accepted.`);
+    const judged = JUDGES.filter(([by]) => review.judges[by]).map(([by, label]) => `${review.judges[by]} ${label}`);
+    if (judged.length) lines.push(`Juzgaron: ${judged.join(", ")}.`);
     for (const item of review.accepted)
       lines.push(`- ${code(item.id)} ${code(item.where)} accepted (${item.by === "person" ? "persona" : "agente"}): ${plain(item.reason)}`);
   }

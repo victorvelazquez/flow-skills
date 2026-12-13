@@ -462,7 +462,7 @@ function validateReview(value, headOid) {
   exact(
     value,
     complete
-      ? ["accepted", "counts", "head", "level", "risk", "status", "tree", "uncovered"]
+      ? ["accepted", "counts", "head", "judges", "level", "risk", "status", "tree", "uncovered"]
       : ["head", "status", "tree", "uncovered"],
     "request.review",
   );
@@ -476,13 +476,16 @@ function validateReview(value, headOid) {
   if (!complete) return;
   exact(value.risk, ["exception", "inferred", "level", "requested", "signals"], "request.review.risk");
   exact(value.counts, ["accepted", "fixed", "ok"], "request.review.counts");
+  exact(value.judges, ["agent", "person", "reviewer"], "request.review.judges");
+  const total = (counts) => Object.values(counts).reduce((sum, count) => sum + count, 0);
   if (
     !["light", "full"].includes(value.level) ||
     !["normal", "high"].includes(value.risk.level) ||
     !["normal", "high"].includes(value.risk.inferred) ||
     ![null, "high"].includes(value.risk.requested) ||
     (value.risk.exception !== null && hasControl(value.risk.exception)) ||
-    Object.values(value.counts).some((count) => !Number.isInteger(count) || count < 0) ||
+    [...Object.values(value.counts), ...Object.values(value.judges)].some((count) => !Number.isInteger(count) || count < 0) ||
+    total(value.judges) !== total(value.counts) ||
     !Array.isArray(value.accepted) ||
     value.accepted.length !== value.counts.accepted
   )

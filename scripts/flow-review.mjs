@@ -9,7 +9,7 @@
  *
  * Modes (every one prints `flow-review/v1`; any error exits 1):
  *   --prepare [--risk high] [--scope <path>] [--since <ref> | --all]
- *   --verdict <ok|fixed|accepted> --id <id> [--reason <text>] [--by agent|person]
+ *   --verdict <ok|fixed|accepted> --id <id> [--reason <text>] [--by agent|person|reviewer]
  *   --evidence [--scope <path>] [--since <ref> | --all]
  *
  * The review is stored bound to the tree in `.git/flow/review-evidence.json`;
@@ -29,7 +29,8 @@ const SCHEMA = "flow-review/v1";
 const EVIDENCE_SCHEMA = "flow-review-evidence/v1";
 const EVIDENCE_NAME = "review-evidence.json";
 const VERDICTS = ["ok", "fixed", "accepted"];
-const AUTHORS = ["agent", "person"];
+// `reviewer` is the independent flow-review agent: it judges, it never accepts.
+const AUTHORS = ["agent", "person", "reviewer"];
 
 class ReviewError extends Error {}
 
@@ -260,7 +261,10 @@ function verdict(flags) {
   const id = value(flags, "id");
   if (!id) throw new ReviewError("--verdict needs --id <candidate or pair id>");
   const by = "by" in flags ? flags.by : "agent";
-  if (!AUTHORS.includes(by)) throw new ReviewError("--by must be agent or person");
+  if (!AUTHORS.includes(by)) throw new ReviewError("--by must be agent, person or reviewer");
+  if (given === "accepted" && by === "reviewer") {
+    throw new ReviewError("the reviewer never records accepted: stop and ask the person, who records it with --by person");
+  }
   const file = evidencePathFor(EVIDENCE_NAME);
   const record = readEvidence(file);
   if (!record) throw new ReviewError("no stored review: run /flow-review --prepare first");
@@ -308,7 +312,7 @@ function evidence(flags) {
 }
 
 const USAGE =
-  "usage: flow-review.mjs --prepare [--risk high] | --verdict <ok|fixed|accepted> --id <id> [--reason <text>] [--by agent|person] | --evidence" +
+  "usage: flow-review.mjs --prepare [--risk high] | --verdict <ok|fixed|accepted> --id <id> [--reason <text>] [--by agent|person|reviewer] | --evidence" +
   " (scope modifiers: --scope <path>, --since <ref>, --all)";
 
 function main() {

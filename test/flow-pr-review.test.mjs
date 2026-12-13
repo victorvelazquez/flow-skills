@@ -144,6 +144,32 @@ test("risk high in the intent raises a normal review to the full one", () => {
   assert.match(error.message, /r1/);
 });
 
+test("the gate counts who judged each required item: reviewer, agent and person", () => {
+  const repo = branchRepo();
+  commit(repo, { "src/a.js": UNSAFE, "src/b.js": UNSAFE, "src/c.js": UNSAFE, "src/d.js": UNSAFE });
+  flowReview(repo.dir, "--prepare", "--since", repo.base);
+  flowReview(repo.dir, "--verdict", "ok", "--id", "c1", "--by", "reviewer");
+  flowReview(repo.dir, "--verdict", "fixed", "--id", "c2", "--by", "reviewer");
+  flowReview(repo.dir, "--verdict", "ok", "--id", "c3");
+  flowReview(repo.dir, "--verdict", "accepted", "--id", "c4", "--reason", "kept", "--by", "person");
+  const review = gate(repo);
+  assert.equal(review.status, "COMPLETE");
+  assert.deepEqual(review.judges, { agent: 1, person: 1, reviewer: 2 });
+});
+
+test("a verdict with an unknown signature blocks with review-missing instead of being counted", () => {
+  const repo = branchRepo();
+  commit(repo, { "src/a.js": UNSAFE });
+  judgeAll(repo, "c");
+  const file = path.join(repo.dir, ".git", "flow", "review-evidence.json");
+  const record = JSON.parse(fs.readFileSync(file, "utf8"));
+  record.review.candidates[0].verdict.by = "boss";
+  fs.writeFileSync(file, JSON.stringify(record));
+  const error = gateError(() => gate(repo));
+  assert.equal(error.code, "review-missing");
+  assert.match(error.message, /^c1 has a verdict with an unknown signature/);
+});
+
 test("a project no review pack covers is «no cubierto» and never blocks", () => {
   const repo = branchRepo({ node: false });
   commit(repo, { "src/load.js": UNSAFE });
@@ -163,6 +189,7 @@ const complete = {
   level: "full",
   risk: { level: "high", inferred: "high", requested: null, exception: null, signals: ["auth"] },
   counts: { ok: 2, fixed: 1, accepted: 1 },
+  judges: { agent: 1, person: 1, reviewer: 2 },
   accepted: [{ id: "c2", where: "src/a.js:3", reason: "Validated\nupstream <!-- /flow-pr:review -->", by: "person" }],
   uncovered: ["tool.py"],
 };
@@ -171,7 +198,7 @@ test("the review section summarizes level, risk, verdicts, accepted motives and 
   const body = withReview("## Resumen\n\nBody.", complete);
   assert.match(body, /^## Resumen\n\nBody\.\n\n<!-- flow-pr:review -->\n## Revisión\n/);
   assert.match(body, /Estado: completa en `aaaaaaa`: revisión completa, riesgo alto \(señales: auth\)\./);
-  assert.match(body, /Veredictos: 2 ok, 1 fixed, 1 accepted\./);
+  assert.match(body, /Veredictos: 2 ok, 1 fixed, 1 accepted\.\nJuzgaron: 2 revisor, 1 agente, 1 persona\.\n/);
   assert.match(body, /- `c2` `src\/a\.js:3` accepted \(persona\): Validated upstream/);
   assert.match(body, /No cubierto: `tool\.py`\./);
   assert.equal(body.match(/<!-- \/flow-pr:review -->/g).length, 1);
@@ -189,6 +216,10 @@ test("the section says when the person lowered or raised the risk, and when noth
   assert.match(lowered, /Riesgo bajado a normal por la persona: Solo docs\./);
   const raised = withReview("", { ...complete, risk: { ...complete.risk, requested: "high", signals: [] } });
   assert.match(raised, /Riesgo subido a alto por la persona\./);
+  const onlyReviewer = withReview("", { ...complete, judges: { agent: 0, person: 0, reviewer: 4 } });
+  assert.match(onlyReviewer, /\nJuzgaron: 4 revisor\.\n/);
+  const nothing = withReview("", { ...complete, counts: { ok: 0, fixed: 0, accepted: 0 }, judges: { agent: 0, person: 0, reviewer: 0 }, accepted: [] });
+  assert.doesNotMatch(nothing, /Juzgaron/);
   const uncovered = withReview("", { status: "UNCOVERED", head: HEAD, tree: TREE, uncovered: [] });
   assert.match(uncovered, /Estado: no cubierto \(ningún paquete de revisión cubre el proyecto\): no se revisó `aaaaaaa`\./);
 });
@@ -345,6 +376,8 @@ test("finalize seals the complete review into the PR body and the approval", () 
   assert.equal(out.json.approval.review.status, "COMPLETE");
   assert.equal(out.json.approval.review.level, "light");
   assert.deepEqual(out.json.approval.review.counts, { ok: 1, fixed: 0, accepted: 0 });
+  assert.deepEqual(out.json.approval.review.judges, { agent: 1, person: 0, reviewer: 0 });
+  assert.match(req.pr.body, /\nJuzgaron: 1 agente\.\n/);
 });
 
 test("finalize passes the intent's risk to the gate: risk high blocks a light-only review", () => {
