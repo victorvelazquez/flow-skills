@@ -1,5 +1,5 @@
 ---
-description: Take the next task of docs/ROADMAP.md; start it when it is ready or show a summary and wait for confirmation.
+description: Take the next task of docs/ROADMAP.md; start it when nothing needs a decision, or show a summary with recommended decisions and wait for an explicit start.
 argument-hint: "[ID | ?] [--confirm]"
 ---
 

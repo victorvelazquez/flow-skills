@@ -14,7 +14,7 @@ metadata:
 
 Use on explicit `/flow-next` invocation, or when the person types `siguiente` in a repo whose `AGENTS.md` carries the Orquestación `registro` block (`siguiente` is the same command). Pi only, in the principal conversation, which takes the task, implements it and keeps the gate, the roadmap, the person's decisions and the report. No runtime script: this skill is the only authority. Implementation is not handed to another agent by default, but ordinary harness delegation is never suppressed: read-only independent verification when the work is high risk or the repository requires it (for example a critical zone), read-only exploration when discovery exceeds the evidence budget, and a bounded implementation writer only when the harness's own triggers call for it. Those agents never commit, push, create or switch branches, open or merge a pull request, or answer the person's decisions. It starts ONE task of the repo's own roadmap; it never delivers it.
 
-Arguments: `/flow-next` (take the next task), `/flow-next <ID>` (take that row), `/flow-next ?` (only report which row is next and why), `--confirm` (always show the summary first, even when every condition holds).
+Arguments: `/flow-next` (take the next task), `/flow-next <ID>` (take that row), `/flow-next ?` (only report which row is next and why), `--confirm` (always show the summary first, even when no blocking condition holds).
 
 ## Hard Rules
 
@@ -34,12 +34,12 @@ Arguments: `/flow-next` (take the next task), `/flow-next <ID>` (take that row),
 | No `docs/ROADMAP.md`, or it has no table | Report it and stop: the repo is not in conditions for the panel. |
 | A row is `En curso` | Report it and ask once whether to continue it instead of taking another (one task = one PR). Continue only on an explicit yes. |
 | No row is takeable | Say why (every row `Completada`, or the open ones wait on dependencies or are `Bloqueada`) and stop. |
-| `?` | Report the row that would be taken, its dependencies and which readiness conditions it meets. Change nothing. |
+| `?` | Report the row that would be taken, its dependencies, and whether it would start alone, start under reinforced verification or ask, and which decisions. Change nothing. |
 | `<ID>` | Take that row. If it does not exist, is not `Pendiente` or has an open dependency, say so and stop. |
 | The row's `Notas` START with «Migrada; sin verificar» | Take the verification path below. Never implement it directly. |
 | More than 10 pending screens and the row is a UI task | Do not take it: say how many screens are pending, that they must be reviewed first (the person removes the reviewed ones from the file), and stop. See Pending screens below. |
-| Every readiness condition holds and `--confirm` is absent | Start the task (see Execution Steps). |
-| Any condition fails, or `--confirm` is present | Show the summary and ask for confirmation. |
+| No blocking condition, the row is not migrated and `--confirm` is absent | Start the task without asking (see Execution Steps): show the start brief and continue, under reinforced verification when it has a high-risk item. |
+| A blocking condition holds, or `--confirm` is present | Show the summary and ask (see Summary and Questions). |
 
 ## Selection
 
@@ -47,17 +47,30 @@ Take the first `Pendiente` row (in table order) whose dependencies that are rows
 
 ## Readiness conditions
 
-Read the row and its ficha completely. The task may advance without asking only when EVERY condition holds:
+Read the row and its ficha completely. The conditions have two classes.
 
-1. The row has `Entrega` and, when the table has the column, `Resultado visible`.
-2. Its ficha exists when `Ficha` cites one, and you read it.
-3. There is no open product or design decision: you can say what to change and where.
-4. It fits one reviewable pull request: about 400 authored changed lines or fewer, in one area.
-5. It has no high-risk item: data or irreversible effects (migrations, rewriting or deleting stored data, formats), security (auth, permissions, credentials, guards), contracts others consume (public API, CLI flags, config formats, exports), concurrency, delivery or environment (installers, release, CI, deploy, dependencies), or a change no test would catch if it regressed.
-6. It does not conflict with a rule of `AGENTS.md`.
-7. The `Notas` do not START with «Migrada; sin verificar».
+Blocking conditions (stop and ask):
 
-The words «sin verificar» anywhere else in `Notas` do not count: they are ordinary prose.
+1. The row lacks `Entrega` or, when the table has the column, `Resultado visible`.
+2. `Ficha` cites a ficha that does not exist.
+3. There is an open product or design decision: you cannot say what to change and where, or the row leaves a choice the person has not made that changes what they see or what others consume (an implementation detail is not one; a security, permission or data-handling policy is). Never pick one yourself: ask.
+4. It does not fit one reviewable pull request: about 400 authored changed lines or fewer, in one area.
+5. It conflicts with a rule of `AGENTS.md`.
+6. Running the task has an irreversible effect outside the working tree: running a migration, or rewriting or deleting stored data, against a real database; publishing; deploying; changing a remote configuration; installing on the machine; or any other effect outside the working tree that cannot be undone.
+7. `--confirm` is present.
+
+Not blocking: a high-risk item with no blocking condition. The items are data (migrations, rewriting or deleting stored data, formats), security (auth, permissions, credentials, guards), contracts others consume (public API, CLI flags, config formats, exports), concurrency, delivery or environment (installers, release, CI, deploy, dependencies), or a change no test would catch if it regressed. The task starts alone under reinforced verification.
+
+A row whose `Notas` START with «Migrada; sin verificar» takes the verification path, whatever these conditions say. The words «sin verificar» anywhere else in `Notas` do not count: they are ordinary prose.
+
+## Reinforced verification
+
+A task with a high-risk item, whether it starts alone or after `start_task`:
+
+- When it starts, say in one line which high-risk item it has and why (in the Cautions of the start brief or of the summary).
+- Before calling it done, require the harness's read-only independent verification and, when the item is security, data, contracts or concurrency, a test that reproduces the abuse or the regression.
+- The final report gives the verdict.
+- Fail closed: without a passing independent verdict on the final tree (the verifier is unavailable, the verdict is negative, a correction was not verified again, or the reproducing test is missing) the row does NOT become `Completada`: it stays `En curso`, the report says what is missing, and the state is `blocked`, never `ready-to-commit`.
 
 ## Pending screens
 
@@ -68,19 +81,41 @@ A UI task is a row whose `Notas` START with `[ui]`, or whose ficha has a line `T
 Every task you start carries numbered criteria in its ficha, because `/flow-pr` asks for evidence of each one (`criteriaEvidence`) and blocks with `criteria-unverified` while one lacks it.
 
 - The ficha is the one the row cites, or `odd/tasks/<ID>.md` (create it and cite it in the row when there is none). A ficha shared by split rows (`FS22.md` for `FS22a`) also counts.
-- A ficha that already has a `## Criterios` section (with `C#` items, or the note that the person chose none), or a `## Specs` section with `S#` items, already has criteria: `## Specs` with `S#` count as criteria. Never ask again.
-- Otherwise propose `C1`, `C2`... from `Entrega`, `Resultado visible` (when the table has it) and `Notas`: each one observable, and each says whether its evidence will be a test or a manual step. Never add requirements the row does not state.
-- Ask once per task. In the summary of step 4, the criteria go in the summary and `start_task` confirms them. When the task starts alone (step 3), ask through `ask_user_choice` with `accept_criteria` (save them), `adjust_criteria` (the person tells what to change; propose them again) and `skip_criteria` (save the section saying the person chose none, so it is never asked again). A cancellation, a missing selector or an unknown answer starts nothing.
+- A ficha that already has a `## Criterios` section (with `C#` items, or the note that the person chose none), or a `## Specs` section with `S#` items, already has criteria: `## Specs` with `S#` count as criteria.
+- Otherwise derive `C1`, `C2`... from `Entrega`, `Resultado visible` (when the table has it) and `Notas`, without asking: each one observable, and each says whether its evidence will be a test or a manual step. Never add requirements the row does not state.
 - Save them in the ficha under `## Criterios`, one line each: `- C1 — <criterion> (evidencia: prueba | paso manual)`.
-- Not retroactive: never ask for, or add criteria to, a `Completada` row, and a migrated row only gets them once it becomes a normal task.
+- Report them in the start brief (or in the Detail of the summary) and in the final report with their evidence, saying the person can adjust them before `/flow-pr`.
+- Not retroactive: never add criteria to a `Completada` row, and a migrated row only gets them once it becomes a normal task.
+
+## Summary
+
+In the person's language, written for someone who has forgotten the task: simple words, never assume they remember the row, one or two lines per item, in this fixed order.
+
+1. **Task**: the ID and what it delivers, in one or two lines.
+2. **Result**: what the person will see or be able to check when it ends.
+3. **Decisions**: ONLY the blocking conditions, numbered; each with the question, the recommended option with its reason in one line, and the alternative with its cost. Never a decision without a recommendation: if you cannot recommend, say which data is missing.
+4. **Cautions**: each risk with the mitigation already planned, not a list of loose risks; five at most.
+5. **Detail**: the files you expect to touch, how you will test it, the criteria, and why it is the next row. It goes last.
+
+**Start brief.** A task that starts alone shows the same items without Decisions and without Detail, about six lines in all: **Task**, **Result**, **Cautions** (each with its mitigation, or that there is none; a high-risk item goes here, with why and that the task runs under reinforced verification) and **Criteria** (the `C#` or `S#`). Never drop a caution to keep it short. It is not a question: never wait for an answer, and keep working in the same turn. A blocking condition found while implementing still stops the work (see step 3).
+
+A design task (blocking condition 3: an open product or design decision): whether the decision needs an ADR is one more decision of the summary, with its recommendation; never decide it for the person. If the answer is yes, write it as `docs/adr/NNNN-<title>.md` (the next free number) from the repo's `docs/adr/0000-plantilla.md`, or with its four sections (context, decision, alternatives, consequences) when the repo has no template, in the same diff as the task.
+
+## Questions
+
+After the summary, ask one question per open decision, with the recommended option first and marked as recommended, and a last start question with `start_task`, `adjust_task` and `cancel`, all in one `ask_user_question` call (up to three decisions plus the start question; with more decisions, in consecutive calls, the start question in the last). Without `ask_user_question`, or with no decision to ask (only `--confirm`), call one `ask_user_choice` with `start_task` (start with every recommendation), `adjust_task` and `cancel`. If the repo has the `estado` block, write `needs-input` while you wait.
+
+- Start only on an explicit `start_task`; a cancellation, a missing selector, an error or an unknown answer starts nothing.
+- `adjust_task`: the person tells what to change; show the summary again. A hand-written answer to a decision counts as `adjust_task`.
+- When the task starts, save each answered decision in its ficha, one line per decision with the date, so it is never asked again.
 
 ## Execution Steps
 
 1. Run the gate and the selection. For `?`, report and stop.
 2. Check the readiness conditions, reading only what you need (the row, its ficha, `AGENTS.md`).
-3. If every condition holds and `--confirm` is absent: say in one line which row you take and what it will deliver, and settle its criteria (see Acceptance criteria). Set its `Estado` to `En curso`, then implement it under the repo's normal workflow (test first when it applies, proportionate checks, the `Risk:` line). Update the row, the roadmap header (`Dónde está`, `Qué sigue`, `Qué lo bloquea`) and its ficha in the SAME diff, as the `tareas` block says, so the row ends `Completada`.
-4. Otherwise show the summary, with: the row and why it is next; what it understood the task to be; the files it expects to touch; how it will test it; its criteria (proposed or already in the ficha); the risks and doubts; and which condition failed (or that `--confirm` asked for it). If the repo has the `estado` block, write `needs-input` while you wait. Ask once through `ask_user_choice` with the options `start_task` (start it as in step 3), `adjust_task` (the person tells what to change; show the summary again) and `cancel` (nothing starts). Start only on an explicit `start_task`; a cancellation, a missing selector, an error or an unknown answer starts nothing. A design task (condition 3 failed: an open product or design decision) also asks in the summary whether the decision needs an ADR; never decide it for the person. If the answer is yes, write it as `docs/adr/NNNN-<title>.md` (the next free number) from the repo's `docs/adr/0000-plantilla.md`, or with its four sections (context, decision, alternatives, consequences) when the repo has no template, in the same diff as the task.
-5. When the work is done and verified, say for each criterion its evidence (the test that covers it, or the manual step and its result), which is what `/flow-pr` takes as `criteriaEvidence`. Follow the `estado` block if the repo has it (`ready-to-commit`) and end with ONE last line, `Siguiente: ...`, normally `Corré /flow-commit`.
+3. If no blocking condition holds and the row is not migrated: show the start brief (see Summary) and continue without waiting for an answer. Set its `Estado` to `En curso`, then implement it under the repo's normal workflow (test first when it applies, proportionate checks, the `Risk:` line). Update the row, the roadmap header (`Dónde está`, `Qué sigue`, `Qué lo bloquea`) and its ficha in the SAME diff, as the `tareas` block says, so the row ends `Completada` (unless reinforced verification fails closed). If a blocking condition appears while implementing (an open decision, an irreversible effect, the size grows past the limit), stop, show the summary and ask as in step 4; continue only on an explicit `start_task`. Never decide it for the person.
+4. Otherwise show the summary and ask (see Summary and Questions). On an explicit `start_task`, start it as in step 3 with the answered decisions.
+5. When the work is done and verified, say for each criterion its evidence (the test that covers it, or the manual step and its result), which is what `/flow-pr` takes as `criteriaEvidence`, and, under reinforced verification, the independent verdict. Follow the `estado` block if the repo has it (`ready-to-commit`; `blocked` with what is missing when reinforced verification fails closed) and end with ONE last line, `Siguiente: ...`, normally `Corré /flow-commit`.
 
 ## Verification path (migrated rows)
 
@@ -93,4 +128,4 @@ A row whose `Notas` START with «Migrada; sin verificar» came from an old task 
 
 ## Output Contract
 
-Say which row was taken (ID and `Entrega`), or why none was. For a summary, use the fields of step 4. Always end with ONE last line, `Siguiente: ...`, with the next step for the person.
+Say which row was taken (ID and `Entrega`), or why none was. A task that starts alone shows the start brief; a task that asks shows the summary, both in the fixed order of Summary. Always end with ONE last line, `Siguiente: ...`, with the next step for the person.
