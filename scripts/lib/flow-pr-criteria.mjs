@@ -143,18 +143,12 @@ export function parseCriteria(text) {
 }
 
 /**
- * The criteria gate of /flow-pr over `baseOid..headOid`: throws
- * `criteria-unverified` while a criterion of the task lacks evidence in
- * `criteriaEvidence`, or when a test reference is not a test file of the
- * branch's head. Never blocks an UNCOVERED task.
+ * The acceptance criteria /flow-pr asks evidence for over `baseOid..headOid`:
+ * `COVERED` with the task, its ficha and its criterion IDs, or `UNCOVERED` with
+ * the reason. Throws `criteria-unreadable` when the merge base cannot be read.
  */
-export function criteriaGate({ root, baseOid, headOid, title, branch, criteriaEvidence = null }) {
-  const evidence = criteriaEvidence ?? [];
-  const uncovered = (reason, extra = {}) => {
-    if (evidence.length)
-      throw gateError(`intent.criteriaEvidence was set but the task has no criteria to check (${reason}); remove it and run /flow-pr again.`, "criteria-unverified");
-    return { status: "UNCOVERED", reason, task: null, ficha: null, criteria: [], ...extra };
-  };
+export function taskCriteria({ root, baseOid, headOid, title, branch }) {
+  const uncovered = (reason, extra = {}) => ({ status: "UNCOVERED", reason, task: null, ficha: null, criteria: [], ...extra });
   const rows = roadmapRows(show(root, headOid, ROADMAP));
   if (!rows.size) return uncovered("no-roadmap");
   const ids = [...rows.keys()];
@@ -166,6 +160,24 @@ export function criteriaGate({ root, baseOid, headOid, title, branch, criteriaEv
   if (!ficha) return uncovered("no-ficha", { task });
   const criteria = parseCriteria(show(root, headOid, ficha) ?? "");
   if (!criteria.length) return uncovered("no-criteria", { task, ficha });
+  return { status: "COVERED", reason: null, task, ficha, criteria };
+}
+
+/**
+ * The criteria gate of /flow-pr over `baseOid..headOid`: throws
+ * `criteria-unverified` while a criterion of the task lacks evidence in
+ * `criteriaEvidence`, or when a test reference is not a test file of the
+ * branch's head. Never blocks an UNCOVERED task.
+ */
+export function criteriaGate({ root, baseOid, headOid, title, branch, criteriaEvidence = null }) {
+  const evidence = criteriaEvidence ?? [];
+  const found = taskCriteria({ root, baseOid, headOid, title, branch });
+  if (found.status === "UNCOVERED") {
+    if (evidence.length)
+      throw gateError(`intent.criteriaEvidence was set but the task has no criteria to check (${found.reason}); remove it and run /flow-pr again.`, "criteria-unverified");
+    return found;
+  }
+  const { task, ficha, criteria } = found;
   const byId = new Map(evidence.map((item) => [item.id, item]));
   const unknown = evidence.map((item) => item.id).filter((id) => !criteria.includes(id));
   if (unknown.length)
