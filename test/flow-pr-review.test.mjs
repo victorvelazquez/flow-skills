@@ -364,6 +364,18 @@ test("finalize blocks with review-missing and exit 2 when an item has no verdict
   assert.equal(out.json.error, null);
 });
 
+test("fail closed (FS41): a reviewer that signs only some items before failing leaves finalize blocked with review-missing", () => {
+  const repo = cliRepo({ "src/a.js": UNSAFE, "src/b.js": UNSAFE });
+  flowReview(repo.dir, "--prepare", "--since", repo.base);
+  flowReview(repo.dir, "--verdict", "ok", "--id", "c1", "--by", "reviewer");
+
+  const out = finalize(repo);
+
+  assert.equal(out.code, 2, JSON.stringify(out.json));
+  assert.equal(out.json.blocker.code, "review-missing");
+  assert.match(out.json.blocker.message, /without a verdict: c2\./);
+});
+
 test("finalize seals the complete review into the PR body and the approval", () => {
   const repo = cliRepo({ "src/load.js": UNSAFE });
   judgeAll(repo, "c");

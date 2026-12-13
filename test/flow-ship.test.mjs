@@ -114,7 +114,8 @@ test("the chain never skips a gate: it never fills an exception, a reason or a r
 
 test("the chain runs no check of its own; /flow-pr reuses check evidence only when it is fresh for the commit it publishes", () => {
   const s = SKILL();
-  assert.match(s, /never run `\/flow-check`, `\/flow-review`/i);
+  assert.match(s, /never run `\/flow-check` or any other check yourself/i);
+  assert.match(s, /besides that prefilter/);
   assert.match(s, /same tree/i);
   assert.match(s, /reuses `\/flow-check` evidence only when it is fresh for the commit it publishes/);
   assert.match(s, /carrying over the stored verdicts/);

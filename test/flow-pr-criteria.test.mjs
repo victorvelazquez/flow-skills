@@ -271,6 +271,29 @@ test("finalize blocks a task with criteria and no evidence with criteria-unverif
   assert.equal(pushedBranches(repo), "");
 });
 
+test("fail closed (FS41): a reviewer report with evidence for only some criteria leaves finalize blocked with criteria-unverified", () => {
+  const repo = cliRepo();
+
+  const out = finalize(repo, { criteriaEvidence: [evidence[0]] });
+
+  assert.equal(out.code, 2, JSON.stringify(out.json));
+  assert.equal(out.json.blocker.code, "criteria-unverified");
+  assert.match(out.json.blocker.message, /criteria without evidence: C2\./);
+  assert.equal(pushedBranches(repo), "");
+});
+
+test("fail closed (FS41): a reviewer report with an unknown criterion or a non-test ref is still blocked", () => {
+  const repo = cliRepo();
+
+  for (const extra of [{ id: "C9", kind: "manual", ref: "x" }, { ...evidence[0], ref: "src/a.js" }]) {
+    const out = finalize(repo, { criteriaEvidence: [...evidence.filter((item) => item.id !== extra.id), extra] });
+
+    assert.equal(out.code, 2, JSON.stringify(out.json));
+    assert.equal(out.json.blocker.code, "criteria-unverified");
+  }
+  assert.equal(pushedBranches(repo), "");
+});
+
 test("finalize with criteriaEvidence seals the ## Criterios section and approval.criteria", () => {
   const repo = cliRepo();
   const out = finalize(repo, { criteriaEvidence: evidence });

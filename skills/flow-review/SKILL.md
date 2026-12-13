@@ -57,7 +57,7 @@ Scope modifiers, as in `/flow-check`: `--since <ref>`, `--all`, `--scope <path>`
 
 ## Output
 
-Every mode prints `flow-review/v1` with `status`, `review` (`level`, `risk` with `level`, `requested` and `signals`, `coverage`, `files` by class, `blocks`, `candidates` with `id`, `pattern`, `checklist`, `file`, `line`, `text` and `verdict`, `pairs`, `pending`), `evidence` and `recommendations`.
+Every mode prints `flow-review/v1` with `status`, `review` (`level`, `risk` with `level`, `requested` and `signals`, `coverage`, `files` by class, `blocks`, `candidates` with `id`, `pattern`, `checklist`, `file`, `line`, `text` and `verdict`, `pairs`, `pending`), `evidence` and `recommendations`. `--prepare` also prints `criteria`, never stored: the acceptance criteria the `/flow-pr` criteria gate will ask evidence for, read from the commits since the `--since` base with the task ID of the branch name (`status` `COVERED`, `UNCOVERED` or `ERROR`, `reason`, `task`, `ficha` and the `criteria` IDs; `UNCOVERED` with `no-base` without `--since`). The `/flow-pr` and `/flow-ship` prompts launch the `flow-review` agent only when `review.pending` is above 0 or `criteria.criteria` lists IDs; a task ID only in the future PR title is not seen, and the criteria gate still blocks.
 
 ## Presenting results
 

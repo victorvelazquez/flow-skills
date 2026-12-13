@@ -16,6 +16,7 @@
  * --prepare keeps the verdicts of items that did not change.
  */
 
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -24,6 +25,7 @@ import process from "node:process";
 import { parseArgs } from "./lib/helpers.mjs";
 import { detectPacks, loadPacks, matchesAny, scanAddedLines } from "./lib/flow-check-packs.mjs";
 import { addedLines, currentHead, evidencePathFor, getScope, moveToRoot, scopeKey, treeFingerprint } from "./lib/git-scope.mjs";
+import { taskCriteria } from "./lib/flow-pr-criteria.mjs";
 
 const SCHEMA = "flow-review/v1";
 const EVIDENCE_SCHEMA = "flow-review-evidence/v1";
@@ -163,6 +165,32 @@ function recommend(review, status) {
   return out;
 }
 
+function gitLine(...args) {
+  const result = spawnSync("git", args, { encoding: "utf8", shell: false });
+  return result.status === 0 && !result.error ? result.stdout.trim() : null;
+}
+
+/**
+ * The acceptance criteria the /flow-pr criteria gate will ask evidence for, read
+ * from the commits since the base with the task ID of the branch name (the PR
+ * title does not exist yet). Reported so the prompts know whether to launch the
+ * flow-review agent; never stored and never a reason to fail the prefilter.
+ */
+function pendingCriteria(flags) {
+  const none = (status, reason) => ({ status, reason, task: null, ficha: null, criteria: [] });
+  const since = value(flags, "since");
+  if (!since) return none("UNCOVERED", "no-base");
+  try {
+    const baseOid = gitLine("rev-parse", "--verify", `${since}^{commit}`);
+    const headOid = gitLine("rev-parse", "--verify", "HEAD");
+    if (!baseOid || !headOid) return none("ERROR", `could not resolve ${since} and HEAD to commits`);
+    const branch = gitLine("rev-parse", "--abbrev-ref", "HEAD") ?? "";
+    return taskCriteria({ root: process.cwd(), baseOid, headOid, title: "", branch });
+  } catch (err) {
+    return none("ERROR", err.message);
+  }
+}
+
 // ─── Evidence bound to the tree ───────────────────────────────────────────────
 
 function readEvidence(file) {
@@ -252,7 +280,7 @@ function prepare(flags) {
     stored = null;
     recommendations.push(err.message);
   }
-  emit("prepare", status, { review, evidence: { stored }, recommendations });
+  emit("prepare", status, { review, criteria: pendingCriteria(flags), evidence: { stored }, recommendations });
 }
 
 function verdict(flags) {
