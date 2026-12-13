@@ -6,7 +6,7 @@
     "manifests": ["*.csproj", "Directory.Packages.props"],
     "lockfiles": ["packages.lock.json"],
     "migrations": ["**/Migrations/*.cs", "**/Migrations/**/*.cs"],
-    "contracts": [],
+    "contracts": ["openapi*.json", "openapi*.yaml", "openapi*.yml", "swagger*.json", "swagger*.yaml", "swagger*.yml"],
     "generated": ["**/bin/**", "**/obj/**", "*.Designer.cs", "*ModelSnapshot.cs"]
   },
   "dependencies": {
@@ -65,6 +65,22 @@
         "file": "src/App.Data/Migrations/20261212093000_RequireName.cs",
         "detect": "            migrationBuilder.AlterColumn<string>(",
         "ignore": "            migrationBuilder.AddColumn<string>("
+      }
+    },
+    {
+      "id": "contract-openapi",
+      "checklist": "14.2",
+      "severity": "warning",
+      "message": "removes or changes a line of the exported Swagger (OpenAPI) document; explain the migration and rollback for its consumers in ## Migración y rollback",
+      "regex": "\\S",
+      "extensions": [".json", ".yaml", ".yml"],
+      "class": "contracts",
+      "lines": "removed",
+      "paths": ["openapi*.json", "openapi*.yaml", "openapi*.yml", "swagger*.json", "swagger*.yaml", "swagger*.yml"],
+      "examples": {
+        "file": "docs/openapi/openapi.json",
+        "detect": "    \"/api/users/{id}\": {",
+        "ignore": "   "
       }
     }
   ],

@@ -916,6 +916,39 @@ test("a .NET migration in a Migrations subfolder is scanned too", () => {
   assert.equal(gateError(repo, { body: "## Resumen" }).code, "migration-rollback-missing");
 });
 
+// ─── FS37d: the exported Swagger is the contract of a .NET project ─────────────
+
+const SWAGGER_FILE = "docs/openapi/openapi.json";
+const SWAGGER = ['{', '  "paths": {', '    "/api/users/{id}": {', '      "get": {}', '    }', '  }', '}', ''].join("\n");
+
+test("a .NET branch that removes a path from its exported Swagger without ## Migración y rollback blocks", () => {
+  const repo = branchRepo({ ...SOLUTION, [SWAGGER_FILE]: SWAGGER });
+  commit(repo, { [SWAGGER_FILE]: SWAGGER.replace("/api/users/{id}", "/api/v2/users/{id}") });
+  const error = gateError(repo, { body: "## Resumen\n\nRenames the route." });
+  assert.equal(error.code, "migration-rollback-missing");
+  assert.match(error.message, /docs\/openapi\/openapi\.json:3 \(contract-openapi\)/);
+  assert.deepEqual(gate(repo, { body: ROLLBACK }).rollback, {
+    status: "DOCUMENTED",
+    findings: [{ file: SWAGGER_FILE, line: 3, pattern: "contract-openapi" }],
+  });
+});
+
+test("a .NET branch that only adds paths to its exported Swagger requires no section", () => {
+  const repo = branchRepo({ ...SOLUTION, [SWAGGER_FILE]: SWAGGER });
+  commit(repo, { [SWAGGER_FILE]: SWAGGER.replace('    "/api/users/{id}": {', '    "/api/roles": {},\n    "/api/users/{id}": {') });
+  assert.deepEqual(gate(repo, { body: "## Resumen" }).rollback, { status: "NO_RISK", findings: [] });
+});
+
+test("a Node and .NET repo lists each changed Swagger line once", () => {
+  const repo = branchRepo({ ...SOLUTION, "package.json": manifest(), [SWAGGER_FILE]: SWAGGER });
+  commit(repo, { [SWAGGER_FILE]: SWAGGER.replace("/api/users/{id}", "/api/v2/users/{id}") });
+  assert.match(gateError(repo, { body: "x" }).message, /section: docs\/openapi\/openapi\.json:3 \(contract-openapi\)\. Ask/);
+  assert.deepEqual(gate(repo, { body: ROLLBACK }).rollback, {
+    status: "DOCUMENTED",
+    findings: [{ file: SWAGGER_FILE, line: 3, pattern: "contract-openapi" }],
+  });
+});
+
 // ─── FS37b: .NET dependencies come from XML manifests ─────────────────────────
 
 const csproj = (...refs) => `<Project Sdk="Microsoft.NET.Sdk">\n  <ItemGroup>\n${refs.map((ref) => `    ${ref}\n`).join("")}  </ItemGroup>\n</Project>\n`;

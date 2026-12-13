@@ -361,11 +361,13 @@ function rollback({ root, mergeBase, headOid, files, packs, body }) {
   const contracts = readable.filter((file) => inClass("contracts", file));
   const added = Object.fromEntries(migrations.map((file) => [file.path, diffLines(root, mergeBase, headOid, file, "+")]));
   const removed = Object.fromEntries(contracts.map((file) => [file.path, diffLines(root, mergeBase, headOid, file, "-")]));
-  const findings = [...scanAddedLines(covered, added), ...scanRemovedLines(covered, removed)].map(({ file, line, pattern }) => ({
-    file,
-    line,
-    pattern,
-  }));
+  // Two packs may declare the same pattern (a Node and .NET repo shares the
+  // OpenAPI one): a file line flagged by both is listed once.
+  const unique = new Map();
+  for (const { file, line, pattern } of [...scanAddedLines(covered, added), ...scanRemovedLines(covered, removed)]) {
+    unique.set(`${file}\0${line}\0${pattern}`, { file, line, pattern });
+  }
+  const findings = [...unique.values()];
   if (!findings.length) return { status: "NO_RISK", findings };
   if (ROLLBACK.test(String(body).replace(/\r\n/g, "\n"))) return { status: "DOCUMENTED", findings };
   const listed = findings.slice(0, MAX_LISTED).map((item) => `${item.file}:${item.line} (${item.pattern})`);
