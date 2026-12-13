@@ -199,7 +199,10 @@ test("warns when .gitignore does not cover .env, without blocking", () => {
   const ready = prepare(root);
   assert.equal(ready.status, 0);
   assert.equal(ready.json.status, "ready");
-  assert.deepEqual(ready.json.warnings, [ENV_WARNING]);
+  assert.deepEqual(ready.json.warnings, [
+    ENV_WARNING,
+    { code: "smells-not-covered", message: "The code-smell rules do not cover 1 file (no cubierto): a.txt." },
+  ]);
   git(root, "checkout", "--", "a.txt");
   const noop = prepare(root);
   assert.equal(noop.json.status, "noop");
@@ -208,7 +211,7 @@ test("warns when .gitignore does not cover .env, without blocking", () => {
 
 test("no warnings key when .gitignore covers .env", () => {
   const root = repo({ ".gitignore": `node_modules/\n${ENV_FILE}*\n` });
-  write(root, "a.txt", "changed\n");
+  write(root, "a.js", "export const ok = true;\n");
   const result = prepare(root);
   assert.equal(result.json.status, "ready");
   assert.equal(Object.hasOwn(result.json, "warnings"), false);

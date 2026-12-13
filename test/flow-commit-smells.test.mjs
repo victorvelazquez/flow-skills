@@ -184,6 +184,32 @@ test("C# generated files and bin/obj are skipped", () => {
   assert.equal(prepare(root).json.status, "ready");
 });
 
+test("files the smell rules do not know are reported as not covered, after the smells, never blocking", () => {
+  const root = repo();
+  write(root, "a.js", "// TODO: retry later\n");
+  write(root, "App.csproj", "<Project />\n");
+  write(root, "packages.lock.json", "{}\n");
+  write(root, "obj/x.json", "{}\n");
+  write(root, "Form1.Designer.cs", "partial class Form1 {}\n");
+  const result = prepare(root);
+  assert.equal(result.status, 0);
+  assert.equal(result.json.status, "ready");
+  assert.equal(result.json.warnings[0].rule, "todo-without-task");
+  assert.deepEqual(result.json.warnings[1], {
+    code: "smells-not-covered",
+    message: "The code-smell rules do not cover 2 files (no cubierto): App.csproj, packages.lock.json.",
+  });
+  assert.equal(result.json.warnings.length, 2);
+});
+
+test("the not-covered warning lists 20 files and counts the rest", () => {
+  const root = repo();
+  for (let i = 0; i < 22; i++) write(root, `d${String(i).padStart(2, "0")}.xml`, "<a/>\n");
+  const [warning] = prepare(root).json.warnings;
+  assert.equal(warning.code, "smells-not-covered");
+  assert.match(warning.message, /^The code-smell rules do not cover 22 files \(no cubierto\): d00\.xml, .*, d19\.xml and 2 more\.$/);
+});
+
 test("a debugger already in a HEAD file over 1 MB does not block", () => {
   const filler = "export const value = true;\n".repeat(60000);
   const root = repo({ "big.js": `debugger;\n${filler}` });

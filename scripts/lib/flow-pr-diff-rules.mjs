@@ -71,7 +71,9 @@ function commits(root, baseOid, headOid) {
 // The parsed Conventional title and commit subjects; the rest are ignored.
 const subjects = (title, log) => [title, ...log.map((entry) => entry.subject)].map(parseConventionalSubject).filter(Boolean);
 
-function regression({ title, log, files, exception }) {
+// Without a pack the project's test files may not be recognizable (a .NET
+// `FooTests.cs`): a fix with no recognized test is UNCOVERED, never a block.
+function regression({ title, log, files, exception, packs }) {
   const fix = subjects(title, log).some((subject) => subject.type === "fix");
   const tests = files
     // A deleted test, or one only moved, is not a new test.
@@ -80,6 +82,7 @@ function regression({ title, log, files, exception }) {
     .sort();
   if (!fix) return { status: "NOT_FIX", fix, tests, exception: null };
   if (tests.length) return { status: "TESTED", fix, tests, exception: null };
+  if (exception === null && !packs.length) return { status: "UNCOVERED", fix, tests, exception: null };
   if (exception === null)
     throw gateError(
       "The branch is a fix but adds or changes no test. Add a regression test, or set intent.regressionException " +
@@ -313,7 +316,7 @@ export function rulesGate({ root, baseOid, headOid, title, body = "", regression
   const added = dependencies({ root, mergeBase, headOid, files, reasons, packs });
   return {
     head: headOid,
-    regression: regression({ title, log, files, exception: regressionException }),
+    regression: regression({ title, log, files, exception: regressionException, packs }),
     dependencies: added,
     docs: docs({ title, log, files, packs }),
     migration: migration({ title, log, body }),
@@ -347,6 +350,15 @@ function section(rules) {
       );
     for (const file of deps.lockfile) lines.push(`Aviso: ${code(file)} cambió sus dependencias sin su lockfile.`);
     if (deps.uncovered.length) lines.push(`No cubierto: ${deps.uncovered.map(code).join(", ")}.`);
+  }
+  const uncovered = [
+    ...(rules.regression.status === "UNCOVERED" ? ["regresión"] : []),
+    ...(deps.status === "UNCOVERED" ? ["dependencias"] : []),
+    ...(rules.rollback?.status === "UNCOVERED" ? ["migración y rollback"] : []),
+  ];
+  if (uncovered.length) {
+    if (lines.length > 1) lines.push("");
+    lines.push("## Reglas no cubiertas", "", `No cubierto (ningún paquete reconoce este proyecto): ${uncovered.join(", ")}.`);
   }
   if (lines.length === 1) return null;
   lines.push(END);
