@@ -102,7 +102,7 @@ test("an older block is outdated and apply replaces only the text between its ma
   const tareas = report.json.blocks.find((block) => block.name === "panel:tareas");
   assert.deepEqual(
     { status: tareas.status, local: tareas.local, template: tareas.template },
-    { status: "outdated", local: "1.0", template: "1.3" },
+    { status: "outdated", local: "1.0", template: "1.4" },
   );
   assert.ok(report.json.offer.includes("panel:tareas"));
 
