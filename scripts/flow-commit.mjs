@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 
 import { addedSecrets, isBinary } from "./lib/secret-scan.mjs";
 import { branchTotal } from "./lib/diff-size.mjs";
+import { incompleteFichas, ROADMAP_PATH } from "./lib/task-ficha-gate.mjs";
 import {
   compareFindings,
   loadLimits,
@@ -43,6 +44,8 @@ const MAX_IGNORE_REASON_CHARS = 500;
 const SMELL_BASE_BYTES = 64 * 1024 * 1024;
 const SMELL_HINT =
   "Remove each debugger statement and handle or rethrow the error in each empty catch, then run /flow-commit again.";
+const FICHA_HINT =
+  "Complete each listed ficha with ## Qué es, ## Decisiones, ## Cuidados, ## Plan propuesto and ## Abierto (each open item with its recommendation, or «nada»), then run /flow-commit again.";
 const ENV_WARNING = {
   code: "env-not-ignored",
   message:
@@ -1109,6 +1112,7 @@ export function prepareRepository({
   else state = currentState(context);
   ensureReady(state, { hint: UNSTAGE_HINT });
   ensureNoSecrets(state);
+  ensureReadyTasks(state);
   const smells = state.changes.length ? smellWarnings(state) : [];
   const unstagedField = unstaged ? { unstaged } : {};
   const warnings = [...envWarnings(state.root), ...smells];
@@ -1200,6 +1204,23 @@ function ensureNoSecrets(state) {
       "blocked",
       "secret-detected",
       SECRET_HINT,
+    );
+}
+
+// FS64: a Pendiente row the change adds or modifies needs a complete ficha. ensureNoSecrets already
+// checked that the prepared roadmap bytes match their digest.
+function ensureReadyTasks(state) {
+  const fact = state.contentFacts.find((item) => item.path === ROADMAP_PATH && item.kind === "file");
+  if (!fact) return;
+  const next = fs.readFileSync(path.resolve(state.root, ...ROADMAP_PATH.split("/")), "utf8");
+  const base = git(["show", `HEAD:${fact.originalPath || fact.path}`], { cwd: state.root });
+  const problems = incompleteFichas(state.root, next, base.ok ? base.stdout : "");
+  if (problems.length)
+    throw new FlowError(
+      `Pending roadmap rows with an incomplete ficha: ${problems.join(", ")}.`,
+      "blocked",
+      "task-ficha-incomplete",
+      FICHA_HINT,
     );
 }
 
