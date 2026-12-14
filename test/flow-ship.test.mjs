@@ -74,6 +74,7 @@ test("a failing stage stops: it shows the blocker, names the command that contin
 const GATES = {
   "secret-detected": "/flow-commit",
   "code-smell-blocked": "/flow-commit",
+  "task-ficha-incomplete": "/flow-commit",
   "refactor-config-invalid": "/flow-commit",
   "size-exceeded": "/flow-pr",
   "size-config-invalid": "/flow-pr",
