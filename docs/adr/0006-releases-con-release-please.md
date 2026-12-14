@@ -29,6 +29,10 @@ release) stays the person's decision.
 - `/flow-base --release-setup` reports the missing files read-only; `--release-setup --apply` creates
   them only after the person confirms, and never overwrites an existing file. A workflow under another
   name that already runs `release-please-action` counts as present.
+- release-please needs the repository setting «Allow GitHub Actions to create and approve pull requests»
+  (off by default) or a `RELEASE_PLEASE_TOKEN` secret to open its PR. `--release-setup` reads both with
+  `gh` and reports `releasePermission` (`ok`, `missing` with the command and the Settings step to enable
+  it, or `uncovered` without `gh` or network); it never changes the setting and never blocks (FS44).
 
 ## Alternatives
 
