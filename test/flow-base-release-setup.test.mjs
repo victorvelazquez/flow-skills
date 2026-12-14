@@ -261,7 +261,12 @@ test("the skill, the README and ADR 0006 say release-please needs the Actions pe
   const readme = fs.readFileSync(path.join(root, "README.md"), "utf8");
   const adr = fs.readFileSync(path.join(root, "docs", "adr", "0006-releases-con-release-please.md"), "utf8");
 
-  assert.match(skill, /`releasePermission`/);
+  // The instruction belongs to the row that runs --release-setup, the only step whose output carries it.
+  const releaseRow = skill.split("\n").find((line) => line.startsWith("| The `--agents-blocks` step ended"));
+  const agentsRow = skill.split("\n").find((line) => line.includes("run the runtime with `--agents-blocks`"));
+  assert.match(releaseRow, /`releasePermission`/);
+  assert.doesNotMatch(releaseRow, /On `nextAction: "done"` add nothing\./);
+  assert.doesNotMatch(agentsRow, /releasePermission/);
   for (const doc of [skill, readme, adr]) {
     assert.match(doc, /Allow GitHub Actions to create and approve pull requests/);
     assert.match(doc, /RELEASE_PLEASE_TOKEN/);
