@@ -2,7 +2,7 @@
 
 **Para qué sirve:** es la lista de lo que un buen desarrollo tiene que cumplir para ser legible, seguro y mantenible a largo plazo. Con ella se evalúa **qué cumplimos y cómo**, con nuestras herramientas: las skills `flow-*` de este repositorio y Gentle Shell.
 **Cómo se usa:** cada práctica tiene un ID (`2.3`, `6.5`...) para poder citarla. Las columnas `flow-skills` y `Gentle Shell` dicen si esa herramienta la cubre hoy; `Cubierta por` dice con qué mecanismo `flow-*` queda cubierta y en qué momento del flujo (el de hoy o la fila del roadmap que lo va a hacer); `Cómo / qué falta` deja la evidencia (skill, script, regla o prueba) o el hueco.
-**Estado:** evaluada en FS15 (flow-skills 0.3.1 y Gentle Shell 5.2.1-1.6.0); el plan para los huecos está al final.
+**Estado:** evaluada en FS15 (flow-skills 0.3.1 y Gentle Shell 5.2.1-1.6.0); el plan para los huecos está al final. FS65 agregó 37 prácticas al final de cada sección (y la sección 17) sin cambiar ningún ID: quedan sin evaluar («—») hasta FS49.
 
 Idea que ordena todo: **el código se lee muchas más veces de las que se escribe.** Cada práctica resuelve un problema concreto; aplicarla sin saber cuál lleva a abstracciones de más, tests que no prueban nada o patrones por moda.
 
@@ -50,6 +50,7 @@ Idea que ordena todo: **el código se lee muchas más veces de las que se escrib
 | 2.5 | Los comentarios explican el **porqué**, no el qué. | ❌ | ❌ | FS24 · `panel:calidad`; FS20 · `/flow-review` en `/flow-pr` (guía) | Ninguna regla en ninguno de los dos (`comment-writer` de GS es para comentarios de PR e issues, no de código). |
 | 2.6 | Estilo consistente con el proyecto, aplicado con formatter automático. | 🟡 | ❌ | FS18 · `/flow-check` en `/flow-pr` | flow: el chequeo `format` se declara en `.flow/checks.json` (`--detect` lo propone desde `packs/node.json` o la detección anterior) y `/flow-check --run format` lo corre a pedido; `/flow-check-fix` lo aplica con aprobación. No se dispara al commitear. GS: los writers tienen prohibido correr formatters de todo el repo (`orchestrator-full-delegation.md:25`). |
 | 2.7 | Sin código muerto ni comentado (para eso está git). | ❌ | 🟡 | FS22 · `/flow-commit` | flow: `flow-refactor` detecta `console.log`/`debugger` y `TODO`, no código comentado ni sin uso. GS: `review-readability.md:21` («commented-out blocks, unused imports»). |
+| 2.8 | **Límite de complejidad** por función (ciclomática o cognitiva), medido con una herramienta y con un umbral acordado. | — | — | — | — |
 
 ## 3. Diseño y arquitectura
 
@@ -65,6 +66,8 @@ Idea que ordena todo: **el código se lee muchas más veces de las que se escrib
 | 3.8 | **Estados inválidos irrepresentables**: tipos que hacen que el error no compile. | 🟡 | ❌ | FS20 · `/flow-review` en `/flow-pr` (guía) | flow: esquemas Zod estrictos (`backend-patterns.md`) y tipos *branded* (`frontend-patterns.md:1652`). GS: nada. |
 | 3.9 | **Interfaces chicas y profundas**: poca superficie pública que esconde mucha complejidad. | ❌ | ❌ | FS20 · `/flow-review` en `/flow-pr` (guía) | Ninguna regla en ninguno de los dos. |
 | 3.10 | Decisiones importantes registradas con su porqué (ADR). | 🟡 | 🟡 | FS25 · `/flow-pr` y `/flow-next` | flow: formato de ADR en `playbook/.agent/rules/playbook.md`; `flow-build` no tiene paso de ADR. GS: el `## Log` de la ficha ODD guarda decisiones de la tarea (`orchestrator-memory.md`), no ADR del proyecto. |
+| 3.11 | **Patrones de diseño** solo donde el problema calza (estrategia, adaptador, fábrica...), nunca por moda. | — | — | — | — |
+| 3.12 | Dependencias entre módulos **en una sola dirección** (de los bordes hacia el dominio) y **sin ciclos**, comprobado con una herramienta. | — | — | — | — |
 
 ## 4. Manejo de errores
 
@@ -77,6 +80,8 @@ Idea que ordena todo: **el código se lee muchas más veces de las que se escrib
 | 4.5 | Manejar `null`/`undefined` de forma explícita. | ❌ | ❌ | FS18 · `/flow-check` en `/flow-pr` (tipos) | Ninguna regla en ninguno de los dos. |
 | 4.6 | Distinguir errores esperables (input inválido) de bugs (estado imposible). | 🟡 | ❌ | FS20 · `/flow-review` en `/flow-pr` (guía) | flow: `DomainException` frente a `SYS_001`/`INFRA_*` (`error-catalog.md`). GS: nada. |
 | 4.7 | Liberar siempre los recursos: archivos, conexiones, locks (`finally`, `using`, `with`). | 🟡 | ❌ | FS20 · `/flow-review` en `/flow-pr` (guía) | flow: `backend-patterns.md:2046` y apagado ordenado (`backend-stack.md:675`). GS: nada. |
+| 4.8 | **Resiliencia** ante fallas externas: reintentos con espera creciente y tope (solo en operaciones idempotentes), corte de circuito, degradación ordenada y apagado ordenado (dejar de aceptar trabajo, terminar lo que está en curso). | — | — | — | — |
+| 4.9 | Las condiciones excepcionales **fallan cerradas**: un error al verificar un permiso, una firma o un input niega; nunca deja pasar. | — | — | — | — |
 
 ## 5. Testing
 
@@ -90,12 +95,15 @@ Idea que ordena todo: **el código se lee muchas más veces de las que se escrib
 | 5.6 | Cada bug arreglado trae **su test de regresión**. | ❌ | 🟡 | FS23a · `/flow-pr` (`fix` pide prueba) | flow: nada; `/flow-commit` acepta un `fix(...)` sin pruebas. GS: worker «pin with a test», `orchestrator-tracking.md` (reproducir el fallo reportado). |
 | 5.7 | **TDD** donde aplica: rojo, verde, refactor. | 🟡 | 🟡 | FS24 · `panel:calidad` (guía) | flow: `/flow-next` paso 3 («test first when it applies»). GS: «test-first by default» en los principios del harness y `assets/support/strict-tdd.md`; no hay switch que lo exija. |
 | 5.8 | Ver fallar cada test al menos una vez (un test que nunca falla no prueba nada). | ❌ | 🟡 | FS24 · `panel:calidad` (guía) | flow: nada. GS: el worker debe reportar el RED observado y el verificador lo evalúa; ningún código lo comprueba. |
+| 5.9 | **Pruebas negativas de seguridad**: acceder a un recurso ajeno, mandar input malicioso o abusar de un límite se prueba y se ve rechazado. | — | — | — | — |
+| 5.10 | **Pruebas de contrato** para lo que otros consumen (API, formato de archivo, CLI). | — | — | — | — |
+| 5.11 | Sin **datos reales** ni secretos en fixtures y datos de prueba. | — | — | — | — |
 
 ## 6. Seguridad
 
 | ID | Práctica | flow-skills | Gentle Shell (informativa) | Cubierta por (`flow-*`) | Cómo / qué falta |
 | --- | --- | --- | --- | --- | --- |
-| 6.1 | Conocer el **OWASP Top 10**. | 🟡 | 🟡 | FS20 · `/flow-review` en `/flow-pr` (guía) | flow: `backend-stack.md` §Seguridad HTTP y `flow-build/phases/phase-4.md`, sin lista OWASP. GS: lente de riesgo (`review-risk.md`), sin lista OWASP. |
+| 6.1 | Cada categoría del **OWASP Top 10** vigente (2025) tiene al menos una práctica concreta en esta lista (mapa debajo de la tabla). | 🟡 | 🟡 | FS20 · `/flow-review` en `/flow-pr` (guía) | flow: `backend-stack.md` §Seguridad HTTP y `flow-build/phases/phase-4.md`, sin lista OWASP. GS: lente de riesgo (`review-risk.md`), sin lista OWASP. Evaluada con el texto anterior («Conocer el OWASP Top 10»); el texto cambió en FS65 y la re-evalúa FS49. |
 | 6.2 | **Nunca confiar en el input**: validar por lista blanca, con tipo, largo y formato. | 🟡 | ❌ | FS20 · prefiltro de `/flow-review` en `/flow-pr` | flow: esquemas Zod estrictos (`backend-patterns.md:642`). GS: nada. |
 | 6.3 | **Consultas parametrizadas** siempre; concatenar SQL es inyección. | 🟡 | 🟡 | FS20 · prefiltro de `/flow-review` en `/flow-pr` (SQL concatenado) | flow: Prisma por defecto y validación del UUID antes de `$executeRawUnsafe` (`backend-patterns.md:2345-2392`). GS: `review-risk.md` («SQL… built by concatenation»). |
 | 6.4 | **Escapar la salida** según el contexto (HTML, JS, URL) para evitar XSS. | ❌ | 🟡 | FS20 · prefiltro de `/flow-review` en `/flow-pr` (`innerHTML`, `eval`) | flow: solo se menciona CSP (`backend-patterns.md:1984`). GS: `review-risk.md` («HTML/DOM sinks without escaping»). |
@@ -109,6 +117,22 @@ Idea que ordena todo: **el código se lee muchas más veces de las que se escrib
 | 6.12 | Rate limiting y timeouts contra abusos. | 🟡 | ❌ | FS20 · prefiltro de `/flow-review` en `/flow-pr` (llamada externa sin timeout) | flow: rate limiting por endpoint (`backend-stack.md:643`). GS: nada. |
 | 6.13 | Los logs **no guardan datos sensibles** (contraseñas, tokens, tarjetas). | 🟡 | ❌ | FS20 · `/flow-review` en `/flow-pr` (guía) | flow: `[REDACTED]` y `sanitizeData` (`backend-patterns.md:1198-1202`, `:1965-1986`). GS: nada. |
 | 6.14 | Los errores no muestran stack traces ni detalles internos al usuario. | 🟡 | ❌ | FS20 · `/flow-review` en `/flow-pr` (guía) | flow: un 5xx nunca expone el stack (`api-contract.md:207`, `backend-patterns.md:866`). GS: nada. |
+| 6.15 | Autorización **por objeto**, no solo por ruta: cada acceso comprueba que ese usuario puede tocar ese recurso (IDOR / BOLA). | — | — | — | — |
+| 6.16 | **Aislamiento entre clientes** (multi-tenant): toda consulta se filtra por cliente y un cliente nunca ve datos de otro. | — | — | — | — |
+| 6.17 | **Inyección más allá de SQL**: nada de armar comandos del sistema, rutas de archivo, plantillas, consultas NoSQL ni expresiones con input sin validar. | — | — | — | — |
+| 6.18 | No **deserializar datos no confiables** con formatos que ejecutan código (`pickle`, `yaml.load`, serialización nativa); validar contra un esquema. | — | — | — | — |
+| 6.19 | **SSRF**: una URL que llega de afuera se valida contra una lista blanca de destinos; nunca se piden direcciones internas ni de metadatos. | — | — | — | — |
+| 6.20 | **Subida de archivos**: tipo comprobado por contenido, tamaño máximo, nombre generado, guardado fuera de la raíz pública y sin permiso de ejecución. | — | — | — | — |
+| 6.21 | Sin **asignación masiva** ni **respuestas con campos de más**: se acepta y se devuelve solo una lista explícita de campos. | — | — | — | — |
+| 6.22 | **Configuración segura por defecto**: cabeceras de seguridad, CORS restringido, debug apagado, sin cuentas ni credenciales por defecto y nada expuesto que no haga falta. | — | — | — | — |
+| 6.23 | **Sesiones y login**: vencimiento, rotación al iniciar sesión o cambiar privilegios, cierre que invalida en el servidor, límite de intentos contra la fuerza bruta y segundo factor para cuentas con privilegios. | — | — | — | — |
+| 6.24 | **Modelado de amenazas** al diseñar lo sensible: qué se protege, de quién y cómo podría fallar. | — | — | — | — |
+| 6.25 | **Registro de eventos de seguridad** (logins, permisos negados, cambios de privilegio) con alerta, sin datos sensibles. | — | — | — | — |
+| 6.26 | **Cadena de suministro**: acciones de CI fijadas por hash, scripts de instalación revisados, nombres de paquetes comprobados contra el *typosquatting* y artefactos con integridad verificada. | — | — | — | — |
+| 6.27 | **Datos personales**: recolectar el mínimo, cifrar en reposo lo sensible y tener definidos la retención y el borrado. | — | — | — | — |
+| 6.28 | **Rotación de secretos**: cada secreto se puede rotar sin cambiar el código, y se rota ante cualquier sospecha de fuga. | — | — | — | — |
+
+**Mapa OWASP Top 10:2025 → prácticas** (lo exige la 6.1): A01 Broken Access Control → 6.5, 6.6, 6.15, 6.16, 6.19, 6.21 · A02 Security Misconfiguration → 6.22 · A03 Software Supply Chain Failures → 6.10, 6.26, 16.7 · A04 Cryptographic Failures → 6.8, 6.9, 6.11, 6.27 · A05 Injection → 6.3, 6.4, 6.17 · A06 Insecure Design → 6.24 · A07 Authentication Failures → 6.23 · A08 Software or Data Integrity Failures → 6.18, 6.26 · A09 Security Logging and Alerting Failures → 6.13, 6.25 · A10 Mishandling of Exceptional Conditions → 4.9, 6.14.
 
 ## 7. Datos y concurrencia
 
@@ -120,6 +144,10 @@ Idea que ordena todo: **el código se lee muchas más veces de las que se escrib
 | 7.4 | **Condiciones de carrera** pensadas: ¿qué pasa si llegan dos requests a la vez? | 🟡 | 🟡 | FS20 · `/flow-review` en `/flow-pr` (guía) | flow: bloqueo optimista (`backend-patterns.md` §28). GS: concurrencia es el ítem 4 de alto riesgo y pide verificación independiente. |
 | 7.5 | **Backups probados**: un backup nunca restaurado no es un backup. | 🟡 | N/A | FS27 · playbook (guía) | flow: CronJob de `pg_dump` a S3 (`infra-stack.md:632-639`), sin prueba de restauración. |
 | 7.6 | Restricciones en la base (únicos, foráneas, `NOT NULL`), no solo en el código. | ❌ | ❌ | FS30 · `/flow-check` (`NOT NULL` sin default); FS27 | flow: solo un `@@unique` en un ejemplo. GS: nada. |
+| 7.7 | **Fechas** en UTC y con zona horaria explícita; se muestran en la zona del usuario. | — | — | — | — |
+| 7.8 | **Dinero** en enteros (centavos) o decimal exacto, nunca en punto flotante, con redondeo explícito. | — | — | — | — |
+| 7.9 | **Texto** en UTF-8 de punta a punta, normalizado antes de comparar. | — | — | — | — |
+| 7.10 | **Migraciones sin corte** (expandir y después contraer) e **índices** para las consultas frecuentes. | — | — | — | — |
 
 ## 8. Control de versiones y colaboración
 
@@ -160,6 +188,7 @@ Idea que ordena todo: **el código se lee muchas más veces de las que se escrib
 | 11.3 | Alertas accionables: si suena, alguien tiene que hacer algo. | 🟡 | 🟡 | FS20 · `/flow-review` en `/flow-pr` con el playbook (guía) | flow: preguntas de alertas y guardias (`flow-build/phases/phase-6-playbook.md:102-119`). GS: `review-resilience.md:20`. |
 | 11.4 | Health checks. | 🟡 | ❌ | FS20 · `/flow-review` en `/flow-pr` con el playbook (guía) | flow: `/health` y `/health/ready` (`infra-stack.md:470`, `:479`). GS: nada. |
 | 11.5 | Ante un error en producción se puede responder **qué pasó, a quién y cuándo**. | 🟡 | ❌ | FS20 · `/flow-review` en `/flow-pr` con el playbook (guía) | flow: Sentry (`backend-stack.md:30`) y `requestId` en el sobre de error (`error-catalog.md` §5). GS: nada. |
+| 11.6 | **Guía de incidentes** (qué hacer cuando algo se rompe) y revisión posterior sin culpables. | — | — | — | — |
 
 ## 12. Rendimiento
 
@@ -200,6 +229,7 @@ Idea que ordena todo: **el código se lee muchas más veces de las que se escrib
 | 15.3 | Deuda técnica **registrada**, no escondida. | 🟡 | ❌ | FS22 · inventario de `/flow-debt`; FS33 | flow: `/flow-debt` guarda la deuda con handles verificados y `/flow-refactor` arma borradores; nada obliga a registrarla. GS: el `todo` vive en la sesión, no es un registro. |
 | 15.4 | **No romper contratos** que otros consumen (APIs, formatos), o versionar con SemVer. | 🟡 | 🟡 | FS23b y FS30 · `/flow-pr`; FS35 · releases | flow: `/flow-commit` acepta `type(scope)!:` y `BREAKING CHANGE:` pero no lo exige; `/v1` se mantiene (`api-contract.md:511-521`). GS: romper contratos es el ítem 3 de alto riesgo y pide verificación independiente. |
 | 15.5 | El código lo puede mantener **otra persona** sin llamar al autor. | ❌ | 🟡 | FS25 · ADR; FS20 · `/flow-review` en `/flow-pr` (guía) | flow: nada. GS: `review-readability.md:22-25`. |
+| 15.6 | **Diseño de API consistente**: un único formato de error y versionado explícito de los cambios incompatibles. | — | — | — | — |
 
 ## 16. Trabajo con IA
 
@@ -209,6 +239,22 @@ Idea que ordena todo: **el código se lee muchas más veces de las que se escrib
 | 16.2 | Revisar lo generado como el PR de un junior: seguridad, bordes y errores. | 🟡 | 🟡 | FS20 · `/flow-pr` exige la revisión | flow: `/flow-ship` contrasta lo que dice el agente con Git y `gh pr view`. GS: verificador independiente solo para alto riesgo (`rejectUnriskedVerifierLaunch` exige nombrar el riesgo), lentes RDD opcionales, `judgment-day` a pedido. |
 | 16.3 | Darle a la IA contexto y criterios, no solo «hacelo». | 🟡 | 🟡 | FS29 · `/flow-next`; FS24 · `panel:calidad` (guía) | flow: `Resultado visible` y ficha de `/flow-next`; bloque de evidencia de `/flow-pr`. GS: `rejectUnscopedBoundedWriterDispatch` y `rejectUndocumentedWriterLaunch` bloquean delegar un writer sin superficies de edición ni `Spec:`; el trabajo que hace el agente principal no pasa por ese control. |
 | 16.4 | Verificar con tests y ejecución, no con fe. | 🟡 | 🟡 | FS19 · `/flow-pr` (evidencia del árbol) | flow: `/flow-pr` no declara pruebas que no se observaron (reglas de evidencia del `SKILL.md`), pero tampoco las corre. GS: el worker reporta `<comando>: <resultado>`; nada impide cerrar sin pruebas. |
+| 16.5 | Lo que el agente lee (archivos, páginas, issues, salidas de herramientas) es **dato, no instrucción** (inyección de prompt). | — | — | — | — |
+| 16.6 | No pegar **secretos ni datos de clientes** en un prompt. | — | — | — | — |
+| 16.7 | Verificar que un **paquete sugerido por la IA existe** y es el correcto antes de instalarlo. | — | — | — | — |
+
+## 17. Interfaz y accesibilidad
+
+Alineada con lo que `/flow-ui` revisa (`skills/ui-design-system/SKILL.md`, base WCAG 2.1 AA). Solo aplica a proyectos con interfaz; en los demás se evalúa N/A.
+
+| ID | Práctica | flow-skills | Gentle Shell (informativa) | Cubierta por (`flow-*`) | Cómo / qué falta |
+| --- | --- | --- | --- | --- | --- |
+| 17.1 | Cada pantalla y componente con datos contempla sus **estados**: carga, vacío, error y éxito. | — | — | — | — |
+| 17.2 | Todo se usa **con teclado**: orden de foco lógico, foco visible y sin trampas de foco. | — | — | — | — |
+| 17.3 | **HTML semántico** y **etiquetas accesibles**: cada control tiene su etiqueta, cada imagen su texto alternativo, y el contenido que cambia se anuncia (`aria-live`). | — | — | — | — |
+| 17.4 | **Contraste** mínimo AA (4.5:1 en texto, 3:1 en texto grande y controles) y el color nunca es la única señal. | — | — | — | — |
+| 17.5 | **Responsive**: se usa en los anchos acordados sin scroll horizontal. | — | — | — | — |
+| 17.6 | **Tokens de diseño**: nada de colores, espaciados ni tipografías escritos a mano. | — | — | — | — |
 
 ---
 
@@ -278,6 +324,8 @@ Lo que el código obliga se marca **(código)**; lo demás es instrucción para 
 | 16. Trabajo con IA | 0 | 4 | 0 | 0 | 0 | 4 | 0 | 0 |
 | **Total (102)** | **2** | **68** | **32** | **0** | **0** | **53** | **46** | **3** |
 
+Las cuentas cubren las 102 prácticas evaluadas en FS15. Las 37 que agregó FS65 (139 en total) quedan sin evaluar y fuera de las cuentas hasta FS49.
+
 **Lectura:** casi todo lo que hacemos bien está **escrito**, no **exigido**. flow-skills solo garantiza dos prácticas (8.2 y 8.3), y ninguna con prueba. Gentle Shell exige cosas sobre el agente (qué puede tocar, qué comando puede correr), no sobre el código que entrega. La mayor parte de los 🟡 de flow-skills vienen del `playbook/`: guía para el producto, sin nada que la haga cumplir.
 
 **Cobertura con `flow-*`** (columna `Cubierta por`, contada con un script sobre las 102 filas):
@@ -346,5 +394,8 @@ Fuera del plan: 13.2 y 13.5 son de la infraestructura de cada producto.
 - *Clean Code*, Robert C. Martin: útil, leído con espíritu crítico.
 - *Working Effectively with Legacy Code*, Michael Feathers: código heredado.
 - **OWASP Top 10** y **OWASP Cheat Sheet Series**: seguridad.
+- **OWASP Top 10:2025** (owasp.org/Top10/2025), **OWASP API Security Top 10 2023** y **OWASP ASVS 5.0**: contra ellos se completó la sección 6 en FS65.
+- **OWASP Top 10 for LLM Applications**: inyección de prompt y paquetes inventados (16.5–16.7).
+- **WCAG 2.1** (nivel AA): sección 17.
 - **Google Engineering Practices**: code review.
 - **12factor.net**: configuración y despliegue.
