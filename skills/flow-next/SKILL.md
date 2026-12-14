@@ -47,13 +47,13 @@ Take the first `Pendiente` row (in table order) whose dependencies that are rows
 
 ## Readiness conditions
 
-Read the row and its ficha completely. The conditions have two classes.
+Read the row and its ficha completely. The ficha keeps the context the person gave when the task was created (the `tareas` block): `## Qué es` explains the task in simple words, `## Decisiones` lists the decisions already taken, and `## Cuidados` lists the security, validation or data cautions. Use them: a decision in `## Decisiones` is answered, so never ask it again; `## Qué es` feeds the Task and Result of the brief or summary, and every caution of `## Cuidados` goes to its Cautions with its mitigation. A ficha without these sections falls back to the row. A recorded decision only settles blocking condition 3; it never clears conditions 1, 2, 4, 5, 6 or `--confirm`. The conditions have two classes.
 
 Blocking conditions (stop and ask):
 
 1. The row lacks `Entrega` or, when the table has the column, `Resultado visible`.
 2. `Ficha` cites a ficha that does not exist.
-3. There is an open product or design decision: you cannot say what to change and where, or the row leaves a choice the person has not made that changes what they see or what others consume (an implementation detail is not one; a security, permission or data-handling policy is). Never pick one yourself: ask.
+3. There is an open product or design decision: you cannot say what to change and where, or the row leaves a choice the person has not made that changes what they see or what others consume (an implementation detail is not one; a security, permission or data-handling policy is). Never pick one yourself: ask. A decision recorded in the ficha's `## Decisiones` is not open.
 4. It does not fit one reviewable pull request: about 400 authored changed lines or fewer, in one area.
 5. It conflicts with a rule of `AGENTS.md`.
 6. Running the task has an irreversible effect outside the working tree: running a migration, or rewriting or deleting stored data, against a real database; publishing; deploying; changing a remote configuration; installing on the machine; or any other effect outside the working tree that cannot be undone.
@@ -80,7 +80,7 @@ A UI task is a row whose `Notas` START with `[ui]`, or whose ficha has a line `T
 
 Every task you start carries numbered criteria in its ficha, because `/flow-pr` asks for evidence of each one (`criteriaEvidence`) and blocks with `criteria-unverified` while one lacks it.
 
-- The ficha is the one the row cites, or `odd/tasks/<ID>.md` (create it and cite it in the row when there is none). A ficha shared by split rows (`FS22.md` for `FS22a`) also counts.
+- The ficha is the one the row cites, or `odd/tasks/<ID>.md` (create it and cite it in the row when there is none; a ficha you create also gets `## Qué es`, `## Decisiones` and `## Cuidados`, written only from the row and the person's answers). A ficha shared by split rows (`FS22.md` for `FS22a`) also counts.
 - A ficha that already has a `## Criterios` section (with `C#` items, or the note that the person chose none), or a `## Specs` section with `S#` items, already has criteria: `## Specs` with `S#` count as criteria.
 - Otherwise derive `C1`, `C2`... from `Entrega`, `Resultado visible` (when the table has it) and `Notas`, without asking: each one observable, and each says whether its evidence will be a test or a manual step. Never add requirements the row does not state.
 - Save them in the ficha under `## Criterios`, one line each: `- C1 — <criterion> (evidencia: prueba | paso manual)`.
@@ -107,7 +107,7 @@ After the summary, ask one question per open decision, with the recommended opti
 
 - Start only on an explicit `start_task`; a cancellation, a missing selector, an error or an unknown answer starts nothing.
 - `adjust_task`: the person tells what to change; show the summary again. A hand-written answer to a decision counts as `adjust_task`.
-- When the task starts, save each answered decision in its ficha, one line per decision with the date, so it is never asked again.
+- When the task starts, save each answered decision in its ficha, one line per decision with the date, under `## Decisiones`, so it is never asked again.
 
 ## Execution Steps
 

@@ -255,3 +255,53 @@ test("the task stays in the principal conversation, but the harness's read-only 
     assert.doesNotMatch(t, /gentle-ai-/);
   }
 });
+
+// FS47: a task keeps its context from the moment it is created, so `/flow-next` does not ask it again.
+const TEMPLATE = () => read("templates", "agents", "panel-tareas.md");
+const CREATE = () => between(TEMPLATE(), "**Crear.**", "**Tomar.**");
+
+test("FS47 C1: the panel:tareas block (v1.4) asks every new task's ficha for Qué es, Decisiones and Cuidados, recording only what the person said", () => {
+  assert.match(TEMPLATE(), /^<!-- panel:tareas v1\.4 -->\n/);
+  const create = CREATE();
+  for (const section of ["## Qué es", "## Decisiones", "## Cuidados"]) assert.ok(create.includes(`\`${section}\``), section);
+  assert.match(create, /palabras simples/);
+  assert.match(create, /con su fecha/);
+  assert.match(create, /seguridad, validaciones, datos/);
+  assert.match(create, /nunca inventes/i);
+  assert.doesNotMatch(create, /Si necesita más detalle/);
+});
+
+test("FS47 C2: flow-next uses the ficha's context: recorded decisions are not open nor asked again, Qué es and Cuidados feed the summary, answers go under ## Decisiones", () => {
+  const s = SKILL();
+  const readiness = between(s, "## Readiness conditions", "Blocking conditions (stop and ask):");
+  assert.match(readiness, /`## Qué es`/);
+  assert.match(readiness, /`## Decisiones`/);
+  assert.match(readiness, /`## Cuidados`/);
+  assert.match(readiness, /never ask(ed)? (it |them )?again/i);
+  assert.match(BLOCKING(), /recorded in the ficha's `## Decisiones` is not open/);
+  assert.match(between(s, "## Questions", "## Execution Steps"), /under `## Decisiones`/);
+  assert.match(between(s, "## Acceptance criteria", "## Summary"), /`## Qué es`, `## Decisiones` and `## Cuidados`/);
+});
+
+test("FS47: the README says flow-next reuses the ficha's recorded context", () => {
+  const readme = between(read("README.md"), "## flow-next", "\n## ");
+  assert.match(readme, /`## Qué es`, `## Decisiones` and `## Cuidados`/);
+  assert.match(readme, /never asks a recorded decision again/);
+});
+
+test("FS47 C2: Qué es and Cuidados feed the brief, a ficha without them falls back to the row, and a created ficha records only the person's words", () => {
+  const readiness = between(SKILL(), "## Readiness conditions", "Blocking conditions (stop and ask):");
+  assert.match(readiness, /`## Qué es` feeds the Task and Result/);
+  assert.match(readiness, /every caution of `## Cuidados` goes to its Cautions with its mitigation/);
+  assert.match(readiness, /without these sections falls back to the row/);
+  assert.match(between(SKILL(), "## Acceptance criteria", "## Summary"), /written only from the row and the person's answers/);
+});
+
+test("FS47 C1: the block forbids inventing both decisions and cautions", () => {
+  assert.match(CREATE(), /nunca inventes decisiones ni cuidados/);
+});
+
+test("FS47: a recorded decision only settles condition 3, never an irreversible effect, size or --confirm", () => {
+  const readiness = between(SKILL(), "## Readiness conditions", "Blocking conditions (stop and ask):");
+  assert.match(readiness, /A recorded decision only settles blocking condition 3; it never clears conditions 1, 2, 4, 5, 6 or `--confirm`\./);
+});
