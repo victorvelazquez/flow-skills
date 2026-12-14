@@ -6,7 +6,9 @@ import { matchesAny } from "./flow-check-packs.mjs";
 
 // Size of the handwritten diff: the size gate of /flow-pr and the branch total
 // of /flow-commit. Lockfiles, generated files and tests are not handwritten, so
-// they never count; `.flow/size.json` adds patterns of the project's own.
+// they never count, and neither do the task records (fichas and the roadmap):
+// the limit keeps the code reviewable. `.flow/size.json` adds patterns of the
+// project's own.
 
 export const LIMITS = { warn: 450, block: 600 };
 export const CONFIG_FILE = ".flow/size.json";
@@ -34,7 +36,12 @@ export const DEFAULT_EXCLUDE = [
   "**/obj/**",
   // Tests.
   ...TEST_PATTERNS,
+  // Task records: only the fichas, so code placed under odd/tasks/ still counts.
+  "odd/tasks/**/*.md",
+  "docs/ROADMAP.md",
 ];
+/** How many counted files a `size-exceeded` block lists, largest first. */
+const MAX_LISTED_FILES = 20;
 const START = "<!-- flow-pr:size -->";
 const END = "<!-- /flow-pr:size -->";
 const MAX_OUTPUT = 64 * 1024 * 1024;
@@ -82,13 +89,14 @@ function numstat(stdout) {
 }
 
 function tally(rows, exclude) {
-  const total = { added: 0, deleted: 0, excluded: [], uncovered: [] };
+  const total = { added: 0, deleted: 0, excluded: [], uncovered: [], counted: [] };
   for (const row of rows) {
     if (matchesAny(exclude, row.path)) total.excluded.push(row.path);
     else if (row.binary) total.uncovered.push(row.path);
     else {
       total.added += row.added;
       total.deleted += row.deleted;
+      total.counted.push({ path: row.path, lines: row.added + row.deleted });
     }
   }
   total.excluded.sort();
@@ -108,10 +116,24 @@ export function sizeGate({ root, baseOid, headOid, sizeException = null }) {
   const counted = tally(numstat(diff.stdout), exclude);
   const over = counted.total > LIMITS.block;
   if (over && sizeException === null)
-    throw gateError(
-      `The branch has ${counted.total} handwritten lines (added + deleted, without lockfiles, generated files or tests); ` +
-        `the limit is ${LIMITS.block}. Split the work, or set intent.sizeException with the person's own motive and run /flow-pr again.`,
-      "size-exceeded",
+    throw Object.assign(
+      gateError(
+        `The branch has ${counted.total} handwritten lines (added + deleted, without lockfiles, generated files, tests or task records); ` +
+          `the limit is ${LIMITS.block}. Split the work, or set intent.sizeException with the motive the person chose and run /flow-pr again.`,
+        "size-exceeded",
+      ),
+      // The data the principal agent drafts a motive from; it never asserts what it did not observe.
+      {
+        data: {
+          total: counted.total,
+          added: counted.added,
+          deleted: counted.deleted,
+          limit: LIMITS.block,
+          files: counted.counted
+            .sort((a, b) => b.lines - a.lines || a.path.localeCompare(b.path))
+            .slice(0, MAX_LISTED_FILES),
+        },
+      },
     );
   return {
     status: over ? "EXCEPTION" : counted.total > LIMITS.warn ? "WARN" : "OK",

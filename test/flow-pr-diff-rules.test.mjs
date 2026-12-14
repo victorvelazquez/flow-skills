@@ -1077,3 +1077,32 @@ test("a UTF-16 .NET manifest is not covered, never read as empty", () => {
   commit(repo, {});
   assert.deepEqual(gate(repo).dependencies.uncovered, [API]);
 });
+
+// ─── FS66: the blocks carry the data to draft a motive ──────────────────────
+
+test("regression-test-missing carries the fix subjects that need the test", () => {
+  const repo = branchRepo({ "package.json": manifest(), "src/a.js": "a\n" });
+  commit(repo, { "src/a.js": "b\n" }, "fix(core): wrong value");
+  const error = gateError(repo);
+  assert.equal(error.code, "regression-test-missing");
+  assert.deepEqual(error.data, { fixes: ["fix(core): wrong value"] });
+});
+
+test("regression-test-missing lists at most 20 fix subjects", () => {
+  const repo = branchRepo({ "package.json": manifest(), "src/a.js": "a\n" });
+  for (let i = 0; i < 22; i += 1) commit(repo, { "src/a.js": `v${i}\n` }, `fix: change ${i}`);
+  const error = gateError(repo);
+  assert.equal(error.code, "regression-test-missing");
+  assert.equal(error.data.fixes.length, 20);
+});
+
+test("dependency-unjustified carries each new dependency still without a reason", () => {
+  const repo = branchRepo({ "package.json": manifest({ old: "^1.0.0" }) });
+  commit(repo, { "package.json": manifest({ old: "^1.0.0", leftpad: "^2.0.0" }, { vitest: "^3.0.0" }) });
+  const error = gateError(repo, { dependencyReasons: [{ name: "leftpad", reason: "Pads." }] });
+  assert.equal(error.code, "dependency-unjustified");
+  assert.deepEqual(
+    error.data.missing.map(({ name, manifest: file, section, version }) => ({ name, file, section, version })),
+    [{ name: "vitest", file: "package.json", section: "devDependencies", version: "^3.0.0" }],
+  );
+});

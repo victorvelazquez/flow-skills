@@ -85,10 +85,19 @@ function regression({ title, log, files, exception, packs }) {
   if (tests.length) return { status: "TESTED", fix, tests, exception: null };
   if (exception === null && !packs.length) return { status: "UNCOVERED", fix, tests, exception: null };
   if (exception === null)
-    throw gateError(
-      "The branch is a fix but adds or changes no test. Add a regression test, or set intent.regressionException " +
-        "with the person's own motive and run /flow-pr again.",
-      "regression-test-missing",
+    throw Object.assign(
+      gateError(
+        "The branch is a fix but adds or changes no test. Add a regression test, or set intent.regressionException " +
+          "with the motive the person chose and run /flow-pr again.",
+        "regression-test-missing",
+      ),
+      {
+        data: {
+          fixes: [title, ...log.map((entry) => entry.subject)]
+            .filter((text) => parseConventionalSubject(text)?.type === "fix")
+            .slice(0, 20),
+        },
+      },
     );
   return { status: "EXCEPTION", fix, tests, exception };
 }
@@ -289,11 +298,21 @@ function dependencies({ root, mergeBase, headOid, files, reasons, packs: detecte
   }
   const missing = [...new Set(added.filter((item) => item.reason === null).map((item) => item.name))];
   if (missing.length)
-    throw gateError(
-      `New dependencies without the person's reason: ${missing.slice(0, 20).join(", ")}` +
-        `${missing.length > 20 ? ` and ${missing.length - 20} more` : ""}. Set intent.dependencyReasons ` +
-        "with the person's own reason for each one and run /flow-pr again.",
-      "dependency-unjustified",
+    throw Object.assign(
+      gateError(
+        `New dependencies without the person's reason: ${missing.slice(0, 20).join(", ")}` +
+          `${missing.length > 20 ? ` and ${missing.length - 20} more` : ""}. Set intent.dependencyReasons ` +
+          "with the reason the person chose for each one and run /flow-pr again.",
+        "dependency-unjustified",
+      ),
+      {
+        data: {
+          missing: added
+            .filter((item) => item.reason === null)
+            .slice(0, 20)
+            .map(({ name, manifest, section, version, license }) => ({ name, manifest, section, version, license })),
+        },
+      },
     );
   return { status: "COVERED", added, lockfile: [...new Set(lockfile)].sort(), uncovered: [...new Set(uncovered)].sort() };
 }
