@@ -50,6 +50,7 @@ A blocked agent result carries the gate code. These are the gates that block, th
 | --- | --- | --- |
 | `secret-detected` | `/flow-commit` | Remove the value or stop tracking the file, then `/flow-ship` again. There is no bypass. |
 | `code-smell-blocked` | `/flow-commit` | Remove the `debugger` or fill the empty `catch`, then `/flow-ship` again. There is no bypass. |
+| `task-ficha-incomplete` | `/flow-commit` | Complete the ficha of each listed `Pendiente` row (the five sections, each open item with its recommendation), asking the person any decision it lacks, then `/flow-ship` again. |
 | `refactor-config-invalid` | `/flow-commit` | Fix `.flow/refactor.json`, then `/flow-ship` again. |
 | `ui-review-pending` | `/flow-pr` | Show the person the screens and `capturas/<unit>/`; after they review them, run `/flow-pr` and tell it they reviewed them (or that they want the `auto-nowait` pilot). |
 | `size-exceeded` | `/flow-pr` | Split the branch and run `/flow-ship` again, or run `/flow-pr` with the person's own motive for `sizeException`. |

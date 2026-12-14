@@ -83,14 +83,14 @@ function idIn(text, ids) {
 const isCompleted = (estado) => estado?.replace(/[*`_]/g, "").trim().toLowerCase() === "completada";
 
 // A relative path to a markdown file inside the repo, or null.
-function safePath(candidate) {
+export function safePath(candidate) {
   const file = candidate.trim();
   if (!/\.md$/.test(file) || file.startsWith("/") || /^[A-Za-z]:/.test(file) || file.split("/").includes("..") || /[\u0000-\u001f\u007f\\]/.test(file))
     return null;
   return file;
 }
 // A markdown link of docs/ROADMAP.md is relative to docs/; a path in a code span is relative to the repo root.
-function fromDocs(link) {
+export function fromDocs(link) {
   const target = link.replace(/#.*$/, "");
   if (target.trim().startsWith("/")) return null;
   const parts = ["docs"];

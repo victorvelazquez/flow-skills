@@ -260,8 +260,8 @@ test("the task stays in the principal conversation, but the harness's read-only 
 const TEMPLATE = () => read("templates", "agents", "panel-tareas.md");
 const CREATE = () => between(TEMPLATE(), "**Crear.**", "**Tomar.**");
 
-test("FS47 C1: the panel:tareas block (v1.4) asks every new task's ficha for Qué es, Decisiones and Cuidados, recording only what the person said", () => {
-  assert.match(TEMPLATE(), /^<!-- panel:tareas v1\.4 -->\n/);
+test("FS47 C1: the panel:tareas block asks every new task's ficha for Qué es, Decisiones and Cuidados, recording only what the person said", () => {
+  assert.match(TEMPLATE(), /^<!-- panel:tareas v1\.\d+ -->\n/);
   const create = CREATE();
   for (const section of ["## Qué es", "## Decisiones", "## Cuidados"]) assert.ok(create.includes(`\`${section}\``), section);
   assert.match(create, /palabras simples/);
@@ -304,4 +304,43 @@ test("FS47 C1: the block forbids inventing both decisions and cautions", () => {
 test("FS47: a recorded decision only settles condition 3, never an irreversible effect, size or --confirm", () => {
   const readiness = between(SKILL(), "## Readiness conditions", "Blocking conditions (stop and ask):");
   assert.match(readiness, /A recorded decision only settles blocking condition 3; it never clears conditions 1, 2, 4, 5, 6 or `--confirm`\./);
+});
+
+// FS64: a task is created «ready»: the open decisions are asked when it is created, the ficha keeps the agent's plan apart
+// from the person's decisions, and `/flow-commit` enforces it. A recorded decision is reopened only on concrete evidence.
+const TAKE = () => between(TEMPLATE(), "**Tomar.**", "**Cerrar.**");
+
+test("FS64 C1: the panel:tareas block (v1.5) asks the open decisions together with a recommendation and adds ## Plan propuesto and ## Abierto", () => {
+  assert.match(TEMPLATE(), /^<!-- panel:tareas v1\.5 -->\n/);
+  const create = CREATE();
+  assert.match(create, /decisiones abiertas[^.]*todas juntas, cada una con tu recomendación/);
+  assert.match(create, /`## Plan propuesto` \([^)]*propuesta tuya: nunca se lee como algo que la persona eligió\)/);
+  assert.match(create, /`## Abierto` \([^)]*cada punto con su recomendación y el dato que falta, o «nada»\)/);
+  assert.match(create, /`\/flow-commit` no deja commitear una fila `Pendiente` nueva o modificada/);
+});
+
+test("FS64 C5: a recorded decision is reopened only on concrete evidence, with one yes/no question, never changed by the agent", () => {
+  assert.match(TAKE(), /evidencia concreta de que ya no corresponde/);
+  assert.match(TAKE(), /una sola pregunta de sí o no/);
+  assert.match(TAKE(), /sin borrar la anterior/);
+  const readiness = between(SKILL(), "## Readiness conditions", "Blocking conditions (stop and ask):");
+  assert.match(readiness, /reopened only on concrete evidence that it no longer applies/);
+  assert.match(readiness, /one yes\/no question with the evidence and your recommendation/);
+  assert.match(readiness, /Never change it yourself nor reopen it by opinion/);
+  assert.match(readiness, /without deleting the old one/);
+});
+
+test("FS64 C5: flow-next reads ## Plan propuesto as the agent's proposal and each ## Abierto item as an open decision with its recommendation", () => {
+  const readiness = between(SKILL(), "## Readiness conditions", "Blocking conditions (stop and ask):");
+  assert.match(readiness, /`## Plan propuesto` is the agent's proposal[^.]*never a decision of the person/);
+  assert.match(readiness, /Each item of `## Abierto` is an open decision with its recommendation already written: it is blocking condition 3/);
+  assert.match(between(SKILL(), "## Acceptance criteria", "## Summary"), /plus `## Plan propuesto`[^.]* and `## Abierto`/);
+  assert.match(between(read("README.md"), "## flow-next", "\n## "), /`## Plan propuesto` and `## Abierto`/);
+});
+
+test("FS64 C6: flow-commit, flow-ship and the README document the task-ficha-incomplete gate", () => {
+  assert.match(read("skills", "flow-commit", "SKILL.md"), /for `task-ficha-incomplete` the `docs\/ROADMAP\.md:<line> <ID> \(<problem>\)` entries/);
+  assert.match(read("skills", "flow-ship", "SKILL.md"), /\| `task-ficha-incomplete` \| `\/flow-commit` \|/);
+  assert.match(read("README.md"), /`task-ficha-incomplete`/);
+  assert.ok(pkg().files.includes("scripts/lib/task-ficha-gate.mjs"));
 });
