@@ -17,7 +17,8 @@
  *   --delete --branch <name> --force              Force delete local branch → JSON
  *   --agents-blocks                               Compare AGENTS.md blocks with templates/agents/ → JSON (read-only)
  *   --agents-blocks --apply --block <a,b>         Insert missing / update outdated AGENTS.md blocks → JSON
- *   --release-setup                               Report which release-please files of templates/release/ are missing → JSON (read-only)
+ *   --release-setup                               Report which release-please files of templates/release/ are missing and whether
+ *                                                 GitHub lets release-please open its PR → JSON (read-only)
  *   --release-setup --apply                       Create the missing release-please files, never overwriting one → JSON
  */
 
@@ -38,7 +39,7 @@ import {
   PROTECTED_BRANCHES as PROTECTED_BRANCH_NAMES,
 } from "./lib/helpers.mjs";
 import { playbookSignals } from "./lib/playbook-signals.mjs";
-import { detectRelease, installRelease } from "./lib/release-setup.mjs";
+import { detectRelease, installRelease, releasePermission } from "./lib/release-setup.mjs";
 import { countPendingScreens, readUiConfig } from "./lib/ui-rules.mjs";
 
 const TEMPLATES_DIR = path.join(
@@ -959,6 +960,30 @@ function agentsBlocks(flags) {
   });
 }
 
+// FLOW_BASE_GH_SCRIPT runs a Node script instead of `gh`, so the tests never reach GitHub.
+function runGhReadOnly(args) {
+  const fake = process.env.FLOW_BASE_GH_SCRIPT;
+  try {
+    const stdout = execFileSync(fake ? process.execPath : "gh", fake ? [fake, ...args] : args, {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 15000,
+    });
+    return { ok: true, stdout, stderr: "" };
+  } catch (error) {
+    return { ok: false, stdout: "", stderr: String(error.stderr || error.message) };
+  }
+}
+
+// Advisory: a broken answer from GitHub leaves the permission uncovered, never fails the step.
+function releasePermissionReport() {
+  try {
+    return releasePermission(runGhReadOnly);
+  } catch (error) {
+    return { status: "uncovered", reason: error.message };
+  }
+}
+
 function releaseSetup(flags) {
   const mode = flags["apply"] ? "release-setup-apply" : "release-setup";
   const toplevel = runGitSafe(["rev-parse", "--show-toplevel"]);
@@ -973,6 +998,7 @@ function releaseSetup(flags) {
       dryRun: true,
       root,
       ...report,
+      releasePermission: releasePermissionReport(),
       nextAction: report.offer.length > 0 ? "ask-release-setup" : "done",
     });
     return;
@@ -986,6 +1012,7 @@ function releaseSetup(flags) {
     root,
     created,
     ...detectRelease(root),
+    releasePermission: releasePermissionReport(),
     nextAction: "done",
   });
 }
@@ -1006,7 +1033,7 @@ function printHelp() {
       "  node flow-base.mjs --delete --branch <name> [--force]",
       "  node flow-base.mjs --agents-blocks",
       "  node flow-base.mjs --agents-blocks --apply --block <name[,name]>",
-      "  node flow-base.mjs --release-setup [--apply]   (release-please files from templates/release/; --apply never overwrites)",
+      "  node flow-base.mjs --release-setup [--apply]   (release-please files from templates/release/ and the Actions permission they need; --apply never overwrites)",
     ].join("\n") + "\n",
   );
 }
