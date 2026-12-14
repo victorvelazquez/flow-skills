@@ -404,3 +404,79 @@ test("/flow-commit --prepare has no branch total without a remote base", () => {
   assert.equal(Object.hasOwn(out.json, "branchTotal"), false);
   assert.equal(branchTotal(dir), null);
 });
+
+// ─── FS66: task records leave the limit; the block carries the data to draft a motive ──
+
+test("task records (odd/tasks and docs/ROADMAP.md) are not counted, other docs still are", () => {
+  const repo = branchRepo();
+  commit(repo, {
+    "src/a.js": lines(10),
+    "odd/tasks/FS1.md": lines(700),
+    "docs/ROADMAP.md": lines(50),
+    "docs/guide.md": lines(5),
+  });
+  const size = gate(repo);
+  assert.equal(size.status, "OK");
+  assert.equal(size.total, 15);
+  assert.deepEqual(size.excluded, ["docs/ROADMAP.md", "odd/tasks/FS1.md"]);
+});
+
+test("only the fichas of odd/tasks leave the count: code placed there still counts", () => {
+  const repo = branchRepo();
+  commit(repo, { "odd/tasks/FS1.md": lines(700), "odd/tasks/FS2/notes.md": lines(10), "odd/tasks/hide.mjs": lines(601) });
+  const error = gateError(repo);
+  assert.equal(error.code, "size-exceeded");
+  assert.deepEqual(error.data.files, [{ path: "odd/tasks/hide.mjs", lines: 601 }]);
+});
+
+test("/flow-commit --prepare leaves task records out of the branch total", () => {
+  const seed = temp("fpsz-seed-");
+  git(seed, "init", "-q", "-b", "main");
+  write(seed, "src/keep.js", lines(4));
+  git(seed, "add", ".");
+  git(seed, "commit", "-q", "-m", "init");
+  const bare = temp("fpsz-origin-");
+  git(bare, "init", "-q", "--bare", "-b", "main");
+  git(seed, "push", "-q", bare, "main");
+  const parent = temp("fpsz-clone-");
+  git(parent, "clone", "-q", bare, "work");
+  const dir = path.join(parent, "work");
+  git(dir, "switch", "-q", "-c", "feat/demo");
+  write(dir, "src/a.js", lines(10));
+  write(dir, "odd/tasks/FS1.md", lines(300));
+  write(dir, "docs/ROADMAP.md", lines(20));
+  const out = prepareCommit(dir);
+  assert.equal(out.code, 0, JSON.stringify(out.json));
+  assert.equal(out.json.branchTotal.total, 10);
+  assert.equal(out.json.branchTotal.excluded, 2);
+});
+
+test("size-exceeded carries the counted lines, the limit and the counted files, largest first", () => {
+  const repo = branchRepo();
+  commit(repo, { "src/a.js": lines(400), "src/b.js": lines(201), "odd/tasks/FS1.md": lines(50) });
+  const error = gateError(repo);
+  assert.equal(error.code, "size-exceeded");
+  assert.match(error.message, /task records/);
+  assert.deepEqual(error.data, {
+    total: 601,
+    added: 601,
+    deleted: 0,
+    limit: 600,
+    files: [
+      { path: "src/a.js", lines: 400 },
+      { path: "src/b.js", lines: 201 },
+    ],
+  });
+});
+
+test("finalize relays the size data in blocker.data and its recovery asks to propose a motive the person chooses", () => {
+  const repo = cliRepo({ "src/a.txt": lines(601) });
+  const out = finalize(repo);
+  assert.equal(out.code, 2, JSON.stringify(out.json));
+  assert.equal(out.json.blocker.code, "size-exceeded");
+  assert.equal(out.json.blocker.data.total, 601);
+  assert.equal(out.json.blocker.data.limit, 600);
+  assert.deepEqual(out.json.blocker.data.files, [{ path: "src/a.txt", lines: 601 }]);
+  assert.match(out.json.recovery.message, /propose a motive from blocker\.data/);
+  assert.match(out.json.recovery.message, /accept, edit or cancel/);
+});

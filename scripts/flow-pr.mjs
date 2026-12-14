@@ -835,7 +835,7 @@ try {
     "size-exceeded": {
       code: "split-or-except",
       message:
-        "Split the branch into smaller pull requests, or ask the person for their motive and set it in intent.sizeException; nothing was pushed or published.",
+        "Split the branch into smaller pull requests, or propose a motive from blocker.data that the person can accept, edit or cancel and set the chosen one in intent.sizeException; nothing was pushed or published.",
     },
     "size-config-invalid": {
       code: "fix-size-config",
@@ -854,12 +854,12 @@ try {
     "regression-test-missing": {
       code: "add-regression-test",
       message:
-        "Add a regression test for the fix and commit it, or ask the person for their motive and set it in intent.regressionException; nothing was pushed or published.",
+        "Add a regression test for the fix and commit it, or propose a motive from blocker.data that the person can accept, edit or cancel and set the chosen one in intent.regressionException; nothing was pushed or published.",
     },
     "dependency-unjustified": {
       code: "justify-dependencies",
       message:
-        "Ask the person why each new dependency is needed and set intent.dependencyReasons; nothing was pushed or published.",
+        "Propose a reason for each dependency in blocker.data that the person can accept, edit or cancel and set the chosen ones in intent.dependencyReasons; nothing was pushed or published.",
     },
     "migration-rollback-missing": {
       code: "explain-migration-rollback",
@@ -896,7 +896,11 @@ try {
           snapshot: { expected: null, observed: null, facts: null },
           effects: blankEffects(),
           pr: null,
-          blocker: { code: failedChecks.code, message: failedChecks.message },
+          blocker: {
+            code: failedChecks.code,
+            message: failedChecks.message,
+            ...(failedChecks.data ? { data: failedChecks.data } : {}),
+          },
           error: null,
           recovery: {
             ...gateRecovery[failedChecks.code],
