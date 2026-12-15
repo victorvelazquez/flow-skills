@@ -12,7 +12,7 @@ metadata:
 
 ## Activation Contract
 
-Use on explicit `/flow-next` invocation, or when the person types `siguiente` in a repo whose `AGENTS.md` carries the Orquestación `registro` block (`siguiente` is the same command). Pi only, in the principal conversation, which takes the task, implements it and keeps the gate, the roadmap, the person's decisions and the report. No runtime script: this skill is the only authority. Implementation is not handed to another agent by default, but ordinary harness delegation is never suppressed: read-only independent verification when the work is high risk or the repository requires it (for example a critical zone), read-only exploration when discovery exceeds the evidence budget, and a bounded implementation writer only when the harness's own triggers call for it. Those agents never commit, push, create or switch branches, open or merge a pull request, or answer the person's decisions. It starts ONE task of the repo's own roadmap; it never delivers it.
+Use on explicit `/flow-next` invocation, or when the person types `siguiente` in a repo whose `AGENTS.md` carries the Orquestación `registro` block (`siguiente` is the same command). Pi only, in the principal conversation, which takes the task, implements it and keeps the gate, the roadmap, the person's decisions and the report. The mechanical part runs in `../../scripts/flow-next.mjs`, resolved relative to this `SKILL.md` (see Runtime); the agent keeps the judgment. Implementation is not handed to another agent by default, but ordinary harness delegation is never suppressed: read-only independent verification when the work is high risk or the repository requires it (for example a critical zone), read-only exploration when discovery exceeds the evidence budget, and a bounded implementation writer only when the harness's own triggers call for it. Those agents never commit, push, create or switch branches, open or merge a pull request, or answer the person's decisions. It starts ONE task of the repo's own roadmap; it never delivers it.
 
 Arguments: `/flow-next` (take the next task), `/flow-next <ID>` (take that row), `/flow-next ?` (only report which row is next and why), `--confirm` (always show the summary first, even when no blocking condition holds).
 
@@ -111,11 +111,33 @@ After the summary, ask one question per open decision, with the recommended opti
 
 ## Execution Steps
 
-1. Run the gate and the selection. For `?`, report and stop.
-2. Check the readiness conditions, reading only what you need (the row, its ficha, `AGENTS.md`).
-3. If no blocking condition holds and the row is not migrated: show the start brief (see Summary) and continue without waiting for an answer. Set its `Estado` to `En curso`, then implement it under the repo's normal workflow (test first when it applies, proportionate checks, the `Risk:` line). Update the row, the roadmap header (`Dónde está`, `Qué sigue`, `Qué lo bloquea`) and its ficha in the SAME diff, as the `tareas` block says, so the row ends `Completada` (unless reinforced verification fails closed). If a blocking condition appears while implementing (an open decision, an irreversible effect, the size grows past the limit), stop, show the summary and ask as in step 4; continue only on an explicit `start_task`. Never decide it for the person.
+1. Run the script with the arguments (see Runtime): it runs the gate and the selection. For `?`, report and stop.
+2. Check the readiness conditions the script leaves to judgment (3 to 6), reading only what you need (the row, its ficha, `AGENTS.md`).
+3. If no blocking condition holds and the row is not migrated: show the start brief (see Summary) and continue without waiting for an answer. Set its `Estado` to `En curso` with `--start <ID>` before writing anything else (the ficha, its criteria or its decisions), because `--start` checks the gate again and a dirty tree fails it; then implement it under the repo's normal workflow (test first when it applies, proportionate checks, the `Risk:` line). Update the row, the roadmap header (`Dónde está`, `Qué sigue`, `Qué lo bloquea`) and its ficha in the SAME diff, as the `tareas` block says, so the row ends `Completada` (unless reinforced verification fails closed). If a blocking condition appears while implementing (an open decision, an irreversible effect, the size grows past the limit), stop, show the summary and ask as in step 4; continue only on an explicit `start_task`. Never decide it for the person.
 4. Otherwise show the summary and ask (see Summary and Questions). On an explicit `start_task`, start it as in step 3 with the answered decisions.
 5. When the work is done and verified, say for each criterion its evidence (the test that covers it, or the manual step and its result), which is what `/flow-pr` takes as `criteriaEvidence`, and, under reinforced verification, the independent verdict. Follow the `estado` block if the repo has it (`ready-to-commit`; `blocked` with what is missing when reinforced verification fails closed) and end with ONE last line, `Siguiente: ...`, normally `Corré /flow-commit`.
+
+## Runtime
+
+`node ../../scripts/flow-next.mjs [<ID> | ?] [--confirm]` writes nothing and answers in JSON: the gate (`gate.ok`, `gate.missing` among `fetch`, `base-branch`, `clean-tree`, `no-stash`, `up-to-date`), the row (`row.id`, `row.entrega`, `row.dependencies.table` and `.informative`), its ficha (`ficha.path`, `ficha.exists`, `ficha.hasCriteria`, `ficha.open`) and an `outcome`. `node ../../scripts/flow-next.mjs --start <ID>` is its only write: it checks the gate and the row again and moves that row to `En curso`.
+
+| `outcome` | Meaning |
+| --- | --- |
+| `gate-failed` | The gate fails: write nothing and say what `gate.missing` lacks. |
+| `no-roadmap` | No `docs/ROADMAP.md` or no table. |
+| `in-progress` | `inProgress` lists the rows `En curso`: ask whether to continue one. |
+| `none` | `waiting` (with `openDependencies`) and `blocked` say why no row is takeable. |
+| `not-takeable` | The forced `<ID>`: `reason` says why. |
+| `verify-migrated` | Take the verification path. |
+| `too-many-screens` | `pendingScreens.count` screens wait for review. |
+| `ask` | `blocking` lists conditions 1, 2, 3 (`open-decisions`: the items of `ficha.open`) and 7 that hold: show the summary and ask. |
+| `candidate` | No checkable condition holds: judge conditions 3 to 6 and the risk yourself. |
+| `started` | `--start` moved the row to `En curso`. |
+| `error` | `error` says what went wrong (bad arguments, an unreadable file, `--start` together with `?`). |
+
+Exit codes: 0 for a row to take, a report of `?` or `started`; 1 when nothing starts (`gate-failed`, `no-roadmap`, `in-progress`, `none`, `not-takeable`, `verify-migrated`, `too-many-screens`); 2 for `error`.
+
+The script never judges an open decision outside `## Abierto`, the size, `AGENTS.md`, an irreversible effect or the risk, and never derives criteria: with `ficha.hasCriteria` false, derive them as Acceptance criteria says.
 
 ## Verification path (migrated rows)
 
