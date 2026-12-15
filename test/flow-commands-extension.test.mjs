@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -44,9 +44,9 @@ function fakePi({ outputs = {}, confirm = true } = {}) {
   return { commands, runs, messages, userMessages, notices, confirms, run };
 }
 
-test("registers /flow-check, /flow-debt and /flow-review as extension commands", () => {
+test("registers /flow-base, /flow-check, /flow-debt and /flow-review as extension commands", () => {
   const { commands } = fakePi();
-  assert.deepEqual([...commands.keys()].sort(), ["flow-check", "flow-debt", "flow-review"]);
+  assert.deepEqual([...commands.keys()].sort(), ["flow-base", "flow-check", "flow-debt", "flow-review"]);
   for (const options of commands.values()) assert.match(options.description, /\S/);
 });
 
@@ -235,4 +235,294 @@ test("/flow-review hands nothing to the model when --prepare fails or prints no 
   assert.equal(messages.length, 2);
   assert.match(messages[0].content, /exit 1/);
   assert.deepEqual(userMessages, []);
+});
+
+// FS52c: /flow-base runs scripts/flow-base.mjs directly, with Pi dialogs for
+// what the person chooses or approves; every deletion keeps its confirmation.
+function fakeBase({ outputs = {}, confirms = [], selects = [], hasUI = true } = {}) {
+  const commands = new Map();
+  const runs = [];
+  const messages = [];
+  const notices = [];
+  const asked = [];
+  registerFlowCommands({
+    registerCommand: (name, options) => commands.set(name, options),
+    exec: async (command, args) => {
+      runs.push(args.slice(1));
+      const out = outputs[args.slice(1).join(" ")] ?? { success: true, nextAction: "done" };
+      return { stdout: JSON.stringify(out), stderr: "", code: out.success === false ? 1 : 0, killed: false };
+    },
+    sendMessage: (message, options) => messages.push({ message, options }),
+    sendUserMessage: () => assert.fail("/flow-base never starts a model turn"),
+  });
+  const ctx = {
+    cwd: "/repo",
+    hasUI,
+    ui: {
+      confirm: async (title, body) => {
+        asked.push({ kind: "confirm", title, body });
+        return confirms.shift() ?? false;
+      },
+      select: async (title, options) => {
+        asked.push({ kind: "select", title, options });
+        const pick = selects.shift();
+        return typeof pick === "function" ? pick(options) : pick;
+      },
+      notify: (text, level) => notices.push({ text, level }),
+    },
+  };
+  const run = (raw) => commands.get("flow-base").handler(raw, ctx);
+  return { runs, messages, notices, asked, run };
+}
+
+const listing = {
+  success: true,
+  mode: "auto-list",
+  nextAction: "select-branch",
+  branches: [
+    { index: 1, name: "main", type: "local+remote", isCurrent: true, protected: true },
+    { index: 2, name: "feat/a", type: "local only", isCurrent: false, protected: false },
+    { index: 3, name: "feat/b", type: "local+remote", isCurrent: false, protected: false },
+    { index: 4, name: "feat/remote", type: "remote only", isCurrent: false, protected: false },
+  ],
+};
+const pickNamed = (name) => (options) => options.find((option) => option.includes(` ${name} `));
+const pickDelete = (options) => options.find((option) => /delete/i.test(option));
+
+test("/flow-base without arguments runs --default without a model turn, then the cycle-start checks", async () => {
+  const pi = fakeBase();
+
+  await pi.run("");
+
+  assert.deepEqual(pi.runs, [["--default"], ["--agents-blocks"], ["--release-setup"]]);
+  assert.equal(pi.messages.length, 3);
+  assert.equal(pi.messages[0].message.display, true);
+  assert.equal(pi.messages[0].options?.triggerTurn, undefined);
+  assert.deepEqual(pi.asked, []);
+});
+
+test("/flow-base passes one branch token and --stash through; a named branch skips the cycle-start checks", async () => {
+  const pi = fakeBase();
+
+  await pi.run("develop");
+  await pi.run("--stash feat/a");
+  await pi.run("feat/a --stash");
+  await pi.run("--stash");
+
+  assert.deepEqual(pi.runs, [["develop"], ["--stash", "feat/a"], ["--stash", "feat/a"], ["--stash"], ["--agents-blocks"], ["--release-setup"]]);
+});
+
+for (const raw of ["a b", "--delete --branch feat/a", "--force", "-x", "feat;rm", "list --stash", "--exact-branch main", "--agents-blocks --apply --block x"]) {
+  test(`/flow-base refuses "${raw}" and runs nothing`, async () => {
+    const pi = fakeBase();
+
+    await pi.run(raw);
+
+    assert.deepEqual(pi.runs, []);
+    assert.equal(pi.notices.length, 1);
+    assert.equal(pi.notices[0].level, "error");
+    assert.match(pi.notices[0].text, /\[<branch> \| list\] \[--stash\]/);
+  });
+}
+
+test("/flow-base list asks which branch and switches to the chosen one with --exact-branch", async () => {
+  const pi = fakeBase({ outputs: { "--auto-list": listing }, selects: [pickNamed("feat/b")] });
+
+  await pi.run("list");
+
+  assert.deepEqual(pi.runs, [["--auto-list"], ["--exact-branch", "feat/b"]]);
+  assert.equal(pi.asked[0].kind, "select");
+});
+
+test("/flow-base list switches nothing when the person cancels the choice", async () => {
+  const pi = fakeBase({ outputs: { "--auto-list": listing }, selects: [undefined] });
+
+  await pi.run("list");
+
+  assert.deepEqual(pi.runs, [["--auto-list"]]);
+});
+
+test("an ambiguous branch asks among the matches and keeps --stash on the exact switch", async () => {
+  const pi = fakeBase({ outputs: { "--stash feat": { ...listing, mode: "direct", success: false } }, selects: [pickNamed("feat/a")] });
+
+  await pi.run("--stash feat");
+
+  assert.deepEqual(pi.runs, [["--stash", "feat"], ["--stash", "--exact-branch", "feat/a"]]);
+});
+
+test("--default without a base candidate lists the branches and the choice is a plain switch", async () => {
+  const pi = fakeBase({ outputs: { "--default": listing }, selects: [pickNamed("feat/a")] });
+
+  await pi.run("");
+
+  assert.deepEqual(pi.runs, [["--default"], ["--exact-branch", "feat/a"]]);
+});
+
+test("deleting offers only local branches that are not protected nor current", async () => {
+  const pi = fakeBase({ outputs: { "--auto-list": listing }, selects: [pickDelete, undefined] });
+
+  await pi.run("list");
+
+  const offered = pi.asked[1].options;
+  assert.ok(offered.some((option) => option.includes(" feat/a ")));
+  assert.ok(offered.some((option) => option.includes(" feat/b ")));
+  assert.ok(!offered.some((option) => /\bmain\b|feat\/remote/.test(option)));
+  assert.deepEqual(pi.runs, [["--auto-list"]]);
+});
+
+test("a branch is deleted only after its own confirmation, one at a time", async () => {
+  const pi = fakeBase({
+    outputs: { "--auto-list": listing },
+    selects: [pickDelete, pickNamed("feat/a"), pickNamed("feat/b"), undefined],
+    confirms: [false, true],
+  });
+
+  await pi.run("list");
+
+  assert.deepEqual(pi.runs, [["--auto-list"], ["--delete", "--branch", "feat/b"]]);
+  const confirms = pi.asked.filter((ask) => ask.kind === "confirm");
+  assert.match(confirms[0].body, /feat\/a/);
+  assert.match(confirms[1].body, /feat\/b/);
+});
+
+test("an unmerged branch is force-deleted only after a second confirmation for that branch", async () => {
+  const unmerged = { success: false, mode: "delete", branch: "feat/a", nextAction: "ask-force-delete" };
+  const outputs = { "--auto-list": listing, "--delete --branch feat/a": unmerged };
+  const declined = fakeBase({ outputs, selects: [pickDelete, pickNamed("feat/a"), undefined], confirms: [true, false] });
+  const approved = fakeBase({ outputs, selects: [pickDelete, pickNamed("feat/a"), undefined], confirms: [true, true] });
+
+  await declined.run("list");
+  await approved.run("list");
+
+  assert.deepEqual(declined.runs, [["--auto-list"], ["--delete", "--branch", "feat/a"]]);
+  assert.deepEqual(approved.runs, [["--auto-list"], ["--delete", "--branch", "feat/a"], ["--delete", "--branch", "feat/a", "--force"]]);
+  assert.match(approved.asked.filter((ask) => ask.kind === "confirm")[1].body, /feat\/a.*not fully merged/s);
+});
+
+const blocksOffer = {
+  success: true,
+  mode: "agents-blocks",
+  nextAction: "ask-agents-blocks",
+  offer: ["panel:tareas", "panel:calidad"],
+  blocks: [
+    { name: "panel:tareas", status: "outdated", local: "1.4", template: "1.5" },
+    { name: "panel:calidad", status: "missing", local: null, template: "1.0" },
+  ],
+};
+
+test("the cycle start applies only the AGENTS.md blocks the person confirms, one by one", async () => {
+  const pi = fakeBase({ outputs: { "--agents-blocks": blocksOffer }, confirms: [true, false] });
+
+  await pi.run("");
+
+  assert.deepEqual(pi.runs, [["--default"], ["--agents-blocks"], ["--agents-blocks", "--apply", "--block", "panel:tareas"], ["--release-setup"]]);
+  const confirms = pi.asked.filter((ask) => ask.kind === "confirm");
+  assert.match(confirms[0].body, /panel:tareas.*outdated.*1\.4.*1\.5/s);
+  assert.ok(pi.notices.some((notice) => /AGENTS\.md.*\/flow-commit.*\/flow-pr/s.test(notice.text)));
+});
+
+test("declining every block applies nothing", async () => {
+  const pi = fakeBase({ outputs: { "--agents-blocks": blocksOffer }, confirms: [false, false] });
+
+  await pi.run("");
+
+  assert.deepEqual(pi.runs, [["--default"], ["--agents-blocks"], ["--release-setup"]]);
+});
+
+const releaseOffer = {
+  success: true,
+  mode: "release-setup",
+  nextAction: "ask-release-setup",
+  releaseType: "node",
+  offer: ["release-please-config.json", ".release-please-manifest.json"],
+  releasePermission: { status: "missing", fixCommand: "gh api -X PUT repos/o/r/actions/permissions/workflow", fixStep: "Settings > Actions" },
+};
+
+test("the release files are created only after the person confirms them", async () => {
+  const declined = fakeBase({ outputs: { "--release-setup": releaseOffer }, confirms: [false] });
+  const approved = fakeBase({ outputs: { "--release-setup": releaseOffer }, confirms: [true] });
+
+  await declined.run("");
+  await approved.run("");
+
+  assert.deepEqual(declined.runs.at(-1), ["--release-setup"]);
+  assert.deepEqual(approved.runs.at(-1), ["--release-setup", "--apply"]);
+  assert.match(approved.asked[0].body, /\(node\).*release-please-config\.json.*\.release-please-manifest\.json/s);
+  assert.ok(approved.notices.some((notice) => /\/flow-commit.*RELEASE_PLEASE_TOKEN/s.test(notice.text)));
+});
+
+test("a missing Actions permission is reported with its fix command and step", async () => {
+  const pi = fakeBase({ outputs: { "--release-setup": { ...releaseOffer, nextAction: "done", offer: [] } } });
+
+  await pi.run("");
+
+  assert.ok(pi.notices.some((notice) => notice.text.includes(releaseOffer.releasePermission.fixCommand) && notice.text.includes("Settings > Actions")));
+});
+
+test("a switch that brings playbook signals or pending screens tells the person, without running anything else", async () => {
+  const switched = {
+    success: true,
+    nextAction: "done",
+    playbookSync: { status: "SUGGEST", signals: { dependencies: ["package.json"], infrastructure: [], patterns: ["src/a.js"] } },
+    pendingScreens: { path: "docs/PANTALLAS-PENDIENTES.md", count: 3 },
+  };
+  const pi = fakeBase({ outputs: { develop: switched } });
+
+  await pi.run("develop");
+
+  assert.deepEqual(pi.runs, [["develop"]]);
+  assert.ok(pi.notices.some((notice) => /package\.json.*src\/a\.js.*\/flow-playbook-sync/s.test(notice.text)));
+  assert.ok(pi.notices.some((notice) => /3 .*docs\/PANTALLAS-PENDIENTES\.md/.test(notice.text)));
+});
+
+test("without a UI nothing that asks runs: no switch from a listing, no deletion, no block, no release file", async () => {
+  const pi = fakeBase({ hasUI: false, outputs: { "--auto-list": listing, "--agents-blocks": blocksOffer, "--release-setup": releaseOffer } });
+
+  await pi.run("list");
+  await pi.run("");
+
+  assert.deepEqual(pi.runs, [["--auto-list"], ["--default"], ["--agents-blocks"], ["--release-setup"]]);
+  assert.deepEqual(pi.asked, []);
+});
+
+test("the flow-base prompt and agent are gone and package.json no longer declares the prompt", () => {
+  const pkg = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
+  assert.ok(!pkg.pi.prompts.includes("hosts/pi/prompts/flow-base.md"));
+  assert.ok(!existsSync(path.join(root, "hosts/pi/prompts/flow-base.md")));
+  assert.ok(!existsSync(path.join(root, "hosts/pi/agents/flow-base.md")));
+});
+
+test("deleting never offers a protected branch that is not current", async () => {
+  const withDevelop = { ...listing, branches: [...listing.branches, { index: 5, name: "develop", type: "local only", isCurrent: false, protected: true }] };
+  const pi = fakeBase({ outputs: { "--auto-list": withDevelop }, selects: [pickDelete, undefined] });
+
+  await pi.run("list");
+
+  assert.ok(!pi.asked[1].options.some((option) => option.includes(" develop ")));
+});
+
+test("deleting never offers the current branch even when it is not protected", async () => {
+  const onFeature = { ...listing, branches: listing.branches.map((branch) => ({ ...branch, isCurrent: branch.name === "feat/a" })) };
+  const pi = fakeBase({ outputs: { "--auto-list": onFeature }, selects: [pickDelete, undefined] });
+
+  await pi.run("list");
+
+  assert.ok(!pi.asked[1].options.some((option) => option.includes(" feat/a ")));
+});
+
+test("a confirm answer other than true deletes nothing", async () => {
+  const pi = fakeBase({ outputs: { "--auto-list": listing }, selects: [pickDelete, pickNamed("feat/b"), undefined], confirms: ["yes"] });
+
+  await pi.run("list");
+
+  assert.deepEqual(pi.runs, [["--auto-list"]]);
+});
+
+test("playbook categories no pack covers are named as not covered", async () => {
+  const switched = { success: true, nextAction: "done", playbookSync: { status: "NO_SIGNAL", signals: {}, uncovered: ["dependencies", "infrastructure"] } };
+  const pi = fakeBase({ outputs: { develop: switched } });
+
+  await pi.run("develop");
+
+  assert.ok(pi.notices.some((notice) => /dependencies, infrastructure.*not covered/.test(notice.text)));
 });

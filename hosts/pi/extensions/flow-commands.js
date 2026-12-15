@@ -103,7 +103,141 @@ async function flowReview(pi, args, ctx) {
   if (pending > 0) pi.sendUserMessage(reviewJudgmentPrompt(args, pending), { deliverAs: "followUp" });
 }
 
+// The one form /flow-base accepts, the same the skill validated: one branch
+// token or `list`, optionally with --stash; never a script flag.
+const BRANCH_TOKEN = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;
+const DELETE_OPTION = "Delete branches…";
+const DONE_OPTION = "Done";
+
+function baseArgs(args) {
+  const stash = args.includes("--stash");
+  const rest = args.filter((arg) => arg !== "--stash");
+  if (rest.length === 0) return [stash ? "--stash" : "--default"];
+  if (rest.length !== 1 || !BRANCH_TOKEN.test(rest[0])) return null;
+  if (rest[0] === "list") return stash ? null : ["--auto-list"];
+  return stash ? ["--stash", rest[0]] : [rest[0]];
+}
+
+async function runBase(pi, ctx, args) {
+  const result = await runScript(pi, ctx, "flow-base", args);
+  showResult(pi, result);
+  try {
+    return JSON.parse(result.stdout);
+  } catch {
+    return {};
+  }
+}
+
+// Without a UI (print or JSON mode) a dialog cannot reach the person, so
+// nothing that needs their choice or approval runs.
+async function confirmed(ctx, title, body) {
+  return Boolean(ctx.hasUI) && (await ctx.ui.confirm(title, body)) === true;
+}
+
+async function selected(ctx, title, options) {
+  return ctx.hasUI ? ctx.ui.select(title, options) : undefined;
+}
+
+const branchLabel = (branch) => `${branch.index}. ${branch.name} (${branch.type})`;
+
+function adviseAfterSwitch(ctx, report) {
+  const sync = report.playbookSync;
+  if (sync?.status === "SUGGEST") {
+    const files = Object.values(sync.signals ?? {}).flat();
+    ctx.ui.notify(`The pulled changes touch ${files.join(", ")}: consider running /flow-playbook-sync.`, "info");
+  } else if (sync?.status === "ERROR") {
+    ctx.ui.notify(`/flow-playbook-sync suggestion unavailable: ${sync.error}`, "warning");
+  }
+  if (sync?.uncovered?.length) {
+    ctx.ui.notify(`Playbook ${sync.uncovered.join(", ")} not covered: no pack knows this project.`, "info");
+  }
+  if (report.pendingScreens) {
+    ctx.ui.notify(`${report.pendingScreens.count} screens are pending review in ${report.pendingScreens.path}.`, "info");
+  }
+}
+
+// Each deletion asks on its own, and forcing an unmerged branch asks again for
+// that branch only; protected, current and remote-only branches are never
+// offered, and the script refuses them anyway.
+async function deleteBranches(pi, ctx, branches) {
+  let candidates = branches.filter((branch) => !branch.protected && !branch.isCurrent && branch.type !== "remote only");
+  for (;;) {
+    const choice = await selected(ctx, "/flow-base: delete which branch?", [...candidates.map(branchLabel), DONE_OPTION]);
+    const branch = candidates.find((candidate) => branchLabel(candidate) === choice);
+    if (!branch) return;
+    candidates = candidates.filter((candidate) => candidate !== branch);
+    if (!(await confirmed(ctx, "/flow-base delete", `Delete the local branch ${branch.name}?`))) continue;
+    const report = await runBase(pi, ctx, ["--delete", "--branch", branch.name]);
+    if (report.nextAction !== "ask-force-delete") continue;
+    const force = `${branch.name} is not fully merged: force-deleting it loses its unmerged commits. Force-delete it?`;
+    if (await confirmed(ctx, "/flow-base delete --force", force)) await runBase(pi, ctx, ["--delete", "--branch", branch.name, "--force"]);
+  }
+}
+
+async function chooseBranch(pi, ctx, report, stash) {
+  const branches = report.branches ?? [];
+  const options = branches.map(branchLabel);
+  if (!stash) options.push(DELETE_OPTION);
+  const choice = await selected(ctx, "/flow-base: switch to which branch?", options);
+  if (choice === DELETE_OPTION) return deleteBranches(pi, ctx, branches);
+  const branch = branches.find((candidate) => branchLabel(candidate) === choice);
+  if (!branch) return;
+  const switched = await runBase(pi, ctx, [...(stash ? ["--stash"] : []), "--exact-branch", branch.name]);
+  if (switched.success) adviseAfterSwitch(ctx, switched);
+}
+
+async function offerAgentsBlocks(pi, ctx) {
+  const report = await runBase(pi, ctx, ["--agents-blocks"]);
+  if (report.nextAction !== "ask-agents-blocks") return;
+  const chosen = [];
+  for (const name of report.offer) {
+    const block = report.blocks.find((candidate) => candidate.name === name);
+    const body = `Apply the ${name} block to AGENTS.md (${block.status}: ${block.local ?? "none"} → ${block.template})?`;
+    if (await confirmed(ctx, "/flow-base AGENTS.md", body)) chosen.push(name);
+  }
+  if (chosen.length === 0) return;
+  const applied = await runBase(pi, ctx, ["--agents-blocks", "--apply", "--block", chosen.join(",")]);
+  if (applied.success) ctx.ui.notify("AGENTS.md changed: deliver it like any change, with /flow-commit and /flow-pr, before starting a unit.", "info");
+}
+
+async function offerReleaseSetup(pi, ctx) {
+  const report = await runBase(pi, ctx, ["--release-setup"]);
+  const permission = report.releasePermission;
+  if (permission?.status === "missing") {
+    ctx.ui.notify(`release-please cannot open its PR: the Actions permission is off. Run \`${permission.fixCommand}\` or ${permission.fixStep}`, "warning");
+  } else if (permission?.status === "uncovered") {
+    ctx.ui.notify("The Actions permission release-please needs could not be checked.", "warning");
+  }
+  if (report.nextAction !== "ask-release-setup") return;
+  const body = `Create the missing release-please files (${report.releaseType})?\n${report.offer.join("\n")}\nrelease-please will open a release PR with the version and CHANGELOG.md; merging it stays your decision.`;
+  if (!(await confirmed(ctx, "/flow-base release setup", body))) return;
+  const applied = await runBase(pi, ctx, ["--release-setup", "--apply"]);
+  if (applied.success) ctx.ui.notify("Deliver the new release files with /flow-commit and /flow-pr; the optional RELEASE_PLEASE_TOKEN secret lets CI run on the release PR.", "info");
+}
+
+async function flowBase(pi, args, ctx) {
+  const scriptArgs = baseArgs(args);
+  if (!scriptArgs) {
+    ctx.ui.notify(`/flow-base accepts only [<branch> | list] [--stash]; got "${args.join(" ")}".`, "error");
+    return;
+  }
+  const stash = scriptArgs[0] === "--stash";
+  const report = await runBase(pi, ctx, scriptArgs);
+  if (report.nextAction === "select-branch") return chooseBranch(pi, ctx, report, stash);
+  if (!report.success) return;
+  adviseAfterSwitch(ctx, report);
+  // Only a return to the base branch starts a cycle; a named branch does not.
+  if (scriptArgs[0] === "--default" || (stash && scriptArgs.length === 1)) {
+    await offerAgentsBlocks(pi, ctx);
+    await offerReleaseSetup(pi, ctx);
+  }
+}
+
 export default function registerFlowCommands(pi) {
+  pi.registerCommand("flow-base", {
+    description: "Return to the updated base branch ([<branch> | list] [--stash]); choosing, deleting and applying ask first",
+    handler: (raw, ctx) => flowBase(pi, splitArgs(raw), ctx),
+  });
   pi.registerCommand("flow-check", {
     description: "Run the declared checks on the git scope (default --auto); --init and --except ask first",
     handler: (raw, ctx) => flowCheck(pi, splitArgs(raw), ctx),
