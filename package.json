@@ -40,7 +40,6 @@
     ],
     "prompts": [
       "hosts/pi/prompts/flow-avance.md",
-      "hosts/pi/prompts/flow-base.md",
       "hosts/pi/prompts/flow-commit.md",
       "hosts/pi/prompts/flow-learn.md",
       "hosts/pi/prompts/flow-next.md",

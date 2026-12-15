@@ -24,7 +24,6 @@ Pi reads the package in place; nothing is copied. Register this folder as a pack
   "source": "<absolute path to this folder>",
   "prompts": [
     "hosts/pi/prompts/flow-avance.md",
-    "hosts/pi/prompts/flow-base.md",
     "hosts/pi/prompts/flow-commit.md",
     "hosts/pi/prompts/flow-learn.md",
     "hosts/pi/prompts/flow-next.md",
@@ -43,16 +42,16 @@ Pi reads the package in place; nothing is copied. Register this folder as a pack
 }
 ```
 
-The `prompts` and `skills` lists are filters: only what you list is loaded. Omit them to load everything `package.json` declares. A skill gets a `/flow-*` slash command only if it has a prompt in `hosts/pi/prompts/`; today that is `flow-avance`, `flow-base`, `flow-commit`, `flow-learn`, `flow-next`, `flow-pr`, `flow-ship` and `flow-playbook-sync`. `/flow-pr` sends you to `/flow-review` when it blocks with `review-missing`, so keep the extension loaded and list `flow-review` among the skills, and `/flow-base` suggests `/flow-playbook-sync`, so list them together when you filter.
+The `prompts` and `skills` lists are filters: only what you list is loaded. Omit them to load everything `package.json` declares. A skill gets a `/flow-*` slash command only if it has a prompt in `hosts/pi/prompts/`; today that is `flow-avance`, `flow-commit`, `flow-learn`, `flow-next`, `flow-pr`, `flow-ship` and `flow-playbook-sync`. `/flow-pr` sends you to `/flow-review` when it blocks with `review-missing`, so keep the extension loaded and list `flow-review` among the skills, and `/flow-base` suggests `/flow-playbook-sync`, so list them together when you filter.
 
-`/flow-check`, `/flow-debt` and `/flow-review` are not prompts: the extension `hosts/pi/extensions/flow-commands.js` runs their script directly, without a model turn, and shows its JSON result in the conversation (where the agent can read it later). `/flow-check` runs `--auto` by default and passes its modifiers through; `--init` first shows the `--detect` proposal and `--except` shows the exception, and each writes only after you confirm the dialog. `/flow-debt` runs only `list` (`list --status pending|done|promoted|all`); any other operation is refused and goes through the `flow-debt` skill. `/flow-review` accepts only `--since <ref>`, `--all`, `--scope <path>` and `--risk high`, runs `--prepare` with them, and only when items are left without a verdict hands the judgment to the agent with a user message that follows the `flow-review` skill (as a follow-up if the agent is busy); with nothing pending no model turn starts. A settings filter without an `extensions` property loads it; `"extensions": []` turns it off.
+`/flow-base`, `/flow-check`, `/flow-debt` and `/flow-review` are not prompts: the extension `hosts/pi/extensions/flow-commands.js` runs their script directly, without a model turn, and shows its JSON result in the conversation (where the agent can read it later). `/flow-check` runs `--auto` by default and passes its modifiers through; `--init` first shows the `--detect` proposal and `--except` shows the exception, and each writes only after you confirm the dialog. `/flow-debt` runs only `list` (`list --status pending|done|promoted|all`); any other operation is refused and goes through the `flow-debt` skill. `/flow-review` accepts only `--since <ref>`, `--all`, `--scope <path>` and `--risk high`, runs `--prepare` with them, and only when items are left without a verdict hands the judgment to the agent with a user message that follows the `flow-review` skill (as a follow-up if the agent is busy); with nothing pending no model turn starts. `/flow-base` accepts only `[<branch> | list] [--stash]` and runs `--default` without arguments; a listing, an ambiguous branch or a missing base candidate asks which branch with a dialog and switches with `--exact-branch`, and the listing's `Delete branches…` option deletes local branches that are not protected nor current, each after its own confirmation, and force-deletes an unmerged one only after a second confirmation for that branch. After returning to the base branch (`--default` or `--stash` alone) it offers each `AGENTS.md` block and the missing release-please files, applying only what you confirm, and tells you about a `/flow-playbook-sync` suggestion, pending screens and a missing Actions permission. Without a UI (print or JSON mode) nothing that asks runs. A settings filter without an `extensions` property loads it; `"extensions": []` turns it off.
 
 ### Agents (manual step)
 
-`/flow-base`, `/flow-commit` and `/flow-pr` run through named agents, which Pi does not install from the package. Copy them into the local Pi agent directory (Gentle Shell: `~/.gentle-shell/agent/agents/`; plain Pi: `$PI_CODING_AGENT_DIR/agents/` or `~/.pi/agent/agents/`):
+`/flow-commit` and `/flow-pr` run through named agents, which Pi does not install from the package. Copy them into the local Pi agent directory (Gentle Shell: `~/.gentle-shell/agent/agents/`; plain Pi: `$PI_CODING_AGENT_DIR/agents/` or `~/.pi/agent/agents/`):
 
 ```bash
-cp hosts/pi/agents/flow-base.md hosts/pi/agents/flow-commit.md hosts/pi/agents/flow-pr.md <pi-agent-dir>/agents/
+cp hosts/pi/agents/flow-commit.md hosts/pi/agents/flow-pr.md <pi-agent-dir>/agents/
 ```
 
 Model routing (`model:` and `thinking:` lines) is local configuration added to the installed copies; it is not part of the repository definitions.
