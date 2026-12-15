@@ -2,7 +2,7 @@
 
 **Para qué sirve:** es la lista de lo que un buen desarrollo tiene que cumplir para ser legible, seguro y mantenible a largo plazo. Con ella se evalúa **qué cumplimos y cómo**, con nuestras herramientas: las skills `flow-*` de este repositorio y Gentle Shell.
 **Cómo se usa:** cada práctica tiene un ID (`2.3`, `6.5`...) para poder citarla. Las columnas `flow-skills` y `Gentle Shell` dicen si esa herramienta la cubre hoy; `Cubierta por` dice con qué mecanismo `flow-*` queda cubierta y en qué momento del flujo (el de hoy o la fila del roadmap que lo va a hacer); `Cómo / qué falta` deja la evidencia (skill, script, regla o prueba) o el hueco.
-**Estado:** evaluada en FS15 (flow-skills 0.3.1 y Gentle Shell 5.2.1-1.6.0); el plan para los huecos está al final. FS65 agregó 37 prácticas al final de cada sección (y la sección 17) sin cambiar ningún ID. FS49b re-evaluó la columna `flow-skills` de las secciones 1–8 contra el código de FS16–FS66 (8 ✅, 70 🟡, 12 ❌); las secciones 9–17, `Capacidades evaluadas`, `Resumen` y `Plan para los huecos` siguen con la evaluación de FS15 hasta FS49c. La columna de Gentle Shell es informativa y no se re-evaluó: en las prácticas de FS65 queda «—».
+**Estado:** evaluada en FS15 (flow-skills 0.3.1 y Gentle Shell 5.2.1-1.6.0); el plan para los huecos está al final. FS65 agregó 37 prácticas al final de cada sección (y la sección 17) sin cambiar ningún ID. FS49b re-evaluó la columna `flow-skills` de las secciones 1–8 contra el código de FS16–FS66 (8 ✅, 70 🟡, 12 ❌) y FS49c las secciones 9–17 (1 ✅, 44 🟡, 4 ❌), con `Capacidades evaluadas` de flow-skills 0.4.0, `Resumen` de las 139 prácticas y el estado real de cada fila del `Plan para los huecos`. La columna de Gentle Shell es informativa y no se re-evaluó: en las prácticas de FS65 queda «—».
 
 Idea que ordena todo: **el código se lee muchas más veces de las que se escribe.** Cada práctica resuelve un problema concreto; aplicarla sin saber cuál lleva a abstracciones de más, tests que no prueban nada o patrones por moda.
 
@@ -164,84 +164,84 @@ Idea que ordena todo: **el código se lee muchas más veces de las que se escrib
 
 | ID | Práctica | flow-skills | Gentle Shell (informativa) | Cubierta por (`flow-*`) | Cómo / qué falta |
 | --- | --- | --- | --- | --- | --- |
-| 9.1 | **Linter** y **formatter** corriendo automáticamente. | 🟡 | ❌ | FS18 y FS19 · `/flow-check` en `/flow-pr` | flow: `/flow-check --run lint` y `--run format` (chequeos declarados en `.flow/checks.json`, `scripts/flow-check.mjs`) a pedido; `/flow-commit` y `/flow-pr` no lo llaman. GS: nada. |
-| 9.2 | **Tipado estricto** si el lenguaje lo permite (TypeScript `strict`, mypy). | 🟡 | 🟡 | FS18 · `/flow-check` en `/flow-pr` | flow: `/flow-check --run typecheck` a pedido; `strict` en `backend-stack.md:19`. Este repo es `.mjs` sin chequeo de tipos. GS: el verificador corre typecheck o build si existe. |
-| 9.3 | **CI** que corre lint, tipos y tests en cada PR y **bloquea** si fallan. | 🟡 | 🟡 | FS19 · `/flow-pr` (local); FS17 · CI | flow: pipeline de ejemplo en `infra-stack.md:1118`; `/flow-ship` le dice a la persona que espere el CI en verde; `/flow-pr` no lo mira. Este repo no tiene `.github/workflows`. GS: `branch-pr` («CI must pass»), sin chequeo. |
-| 9.4 | Hooks de pre-commit para lo básico. | 🟡 | 🟡 | FS16 y FS22 · `/flow-commit` | flow: `/flow-commit` respeta los hooks (no usa `--no-verify`) pero no instala ninguno; `lint-staged` en `infra-stack.md:1083-1107`. Este repo no tiene hooks. GS: `checkDeliveryConflictMarkers` (`gentle-pi/lib/delivery-conflict-markers.ts`) bloquea solo marcas de conflicto en `git commit` del agente. |
-| 9.5 | Análisis estático de seguridad (SAST) y escaneo de secretos. | ❌ | ❌ | FS16 · `/flow-commit`; FS20 · prefiltro | Ni SAST ni escaneo de secretos en ninguno de los dos. |
+| 9.1 | **Linter** y **formatter** corriendo automáticamente. | 🟡 | ❌ | Hoy · `/flow-pr` (`checks-failed`, si el proyecto lo declara) | flow: `/flow-pr` corre `/flow-check` (`scripts/lib/flow-pr-checks.mjs`) y bloquea con `checks-failed` si falla un chequeo `lint` o `format` declarado en `.flow/checks.json`; sin chequeo declarado queda «no cubierto» y pasa, y al commitear no corre. GS: nada. |
+| 9.2 | **Tipado estricto** si el lenguaje lo permite (TypeScript `strict`, mypy). | 🟡 | 🟡 | Hoy · `/flow-pr` (`checks-failed`, si el proyecto lo declara) | flow: `packs/node.json` propone el chequeo `typecheck` y `/flow-pr` bloquea con `checks-failed` si falla (prueba `test/flow-pr-checks.test.mjs`); nada exige `strict`, que queda en el playbook. GS: el verificador corre typecheck o build si existe. |
+| 9.3 | **CI** que corre lint, tipos y tests en cada PR y **bloquea** si fallan. | 🟡 | 🟡 | FS19 · `/flow-pr` (local); FS17 · CI de este repo | flow: `/flow-pr` publica los chequeos locales como commit status (`commitStatusArgs`, `scripts/lib/flow-pr-checks.mjs:153`), pero no lee ni espera el CI del proyecto; este repo corre `npm test` en cada PR (`.github/workflows/test.yml`). Falta exigir el CI en verde. GS: `branch-pr` («CI must pass»), sin chequeo. |
+| 9.4 | Hooks de pre-commit para lo básico. | 🟡 | 🟡 | Hoy · `/flow-commit` (`secret-detected`, `code-smell-blocked`) | flow: `/flow-commit` aplica sus compuertas al commitear (`scripts/flow-commit.mjs:1205`, `:1271`) y respeta los hooks del proyecto (no usa `--no-verify`), pero no instala ninguno; `lint-staged` queda en `playbook/infra-stack.md`. GS: `checkDeliveryConflictMarkers` (`gentle-pi/lib/delivery-conflict-markers.ts`) bloquea solo marcas de conflicto en `git commit` del agente. |
+| 9.5 | Análisis estático de seguridad (SAST) y escaneo de secretos. | 🟡 | ❌ | Hoy · `/flow-commit` (`secret-detected`); FS20 · prefiltro de `/flow-review` | flow: `/flow-commit` bloquea secretos del diff con `secret-detected` (`scripts/lib/secret-scan.mjs`, prueba `test/flow-commit-secrets.test.mjs`); el SAST se reduce a patrones de `packs/node.json` que `/flow-pr` pide juzgar (`eval-call`, `raw-unsafe-query`) y a un chequeo `security` declarado: no hay SAST real. GS: nada. |
 
 ## 10. Dependencias
 
 | ID | Práctica | flow-skills | Gentle Shell (informativa) | Cubierta por (`flow-*`) | Cómo / qué falta |
 | --- | --- | --- | --- | --- | --- |
-| 10.1 | Cada dependencia nueva **se justifica**: es código ajeno que se mantiene. | 🟡 | 🟡 | FS23a · `/flow-pr` | flow: `/flow-next` condición 5 lista «dependencias» como alto riesgo. GS: ítem 5 de alto riesgo; el worker evita cambiar dependencias. Ninguno pide la justificación. |
-| 10.2 | Revisar que esté mantenida, que sea popular y que su licencia sea compatible. | ❌ | ❌ | FS23a · `/flow-pr` (licencia) | Nada en ninguno de los dos. |
-| 10.3 | **Lockfile** commiteado y builds reproducibles. | 🟡 | ❌ | FS23a · `/flow-pr` (lockfile) | flow: `--frozen-lockfile` siempre (`infra-stack.md:174`). GS: nada. |
-| 10.4 | Actualizar seguido y de a poco, no todo junto cada dos años. | 🟡 | ❌ | FS24 · `panel:calidad` (Dependabot o Renovate) (guía) | flow: Dependabot o Renovate (`backend-stack.md:31`, `frontend-stack.md:53`, `infra-stack.md:41`). GS: nada. |
+| 10.1 | Cada dependencia nueva **se justifica**: es código ajeno que se mantiene. | ✅ | 🟡 | Hoy · `/flow-pr` (`dependency-unjustified`) | flow: `/flow-pr` bloquea una dependencia nueva sin `dependencyReasons` (`scripts/lib/flow-pr-diff-rules.mjs:306`) en proyectos Node y .NET; en otro stack queda «no cubierto». Prueba `test/flow-pr-diff-rules.test.mjs`. GS: ítem 5 de alto riesgo; el worker evita cambiar dependencias, sin pedir la justificación. |
+| 10.2 | Revisar que esté mantenida, que sea popular y que su licencia sea compatible. | 🟡 | ❌ | Hoy · `/flow-pr` (licencia en `## Dependencias`) | flow: `/flow-pr` lee sin red la licencia de cada dependencia nueva (del paquete instalado o del caché de NuGet) y la muestra en el cuerpo del PR; no bloquea ni juzga si es compatible, y no mira si está mantenida ni si es popular. GS: nada. |
+| 10.3 | **Lockfile** commiteado y builds reproducibles. | 🟡 | ❌ | Hoy · `/flow-pr` (aviso de lockfile) | flow: si el manifiesto cambia sus dependencias sin el lockfile, `/flow-pr` lo avisa en `## Dependencias` (`scripts/lib/flow-pr-diff-rules.mjs`) sin bloquear; `--frozen-lockfile` queda en `playbook/infra-stack.md`. GS: nada. |
+| 10.4 | Actualizar seguido y de a poco, no todo junto cada dos años. | 🟡 | ❌ | FS24 · `panel:calidad` (Dependabot o Renovate) (guía) | flow: regla 11 de `templates/agents/panel-calidad.md:16`; nada mide la antigüedad de las dependencias. GS: nada. |
 
 ## 11. Observabilidad
 
 | ID | Práctica | flow-skills | Gentle Shell (informativa) | Cubierta por (`flow-*`) | Cómo / qué falta |
 | --- | --- | --- | --- | --- | --- |
-| 11.1 | **Logs estructurados** (JSON), con niveles y un ID de correlación. | 🟡 | ❌ | FS20 · `/flow-review` en `/flow-pr` con el playbook (guía) | flow: Pino con `requestId` (`backend-stack.md:32`, `infra-stack.md:741`). GS: nada. |
-| 11.2 | **Métricas** de lo que importa: latencia, errores y uso. | 🟡 | ❌ | FS20 · `/flow-review` en `/flow-pr` con el playbook (guía) | flow: Prometheus en el tier 3 (`infra-stack.md:51`, `:94`), sin decir qué medir. GS: nada. |
-| 11.3 | Alertas accionables: si suena, alguien tiene que hacer algo. | 🟡 | 🟡 | FS20 · `/flow-review` en `/flow-pr` con el playbook (guía) | flow: preguntas de alertas y guardias (`flow-build/phases/phase-6-playbook.md:102-119`). GS: `review-resilience.md:20`. |
-| 11.4 | Health checks. | 🟡 | ❌ | FS20 · `/flow-review` en `/flow-pr` con el playbook (guía) | flow: `/health` y `/health/ready` (`infra-stack.md:470`, `:479`). GS: nada. |
-| 11.5 | Ante un error en producción se puede responder **qué pasó, a quién y cuándo**. | 🟡 | ❌ | FS20 · `/flow-review` en `/flow-pr` con el playbook (guía) | flow: Sentry (`backend-stack.md:30`) y `requestId` en el sobre de error (`error-catalog.md` §5). GS: nada. |
-| 11.6 | **Guía de incidentes** (qué hacer cuando algo se rompe) y revisión posterior sin culpables. | — | — | — | — |
+| 11.1 | **Logs estructurados** (JSON), con niveles y un ID de correlación. | 🟡 | ❌ | FS9 · `playbook/` (guía) | flow: Pino con `requestId` en `playbook/backend-stack.md` y `playbook/infra-stack.md`; ningún patrón de `packs/node.json` ni compuerta lo revisa. GS: nada. |
+| 11.2 | **Métricas** de lo que importa: latencia, errores y uso. | 🟡 | ❌ | FS9 · `playbook/` (guía) | flow: Prometheus en el tier 3 (`playbook/infra-stack.md`), sin decir qué medir; nada lo exige. GS: nada. |
+| 11.3 | Alertas accionables: si suena, alguien tiene que hacer algo. | 🟡 | 🟡 | FS9 · `playbook/`; `/flow-build` (guía) | flow: preguntas de alertas y guardias (`skills/flow-build/phases/phase-6-playbook.md:102-119`); nada lo exige. GS: `review-resilience.md:20`. |
+| 11.4 | Health checks. | 🟡 | ❌ | FS9 · `playbook/` (guía) | flow: `/health` y `/health/ready` en `playbook/infra-stack.md`; nada lo exige. GS: nada. |
+| 11.5 | Ante un error en producción se puede responder **qué pasó, a quién y cuándo**. | 🟡 | ❌ | FS9 · `playbook/` (guía) | flow: Sentry (`playbook/backend-stack.md`) y `requestId` en el sobre de error (`playbook/error-catalog.md` §5); nada lo exige. GS: nada. |
+| 11.6 | **Guía de incidentes** (qué hacer cuando algo se rompe) y revisión posterior sin culpables. | 🟡 | — | FS9 · `playbook/`; `/flow-build` (guía) | flow: «Runbook de incidentes documentado» en `playbook/infra-stack.md:1639` y los runbooks de `skills/flow-build/phases/phase-7.md`; nada sobre la revisión sin culpables, y nada lo exige. |
 
 ## 12. Rendimiento
 
 | ID | Práctica | flow-skills | Gentle Shell (informativa) | Cubierta por (`flow-*`) | Cómo / qué falta |
 | --- | --- | --- | --- | --- | --- |
-| 12.1 | **Medir antes de optimizar.** | ❌ | 🟡 | FS31 · `/flow-check` (presupuestos) | flow: nada. GS: `review-resilience.md:22` («performance regressions… lack measurement»). |
-| 12.2 | Conocer la complejidad (Big O) de lo que se escribe. | ❌ | ❌ | FS20 · `/flow-review` en `/flow-pr` (guía) | Ninguna regla en ninguno de los dos. |
-| 12.3 | Evitar el problema **N+1** de consultas. | ❌ | ❌ | FS27 · playbook; FS20 · `/flow-review` en `/flow-pr` (guía) | flow: el playbook no lo menciona. GS: nada. |
-| 12.4 | Paginar los listados. | 🟡 | ❌ | FS20 · `/flow-review` en `/flow-pr` (guía) | flow: paginación por cursor (`backend-patterns.md` §4, `:633`; `api-contract.md:129`). GS: nada. |
-| 12.5 | Caché solo con una estrategia de invalidación clara. | 🟡 | ❌ | FS20 · `/flow-review` en `/flow-pr` (guía) | flow: caché (`backend-patterns.md` §14) e invalidación (`frontend-patterns.md`, `infra-stack.md`). GS: nada. |
-| 12.6 | **Timeouts** en toda llamada externa. | 🟡 | ❌ | FS20 · prefiltro de `/flow-review` en `/flow-pr` | flow: `AbortSignal.timeout` de 30 s (`frontend-stack.md:254`), `connectTimeout` (`backend-patterns.md:2421`). GS: la lente de resiliencia pide reintentos y degradación, no timeouts. |
+| 12.1 | **Medir antes de optimizar.** | 🟡 | 🟡 | FS31 · `/flow-check` (aviso de `budgets`) | flow: `scripts/lib/flow-check-budgets.mjs` mide el peso en gzip de lo ya construido contra los `budgets` de `.flow/checks.json` y avisa al pasarse, sin bloquear; sin build queda «no cubierto», y no mide tiempos. GS: `review-resilience.md:22` («performance regressions… lack measurement»). |
+| 12.2 | Conocer la complejidad (Big O) de lo que se escribe. | ❌ | ❌ | — | flow: ninguna regla en `playbook/`, `packs/node.json` ni las skills. GS: nada. |
+| 12.3 | Evitar el problema **N+1** de consultas. | 🟡 | ❌ | FS27 · `playbook/` (guía) | flow: §30 «Consultas N+1» (`playbook/backend-patterns.md:3986`); ningún script lo detecta. GS: nada. |
+| 12.4 | Paginar los listados. | 🟡 | ❌ | FS9 · `playbook/` (guía) | flow: paginación por cursor (`playbook/backend-patterns.md` §4, `playbook/api-contract.md`); nada lo exige. GS: nada. |
+| 12.5 | Caché solo con una estrategia de invalidación clara. | 🟡 | ❌ | FS9 · `playbook/` (guía) | flow: caché (`playbook/backend-patterns.md` §14) e invalidación (`playbook/frontend-patterns.md`); nada lo exige. GS: nada. |
+| 12.6 | **Timeouts** en toda llamada externa. | 🟡 | ❌ | FS9 · `playbook/` (guía) | flow: `AbortSignal.timeout` (`playbook/frontend-stack.md`) y `connectTimeout` (`playbook/backend-patterns.md`); `packs/node.json` no tiene un patrón de llamada sin timeout. GS: la lente de resiliencia pide reintentos y degradación, no timeouts. |
 
 ## 13. Configuración y despliegue
 
 | ID | Práctica | flow-skills | Gentle Shell (informativa) | Cubierta por (`flow-*`) | Cómo / qué falta |
 | --- | --- | --- | --- | --- | --- |
-| 13.1 | Configuración por entorno, no en el código (**12-Factor App**). | 🟡 | ❌ | FS20 · `/flow-review` en `/flow-pr` (guía) | flow: `registerAs` (`backend-patterns.md` §13), `backend-stack.md:382`. GS: nada. |
-| 13.2 | El mismo build pasa por todos los entornos. | ❌ | N/A | — | flow: el playbook no lo dice. |
-| 13.3 | **Plan de rollback** para cada despliegue. | 🟡 | 🟡 | FS30 · `/flow-pr` (nota de rollback) | flow: tiempo máximo de rollback y estrategia (`flow-build/phases/phase-6-playbook.md:68`, `:131`). GS: `review-resilience.md:21`. |
-| 13.4 | Feature flags para cambios riesgosos. | 🟡 | ❌ | FS20 · `/flow-review` en `/flow-pr` (guía) | flow: Unleash en el tier 3 (`backend-stack.md:275`, `infra-stack.md:55`). GS: nada. |
-| 13.5 | Despliegue automático, sin pasos manuales que solo conoce una persona. | 🟡 | N/A | — | flow: CI/CD con GitHub Actions (`infra-stack.md` §5). |
+| 13.1 | Configuración por entorno, no en el código (**12-Factor App**). | 🟡 | ❌ | FS12 · `playbook/` (guía) | flow: `registerAs` y el entorno validado con Zod (`playbook/backend-patterns.md` §13); nada lo exige. GS: nada. |
+| 13.2 | El mismo build pasa por todos los entornos. | ❌ | N/A | — | flow: ni el playbook ni las compuertas lo dicen. |
+| 13.3 | **Plan de rollback** para cada despliegue. | 🟡 | 🟡 | Hoy · `/flow-pr` (`migration-rollback-missing`, solo migraciones y contratos) | flow: `/flow-pr` bloquea una migración riesgosa o un cambio de contrato sin `## Migración y rollback` (`scripts/lib/flow-pr-diff-rules.mjs:397`); el rollback de un despliegue queda en `skills/flow-build/phases/phase-6-playbook.md`. GS: `review-resilience.md:21`. |
+| 13.4 | Feature flags para cambios riesgosos. | 🟡 | ❌ | FS9 · `playbook/` (guía) | flow: Unleash en el tier 3 (`playbook/backend-stack.md`, `playbook/infra-stack.md`); nada lo exige. GS: nada. |
+| 13.5 | Despliegue automático, sin pasos manuales que solo conoce una persona. | 🟡 | N/A | FS35 · `/flow-base` (release); `playbook/` (guía) | flow: CI/CD con GitHub Actions (`playbook/infra-stack.md` §5); `/flow-base` instala release-please (`scripts/lib/release-setup.mjs`), que automatiza el release, no el despliegue. |
 
 ## 14. Documentación
 
 | ID | Práctica | flow-skills | Gentle Shell (informativa) | Cubierta por (`flow-*`) | Cómo / qué falta |
 | --- | --- | --- | --- | --- | --- |
-| 14.1 | **README** con qué es, cómo se instala, cómo se corre y cómo se testea. | 🟡 | 🟡 | FS24 · `panel:calidad` (guía) | flow: `/flow-build` lo genera a pedido (`phases/phase-8.md`). GS: skill `cognitive-doc-design`. Ninguno exige que exista. |
-| 14.2 | API documentada (por ejemplo, OpenAPI). | 🟡 | 🟡 | FS30 · `/flow-pr` (cambio de OpenAPI) | flow: OpenAPI (`backend-patterns.md` §22, `api-contract.md:495-521`). GS: `review-reliability.md:26`; el harness pide actualizar la ayuda y la documentación de cada comando que cambia. |
+| 14.1 | **README** con qué es, cómo se instala, cómo se corre y cómo se testea. | 🟡 | 🟡 | FS24 · `panel:calidad` (guía) | flow: regla 12 de `templates/agents/panel-calidad.md:17`; `/flow-build` genera el README a pedido; ningún script exige que exista. GS: skill `cognitive-doc-design`. |
+| 14.2 | API documentada (por ejemplo, OpenAPI). | 🟡 | 🟡 | Hoy · `/flow-pr` (`migration-rollback-missing`) | flow: el patrón `contract-openapi` (`packs/node.json`, `packs/dotnet.json`) hace que `/flow-pr` pida `## Migración y rollback` si cambia el OpenAPI; no exige que exista ni que esté al día (`playbook/api-contract.md`). GS: `review-reliability.md:26`; el harness pide actualizar la ayuda y la documentación de cada comando que cambia. |
 | 14.3 | Decisiones registradas con su porqué (ADR). | 🟡 | 🟡 | FS25 · `/flow-pr` y `/flow-next` | Igual que 3.10. |
-| 14.4 | Si cambia el comportamiento, la documentación se actualiza en el mismo PR. | 🟡 | 🟡 | FS23b · `/flow-pr` | flow: `/flow-docs-sync` planifica qué documentos tocar, a pedido; `AGENTS.md` pide cerrar la fila del roadmap en el mismo diff. `/flow-pr` no lo revisa. GS: `work-unit-commits` («Keep docs with the user-visible change») y el paso 6 de ODD. |
+| 14.4 | Si cambia el comportamiento, la documentación se actualiza en el mismo PR. | 🟡 | 🟡 | Hoy · `/flow-pr` (aviso `docs`) | flow: `/flow-pr` avisa, sin bloquear, un `feat` o `fix` que cambia código sin tocar documentación (`scripts/lib/flow-pr-diff-rules.mjs`); `/flow-docs-sync` planifica qué documentos tocar, a pedido. GS: `work-unit-commits` («Keep docs with the user-visible change») y el paso 6 de ODD. |
 
 ## 15. Mantenibilidad a largo plazo
 
 | ID | Práctica | flow-skills | Gentle Shell (informativa) | Cubierta por (`flow-*`) | Cómo / qué falta |
 | --- | --- | --- | --- | --- | --- |
-| 15.1 | **Regla del boy scout**: dejar el código un poco mejor de lo que se encontró. | ❌ | ❌ | FS22 · `/flow-commit`; FS34 · `/flow-avance` (guía) | Ninguna regla en ninguno de los dos. |
-| 15.2 | **Refactor continuo**, en pasos chicos y con tests como red. | 🟡 | 🟡 | FS22 · `/flow-commit` | flow: `/flow-refactor` a pedido, con solo dos reglas. GS: «RED, GREEN, then refactor» en los principios del harness. |
-| 15.3 | Deuda técnica **registrada**, no escondida. | 🟡 | ❌ | FS22 · inventario de `/flow-debt`; FS33 | flow: `/flow-debt` guarda la deuda con handles verificados y `/flow-refactor` arma borradores; nada obliga a registrarla. GS: el `todo` vive en la sesión, no es un registro. |
-| 15.4 | **No romper contratos** que otros consumen (APIs, formatos), o versionar con SemVer. | 🟡 | 🟡 | FS23b y FS30 · `/flow-pr`; FS35 · releases | flow: `/flow-commit` acepta `type(scope)!:` y `BREAKING CHANGE:` pero no lo exige; `/v1` se mantiene (`api-contract.md:511-521`). GS: romper contratos es el ítem 3 de alto riesgo y pide verificación independiente. |
-| 15.5 | El código lo puede mantener **otra persona** sin llamar al autor. | ❌ | 🟡 | FS25 · ADR; FS20 · `/flow-review` en `/flow-pr` (guía) | flow: nada. GS: `review-readability.md:22-25`. |
-| 15.6 | **Diseño de API consistente**: un único formato de error y versionado explícito de los cambios incompatibles. | — | — | — | — |
+| 15.1 | **Regla del boy scout**: dejar el código un poco mejor de lo que se encontró. | ❌ | ❌ | FS34 · `/flow-avance` (guía) | flow: ninguna regla; `scripts/lib/smell-rules.mjs` mira solo las líneas agregadas. GS: nada. |
+| 15.2 | **Refactor continuo**, en pasos chicos y con tests como red. | 🟡 | 🟡 | FS22 · `/flow-refactor` y `/flow-commit` (aviso `code-smell`) | flow: diez reglas en `scripts/lib/smell-rules.mjs` sobre las líneas cambiadas; `/flow-commit` bloquea `debugger-statement` y `empty-catch` con `code-smell-blocked` y avisa el resto; nada exige refactorizar. Pruebas `test/flow-refactor-rules.test.mjs` y `test/flow-commit-smells.test.mjs`. GS: «RED, GREEN, then refactor» en los principios del harness. |
+| 15.3 | Deuda técnica **registrada**, no escondida. | 🟡 | ❌ | FS22 · `/flow-debt` y `/flow-commit` (aviso `todo-without-task`) | flow: `/flow-debt` guarda la deuda con handles verificados, `/flow-refactor` arma borradores y `todo-without-task` avisa un TODO sin tarea; nada obliga a registrarla. GS: el `todo` vive en la sesión, no es un registro. |
+| 15.4 | **No romper contratos** que otros consumen (APIs, formatos), o versionar con SemVer. | 🟡 | 🟡 | Hoy · `/flow-pr` (`migration-rollback-missing`); FS35 · releases | flow: un cambio de contrato bloquea sin `## Migración y rollback`, y un cambio incompatible (`type(scope)!:` o `BREAKING CHANGE:`) sin `## Migración` solo avisa; se exige explicarlo, no versionarlo. GS: romper contratos es el ítem 3 de alto riesgo y pide verificación independiente. |
+| 15.5 | El código lo puede mantener **otra persona** sin llamar al autor. | 🟡 | 🟡 | FS25 · `/flow-pr` (aviso `adr`); FS24 · `panel:calidad` (guía) | flow: ADR ante una señal de decisión y reglas 4–6 de `templates/agents/panel-calidad.md`; nada mide que otra persona pueda mantenerlo. GS: `review-readability.md:22-25`. |
+| 15.6 | **Diseño de API consistente**: un único formato de error y versionado explícito de los cambios incompatibles. | 🟡 | — | FS10 · `playbook/` (guía); Hoy · `/flow-pr` (`migration-rollback-missing`) | flow: un único sobre de error en `playbook/error-catalog.md` y `/v1` en `playbook/api-contract.md`; un cambio de contrato bloquea sin la sección de rollback, pero nada comprueba el formato del error. |
 
 ## 16. Trabajo con IA
 
 | ID | Práctica | flow-skills | Gentle Shell (informativa) | Cubierta por (`flow-*`) | Cómo / qué falta |
 | --- | --- | --- | --- | --- | --- |
-| 16.1 | **No aceptar código que no se entiende**: si no se puede explicar, no se commitea. | 🟡 | 🟡 | FS20 · `/flow-review` en `/flow-pr` (guía) | flow: la persona entrega con `/flow-commit` y revisa el PR (`AGENTS.md`, panel:entrega). GS: «Preserve human control» (`assets/orchestrator.md`). Ninguno comprueba que se entendió. |
-| 16.2 | Revisar lo generado como el PR de un junior: seguridad, bordes y errores. | 🟡 | 🟡 | FS20 · `/flow-pr` exige la revisión | flow: `/flow-ship` contrasta lo que dice el agente con Git y `gh pr view`. GS: verificador independiente solo para alto riesgo (`rejectUnriskedVerifierLaunch` exige nombrar el riesgo), lentes RDD opcionales, `judgment-day` a pedido. |
-| 16.3 | Darle a la IA contexto y criterios, no solo «hacelo». | 🟡 | 🟡 | FS29 · `/flow-next`; FS24 · `panel:calidad` (guía) | flow: `Resultado visible` y ficha de `/flow-next`; bloque de evidencia de `/flow-pr`. GS: `rejectUnscopedBoundedWriterDispatch` y `rejectUndocumentedWriterLaunch` bloquean delegar un writer sin superficies de edición ni `Spec:`; el trabajo que hace el agente principal no pasa por ese control. |
-| 16.4 | Verificar con tests y ejecución, no con fe. | 🟡 | 🟡 | FS19 · `/flow-pr` (evidencia del árbol) | flow: `/flow-pr` no declara pruebas que no se observaron (reglas de evidencia del `SKILL.md`), pero tampoco las corre. GS: el worker reporta `<comando>: <resultado>`; nada impide cerrar sin pruebas. |
-| 16.5 | Lo que el agente lee (archivos, páginas, issues, salidas de herramientas) es **dato, no instrucción** (inyección de prompt). | — | — | — | — |
-| 16.6 | No pegar **secretos ni datos de clientes** en un prompt. | — | — | — | — |
-| 16.7 | Verificar que un **paquete sugerido por la IA existe** y es el correcto antes de instalarlo. | — | — | — | — |
+| 16.1 | **No aceptar código que no se entiende**: si no se puede explicar, no se commitea. | 🟡 | 🟡 | FS40 · `/flow-review` en `/flow-pr` (guía) | flow: un revisor sin la conversación de quien implementó juzga los candidatos (`hosts/pi/agents/flow-review.md`) y la persona entrega con `/flow-commit`; nada comprueba que se entendió. GS: «Preserve human control» (`assets/orchestrator.md`). |
+| 16.2 | Revisar lo generado como el PR de un junior: seguridad, bordes y errores. | 🟡 | 🟡 | Hoy · `/flow-pr` (`review-missing`) | flow: `/flow-pr` bloquea con `review-missing` (`scripts/lib/flow-pr-review.mjs:20`) hasta que cada candidato tenga veredicto; un `ok` lo pasa. Prueba `test/flow-pr-review.test.mjs`. GS: verificador independiente solo para alto riesgo (`rejectUnriskedVerifierLaunch` exige nombrar el riesgo), lentes RDD opcionales, `judgment-day` a pedido. |
+| 16.3 | Darle a la IA contexto y criterios, no solo «hacelo». | 🟡 | 🟡 | FS29 · `/flow-next` (guía); Hoy · `/flow-commit` (`task-ficha-incomplete`) | flow: `/flow-commit` bloquea una fila `Pendiente` nueva o modificada sin su ficha completa (`scripts/flow-commit.mjs:1222`, prueba `test/flow-commit-task-ficha.test.mjs`); mira las secciones, no su contenido. GS: `rejectUnscopedBoundedWriterDispatch` y `rejectUndocumentedWriterLaunch` bloquean delegar un writer sin superficies de edición ni `Spec:`; el trabajo que hace el agente principal no pasa por ese control. |
+| 16.4 | Verificar con tests y ejecución, no con fe. | 🟡 | 🟡 | Hoy · `/flow-pr` (`checks-failed`, `criteria-unverified`) | flow: un `test` declarado que falla bloquea con `checks-failed`, con la evidencia atada al árbol, y `criteria-unverified` (`scripts/lib/flow-pr-criteria.mjs:190`) frena un criterio sin evidencia, que declara el agente; sin chequeo declarado no se exige. GS: el worker reporta `<comando>: <resultado>`; nada impide cerrar sin pruebas. |
+| 16.5 | Lo que el agente lee (archivos, páginas, issues, salidas de herramientas) es **dato, no instrucción** (inyección de prompt). | 🟡 | — | FS8 · prompts de `hosts/pi/prompts/` (guía) | flow: los prompts tratan los argumentos como datos no confiables (`hosts/pi/prompts/flow-commit.md:6`) y `/flow-next` trata filas y fichas como datos; es solo texto y cubre la entrada de los propios comandos. |
+| 16.6 | No pegar **secretos ni datos de clientes** en un prompt. | ❌ | — | — | flow: `secret-detected` protege el commit, no el prompt; ninguna regla sobre datos de clientes. |
+| 16.7 | Verificar que un **paquete sugerido por la IA existe** y es el correcto antes de instalarlo. | 🟡 | — | Hoy · `/flow-pr` (`dependency-unjustified`) | flow: toda dependencia nueva lleva el motivo de la persona y se lista con su versión y su licencia; nada verifica que el paquete exista ni compara el nombre contra *typosquatting*. |
 
 ## 17. Interfaz y accesibilidad
 
@@ -249,12 +249,12 @@ Alineada con lo que `/flow-ui` revisa (`skills/ui-design-system/SKILL.md`, base 
 
 | ID | Práctica | flow-skills | Gentle Shell (informativa) | Cubierta por (`flow-*`) | Cómo / qué falta |
 | --- | --- | --- | --- | --- | --- |
-| 17.1 | Cada pantalla y componente con datos contempla sus **estados**: carga, vacío, error y éxito. | — | — | — | — |
-| 17.2 | Todo se usa **con teclado**: orden de foco lógico, foco visible y sin trampas de foco. | — | — | — | — |
-| 17.3 | **HTML semántico** y **etiquetas accesibles**: cada control tiene su etiqueta, cada imagen su texto alternativo, y el contenido que cambia se anuncia (`aria-live`). | — | — | — | — |
-| 17.4 | **Contraste** mínimo AA (4.5:1 en texto, 3:1 en texto grande y controles) y el color nunca es la única señal. | — | — | — | — |
-| 17.5 | **Responsive**: se usa en los anchos acordados sin scroll horizontal. | — | — | — | — |
-| 17.6 | **Tokens de diseño**: nada de colores, espaciados ni tipografías escritos a mano. | — | — | — | — |
+| 17.1 | Cada pantalla y componente con datos contempla sus **estados**: carga, vacío, error y éxito. | 🟡 | — | FS32a · `/flow-ui` (guía) | flow: estados requeridos en `skills/ui-design-system/SKILL.md` y `skills/flow-ui/SKILL.md`; el juicio es del agente y ningún script los detecta. |
+| 17.2 | Todo se usa **con teclado**: orden de foco lógico, foco visible y sin trampas de foco. | 🟡 | — | FS32b · `/flow-ui` (guía) | flow: navegación con teclado en `skills/ui-design-system/SKILL.md`; `ui-axe` (`scripts/lib/ui-visual.mjs:131`) avisa lo que axe detecta, sin probar el orden de foco ni las trampas. |
+| 17.3 | **HTML semántico** y **etiquetas accesibles**: cada control tiene su etiqueta, cada imagen su texto alternativo, y el contenido que cambia se anuncia (`aria-live`). | 🟡 | — | FS32b · `/flow-ui`; Hoy · `/flow-pr` (`ui-review-pending`) | flow: `ui-axe` (axe con WCAG AA) avisa etiquetas, textos alternativos y atributos ARIA; `/flow-pr` frena con `ui-review-pending` hasta que la persona revise las capturas, sin medir la práctica. Pruebas `test/flow-ui-run.test.mjs` y `test/flow-pr-ui.test.mjs`. |
+| 17.4 | **Contraste** mínimo AA (4.5:1 en texto, 3:1 en texto grande y controles) y el color nunca es la única señal. | 🟡 | — | FS32b · `/flow-ui` (guía) | flow: `ui-axe` incluye las reglas de contraste de axe y avisa; sin configuración de UI o sin Playwright queda «no cubierto»; que el color no sea la única señal es solo texto de `skills/ui-design-system/SKILL.md`. |
+| 17.5 | **Responsive**: se usa en los anchos acordados sin scroll horizontal. | 🟡 | — | FS32b · `/flow-ui`; Hoy · `/flow-pr` (`ui-review-pending`) | flow: `ui-overflow` (scroll horizontal) y `ui-touch-target` avisan en los tamaños de la configuración; `/flow-pr` frena hasta que la persona revise las capturas. Prueba `test/flow-ui-run.test.mjs`. |
+| 17.6 | **Tokens de diseño**: nada de colores, espaciados ni tipografías escritos a mano. | 🟡 | — | FS32a · `/flow-ui` (aviso `ui-raw-color`) | flow: `ui-raw-color` (`scripts/lib/ui-rules.mjs`) avisa colores escritos a mano en las líneas cambiadas cuando la configuración declara tokens; no cubre espaciados ni tipografías. Prueba `test/flow-ui.test.mjs`. |
 
 ---
 
@@ -279,110 +279,113 @@ Lo que el código obliga se marca **(código)**; lo demás es instrucción para 
 - **Gentle Design** (`extensions/gentle-design.ts`, `assets/design-canvas`): diseños en `design/<slug>/`; no toca ninguna práctica de la lista.
 - **No evaluadas por no tocar la lista:** guía, notificaciones, voz, temas, Tower, estadísticas, instaladores.
 
-### flow-skills 0.3.1 (este repositorio)
+### flow-skills 0.4.0 (este repositorio)
 
 | Skill | Runtime | Qué obliga el código | Qué queda en instrucción |
 | --- | --- | --- | --- |
-| `flow-base` | `scripts/flow-base.mjs` | Árbol limpio, `fetch` que tiene que funcionar, `merge --ff-only`, stash solo si la rama ya se fusionó. | — |
-| `flow-next` | `skills/flow-next/SKILL.md` | — (sin script) | Condiciones de preparación (entrega, ~400 líneas, riesgo), test-first. |
-| `flow-commit` | `scripts/flow-commit.mjs` | Índice vacío, regex `TITLE`, `PROTECTED_BRANCHES` → rama nueva, cobertura de unidades; respeta los hooks. | Que cada unidad sea un solo propósito. No corre pruebas, lint ni busca secretos. |
-| `flow-pr` | `scripts/flow-pr.mjs`, `scripts/lib/flow-pr-*.mjs` | Rama protegida → `unsafe-local-state`; handles con TTL; diagnósticos redactados. | Evidencia de pruebas («Not run» si no hay); sin tope de tamaño, sin mirar el CI ni la documentación. |
-| `flow-ship` | `skills/flow-ship/SKILL.md` | — (encadena `flow-commit` y `flow-pr`) | Nunca fusiona; esperar el CI en verde. |
-| `flow-avance`, `flow-learn` | `SKILL.md` | — | Informe del roadmap; notas de estudio. No tocan la lista. |
-| `flow-check` | `scripts/flow-check.mjs`, `scripts/lib/flow-check-packs.mjs`, `scripts/lib/flow-check-legacy.mjs`, `packs/*.json` | Corre los chequeos que el proyecto declara en `.flow/checks.json` sobre el alcance de git y aplica los patrones de los paquetes; sale con 1 si algo falla. | A pedido; nadie usa ese código de salida para frenar un commit o un PR. |
+| `flow-base` | `scripts/flow-base.mjs`, `scripts/lib/agents-blocks.mjs`, `scripts/lib/release-setup.mjs` | Árbol limpio, `fetch` que tiene que funcionar, `merge --ff-only`, stash solo si la rama ya se fusionó; informa pantallas pendientes, bloques de `AGENTS.md` viejos y el permiso de release. | Insertar bloques o configurar el release, solo con confirmación. |
+| `flow-next` | `skills/flow-next/SKILL.md` | — (sin script) | Puerta, condiciones de preparación (entrega, ~400 líneas, riesgo), criterios en la ficha, test-first. |
+| `flow-commit` | `scripts/flow-commit.mjs`, `scripts/lib/secret-scan.mjs`, `scripts/lib/smell-rules.mjs`, `scripts/lib/task-ficha-gate.mjs` | Bloquea `index-not-empty`, `protected-branch` (rama nueva), `coverage-mismatch`, `secret-detected`, `code-smell-blocked` y `task-ficha-incomplete`; avisa `code-smell` y `env-not-ignored`; regex `TITLE`; respeta los hooks. | Que cada unidad sea un solo propósito. No corre pruebas ni lint. |
+| `flow-pr` | `scripts/flow-pr.mjs`, `scripts/lib/flow-pr-*.mjs`, `scripts/lib/diff-size.mjs` | Bloquea `unsafe-local-state`, `size-exceeded`, `checks-failed`, `criteria-unverified`, `regression-test-missing`, `dependency-unjustified`, `migration-rollback-missing`, `review-missing` y `ui-review-pending`; avisa documentación, migración, ADR, lockfile y licencias. | Que la evidencia de los criterios sea cierta; no mira el CI remoto. |
+| `flow-ship` | `skills/flow-ship/SKILL.md` | — (encadena `flow-commit` y `flow-pr`, cuyas compuertas aplican) | Nunca fusiona; esperar el CI en verde. |
+| `flow-review` | `scripts/flow-review.mjs`, `hosts/pi/agents/flow-review.md` | Candidatos de los patrones de `packs/`, riesgo inferido y veredicto por candidato atado al árbol, que `/flow-pr` exige. | El juicio de cada veredicto (un `ok` pasa). |
+| `flow-check` | `scripts/flow-check.mjs`, `scripts/lib/flow-check-*.mjs`, `packs/node.json`, `packs/dotnet.json` | Corre los chequeos declarados en `.flow/checks.json`, presupuestos de peso y excepciones con vencimiento; `/flow-pr` frena con `checks-failed` si uno falla. | Declarar los chequeos le toca al proyecto; sin declararlos quedan «no cubiertos». |
 | `flow-check-fix` | `scripts/flow-check-fix.mjs` | Ejecuta `lint:fix`/`format` solo con `--host-approval approved`. | A pedido. |
-| `flow-refactor` | `scripts/flow-refactor.mjs` | Detecta `debug-output` y `todo-marker`; arma borradores `flow-debt-draft/v1`. | A pedido. |
+| `flow-refactor` | `scripts/flow-refactor.mjs`, `scripts/lib/smell-rules.mjs` | Diez reglas sobre las líneas cambiadas, con umbrales en `.flow/refactor.json`; arma borradores `flow-debt-draft/v1`. | A pedido; en `/flow-commit` solo dos reglas bloquean. |
 | `flow-debt` | `scripts/flow-debt.mjs`, `core/*.mjs`, `scripts/lib/flow-debt-*.mjs` | Registro de deuda con handles verificados; `execute` con aprobación. | Nada obliga a registrar la deuda. |
+| `flow-ui`, `ui-design-system` | `scripts/flow-ui.mjs`, `scripts/lib/ui-*.mjs` | Reglas estáticas configurables, `--run` con Playwright y axe (capturas, desborde, objetivos táctiles, comparación visual) y la lista de pantallas pendientes; `/flow-pr` frena con `ui-review-pending`. | Estados, foco y el juicio PASS/WARN/FAIL son del agente. |
+| `flow-avance`, `flow-learn` | `SKILL.md` | — | Informe del roadmap; notas de estudio. No tocan la lista. |
 | `flow-docs-sync` | `scripts/flow-docs-sync.mjs` | Diff de componentes, rutas y dependencias contra la caché. | Escribir los documentos lo hace el agente. |
 | `flow-build` | `scripts/flow-build.mjs`, `skills/flow-build/phases/` | Detección del stack para los documentos. | Fases 0-10 (problema, criterios, README, rollback...). |
-| `flow-ui`, `ui-design-system` | `scripts/flow-ui.mjs` | Detección del alcance y de la guía de UI. | El juicio PASS/WARN/FAIL es del agente. |
-| `flow-playbook-sync`, `flow-playbook-compare` | `scripts/flow-playbook-*.mjs` | Diff con el playbook. | Su `SKILL.md` dice que `flow-pr` lo llama al terminar, pero `flow-pr` no lo llama. |
+| `flow-playbook-sync`, `flow-playbook-compare` | `scripts/flow-playbook-*.mjs` | Diff con el playbook. | `/flow-base` lo sugiere después de fusionar; nunca lo llama `/flow-pr`. |
 | `flow-request` | `scripts/flow-request.mjs` | Entrega a otro repo solo con aprobación. | — |
 
-- **`playbook/`** (8 documentos y `.agent/rules/playbook.md`): toda su evidencia es 🟡. Cubre seguridad, errores, testing, observabilidad, datos y despliegue; no cubre diseño general (3.1, 3.2, 3.4, 3.6, 3.7, 3.9), N+1, idempotencia, restricciones en la base ni CSRF.
-- **`test/`** (7 archivos, `npm test`): la mayoría comprueba el texto de los `SKILL.md` y los prompts; las de comportamiento son `flow-commit-unstage`, `flow-pr-temp` y `flow-pr-update-existing`. Ninguna cubre `TITLE`, `PROTECTED_BRANCHES` ni el árbol limpio de `flow-base`, y el repo no tiene CI que las corra.
+- **`playbook/`** (8 documentos y `.agent/rules/playbook.md`): toda su evidencia es 🟡. Desde FS27 cubre también diseño de módulos, N+1, idempotencia, CSRF, restricciones en la base y restaurar backups; sigue sin decir nada de Big O ni de usar el mismo build en todos los entornos.
+- **`test/`** (44 archivos, `npm test`): pruebas de comportamiento de cada compuerta de `/flow-commit`, `/flow-pr`, `/flow-review`, `/flow-check`, `/flow-ui` y `/flow-base`, y pruebas de texto de las skills sin script; `test/checklist-evidence.test.mjs` comprueba las citas de este documento. El CI (`.github/workflows/test.yml`) las corre en cada PR.
 
 ## Resumen
 
-| Bloque | flow-skills ✅ | 🟡 | ❌ | N/A | Gentle Shell ✅ | 🟡 | ❌ | N/A |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1. Antes de escribir | 0 | 3 | 3 | 0 | 0 | 6 | 0 | 0 |
-| 2. Legibilidad | 0 | 1 | 6 | 0 | 0 | 4 | 3 | 0 |
-| 3. Diseño y arquitectura | 0 | 3 | 7 | 0 | 0 | 2 | 8 | 0 |
-| 4. Manejo de errores | 0 | 6 | 1 | 0 | 0 | 0 | 7 | 0 |
-| 5. Testing | 0 | 5 | 3 | 0 | 0 | 7 | 1 | 0 |
-| 6. Seguridad | 0 | 13 | 1 | 0 | 0 | 8 | 6 | 0 |
-| 7. Datos y concurrencia | 0 | 4 | 2 | 0 | 0 | 2 | 3 | 1 |
-| 8. Control de versiones | 2 | 3 | 1 | 0 | 0 | 6 | 0 | 0 |
-| 9. Calidad automatizada | 0 | 4 | 1 | 0 | 0 | 3 | 2 | 0 |
-| 10. Dependencias | 0 | 3 | 1 | 0 | 0 | 1 | 3 | 0 |
-| 11. Observabilidad | 0 | 5 | 0 | 0 | 0 | 1 | 4 | 0 |
-| 12. Rendimiento | 0 | 3 | 3 | 0 | 0 | 1 | 5 | 0 |
-| 13. Configuración y despliegue | 0 | 4 | 1 | 0 | 0 | 1 | 2 | 2 |
-| 14. Documentación | 0 | 4 | 0 | 0 | 0 | 4 | 0 | 0 |
-| 15. Mantenibilidad | 0 | 3 | 2 | 0 | 0 | 3 | 2 | 0 |
-| 16. Trabajo con IA | 0 | 4 | 0 | 0 | 0 | 4 | 0 | 0 |
-| **Total (102)** | **2** | **68** | **32** | **0** | **0** | **53** | **46** | **3** |
+| Bloque | flow-skills ✅ | 🟡 | ❌ | N/A | Gentle Shell ✅ | 🟡 | ❌ | N/A | — |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1. Antes de escribir | 1 | 5 | 0 | 0 | 0 | 6 | 0 | 0 | 0 |
+| 2. Legibilidad | 0 | 8 | 0 | 0 | 0 | 4 | 3 | 0 | 1 |
+| 3. Diseño y arquitectura | 0 | 8 | 4 | 0 | 0 | 2 | 8 | 0 | 2 |
+| 4. Manejo de errores | 1 | 7 | 1 | 0 | 0 | 0 | 7 | 0 | 2 |
+| 5. Testing | 1 | 8 | 2 | 0 | 0 | 7 | 1 | 0 | 3 |
+| 6. Seguridad | 1 | 25 | 2 | 0 | 0 | 8 | 6 | 0 | 14 |
+| 7. Datos y concurrencia | 1 | 6 | 3 | 0 | 0 | 2 | 3 | 1 | 4 |
+| 8. Control de versiones | 3 | 3 | 0 | 0 | 0 | 6 | 0 | 0 | 0 |
+| 9. Calidad automatizada | 0 | 5 | 0 | 0 | 0 | 3 | 2 | 0 | 0 |
+| 10. Dependencias | 1 | 3 | 0 | 0 | 0 | 1 | 3 | 0 | 0 |
+| 11. Observabilidad | 0 | 6 | 0 | 0 | 0 | 1 | 4 | 0 | 1 |
+| 12. Rendimiento | 0 | 5 | 1 | 0 | 0 | 1 | 5 | 0 | 0 |
+| 13. Configuración y despliegue | 0 | 4 | 1 | 0 | 0 | 1 | 2 | 2 | 0 |
+| 14. Documentación | 0 | 4 | 0 | 0 | 0 | 4 | 0 | 0 | 0 |
+| 15. Mantenibilidad | 0 | 5 | 1 | 0 | 0 | 3 | 2 | 0 | 1 |
+| 16. Trabajo con IA | 0 | 6 | 1 | 0 | 0 | 4 | 0 | 0 | 3 |
+| 17. Interfaz y accesibilidad | 0 | 6 | 0 | 0 | 0 | 0 | 0 | 0 | 6 |
+| **Total (139)** | **9** | **114** | **16** | **0** | **0** | **53** | **46** | **3** | **37** |
 
-Las cuentas cubren las 102 prácticas evaluadas en FS15. Las 37 que agregó FS65 (139 en total) quedan sin evaluar y fuera de las cuentas hasta FS49.
+Las cuentas de `flow-skills` cubren las 139 prácticas, re-evaluadas contra el código en FS49b (bloques 1–8) y FS49c (bloques 9–17). La columna de Gentle Shell es informativa y conserva la evaluación de FS15: las 37 prácticas que sumó FS65 quedan «—».
 
-**Lectura:** casi todo lo que hacemos bien está **escrito**, no **exigido**. flow-skills solo garantiza dos prácticas (8.2 y 8.3), y ninguna con prueba. Gentle Shell exige cosas sobre el agente (qué puede tocar, qué comando puede correr), no sobre el código que entrega. La mayor parte de los 🟡 de flow-skills vienen del `playbook/`: guía para el producto, sin nada que la haga cumplir.
+**Lectura:** flow-skills ya **exige** nueve prácticas con un script que bloquea —pasos chicos y verificables (1.6), `catch` vacío (4.2), `fix` sin prueba (5.6), secretos (6.7), migraciones sin rollback (7.1), Conventional Commits (8.2), nada directo a `main` (8.3), PR chicos (8.4) y dependencias sin justificar (10.1)—, todas con prueba. Casi todo el resto es 🟡 porque la compuerta existe pero un veredicto `ok` o un chequeo sin declarar la pasa, o porque la práctica vive en el `playbook/` o en una skill. Quedan 16 ❌: 3.4, 3.6, 3.7, 3.9, 4.9, 5.3, 5.10, 6.19, 6.24, 7.7, 7.8, 7.9, 12.2, 13.2, 15.1 y 16.6.
 
-**Cobertura con `flow-*`** (columna `Cubierta por`, contada con un script sobre las 102 filas):
+**Cobertura con `flow-*`** (columna `Cubierta por`, contada con un script sobre las 139 filas):
 
-| Bloque | Exigida por un script hoy | Exigida al implementar su fila | Solo guía | Hueco | N/A |
-| --- | --- | --- | --- | --- | --- |
-| 1. Antes de escribir | 0 | 2 | 4 | 0 | 0 |
-| 2. Legibilidad | 0 | 4 | 3 | 0 | 0 |
-| 3. Diseño y arquitectura | 0 | 2 | 8 | 0 | 0 |
-| 4. Manejo de errores | 0 | 3 | 4 | 0 | 0 |
-| 5. Testing | 0 | 3 | 5 | 0 | 0 |
-| 6. Seguridad | 0 | 7 | 7 | 0 | 0 |
-| 7. Datos y concurrencia | 0 | 2 | 4 | 0 | 0 |
-| 8. Control de versiones | 2 | 4 | 0 | 0 | 0 |
-| 9. Calidad automatizada | 0 | 5 | 0 | 0 | 0 |
-| 10. Dependencias | 0 | 3 | 1 | 0 | 0 |
-| 11. Observabilidad | 0 | 0 | 5 | 0 | 0 |
-| 12. Rendimiento | 0 | 2 | 4 | 0 | 0 |
-| 13. Configuración y despliegue | 0 | 1 | 2 | 0 | 2 |
-| 14. Documentación | 0 | 3 | 1 | 0 | 0 |
-| 15. Mantenibilidad | 0 | 3 | 2 | 0 | 0 |
-| 16. Trabajo con IA | 0 | 2 | 2 | 0 | 0 |
-| **Total (102)** | **2** | **46** | **52** | **0** | **2** |
+| Bloque | Un script la exige o la avisa hoy | Guía o comando a pedido | Sin mecanismo |
+| --- | --- | --- | --- |
+| 1. Antes de escribir | 2 | 4 | 0 |
+| 2. Legibilidad | 5 | 3 | 0 |
+| 3. Diseño y arquitectura | 1 | 11 | 0 |
+| 4. Manejo de errores | 2 | 7 | 0 |
+| 5. Testing | 2 | 8 | 1 |
+| 6. Seguridad | 2 | 24 | 2 |
+| 7. Datos y concurrencia | 3 | 4 | 3 |
+| 8. Control de versiones | 4 | 2 | 0 |
+| 9. Calidad automatizada | 4 | 1 | 0 |
+| 10. Dependencias | 3 | 1 | 0 |
+| 11. Observabilidad | 0 | 6 | 0 |
+| 12. Rendimiento | 0 | 5 | 1 |
+| 13. Configuración y despliegue | 1 | 3 | 1 |
+| 14. Documentación | 2 | 2 | 0 |
+| 15. Mantenibilidad | 2 | 4 | 0 |
+| 16. Trabajo con IA | 4 | 2 | 1 |
+| 17. Interfaz y accesibilidad | 2 | 4 | 0 |
+| **Total (139)** | **39** | **91** | **9** |
 
-«Exigida» incluye los avisos mecánicos (un script encuentra el problema y lo muestra en `/flow-commit` o `/flow-pr`), no solo los bloqueos. Lo que queda como guía es juicio (nombres, cohesión, diseño): lo cubren `panel:calidad` al escribir y `/flow-review` al entregar, que exige un veredicto por cada candidato pero no puede garantizar el criterio.
+«Un script la exige o la avisa hoy» es la fila que empieza con `Hoy`: incluye los avisos mecánicos (un script encuentra el problema y lo muestra en `/flow-commit` o `/flow-pr`), no solo los bloqueos. Lo que queda como guía es juicio (nombres, cohesión, diseño) o el `playbook/`: lo cubren `panel:calidad` al escribir y `/flow-review` al entregar, que exige un veredicto por cada candidato pero no puede garantizar el criterio.
 
 ## Plan para los huecos
 
-Ordenado por impacto. Todas las filas están aprobadas y en `docs/ROADMAP.md`; FS32 se parte en FS32a, FS32b y FS32c. Los proyectos .NET quedan protegidos de bloqueos falsos por FS36, y FS37 los lleva al mismo nivel que Node. Momentos del flujo: `/flow-base` (arranque del ciclo), `/flow-next` (tomar la tarea), implementación, `/flow-commit`, `/flow-pr` o `/flow-ship` y después de fusionar. Regla de todas: la exigencia vive en el **script** del comando, no en el `SKILL.md`, para no depender de que el agente obedezca.
+Ordenado por impacto, como lo aprobó la persona en FS15; el estado es el de su fila en `docs/ROADMAP.md` (14-dic); FS32 se parte en FS32a, FS32b y FS32c. Los proyectos .NET quedan protegidos de bloqueos falsos por FS36, y FS37 los lleva al mismo nivel que Node. Momentos del flujo: `/flow-base` (arranque del ciclo), `/flow-next` (tomar la tarea), implementación, `/flow-commit`, `/flow-pr` o `/flow-ship` y después de fusionar. Regla de todas: la exigencia vive en el **script** del comando, no en el `SKILL.md`, para no depender de que el agente obedezca.
 
 | Fila | Momento | Mecanismo | Prácticas | Estado |
 | --- | --- | --- | --- | --- |
-| FS16 | `/flow-commit` | Secretos en el diff preparado: bloquea con `secret-detected`; avisa si `.gitignore` no cubre `.env` | 6.7, 8.6, 9.5 | Aprobada |
-| FS17 | Cada PR de este repo | Pruebas de `TITLE`, `PROTECTED_BRANCHES` y el árbol limpio de `flow-base`; CI mínimo en Ubuntu | 8.2, 8.3, 9.3 | Aprobada |
-| FS18 | `/flow-pr` | el antiguo comando de auditoría pasa a ser `/flow-check`: alcance real, códigos de salida coherentes, un esquema, recomendaciones desde la evidencia; núcleo agnóstico, comandos declarados por el proyecto y paquetes de conocimiento por lenguaje | 2.6, 4.5, 6.10, 9.1, 9.2 | Aprobada |
-| FS19 | `/flow-pr` | Evidencia atada al árbol, guardada fuera de él; si está vieja se vuelve a correr, nunca bloquea por eso | 9.1, 9.3, 16.4 | Aprobada |
-| FS20 | `/flow-pr` | `/flow-review`: prefiltro determinista, juicio sobre los candidatos y un veredicto por cada uno | Bloques 3, 4, 6 y 7; 8.5, 16.2 | Aprobada |
-| FS29 | `/flow-next` y `/flow-pr` | Criterios de aceptación verificables en la ficha y evidencia por criterio en el PR | 1.1, 1.2, 16.3 | Aprobada |
-| FS30 | `/flow-check` y `/flow-pr` | Migraciones destructivas y cambios de contrato detectados por script; nota de rollback o de migración obligatoria | 7.1, 7.6, 13.3, 14.2, 15.4 | Aprobada |
-| FS21 | `/flow-commit` y `/flow-pr` | Tamaño: acumulado de la rama, aviso a 450, bloqueo a 600 con excepción `sizeException` dada por la persona | 1.6, 8.1, 8.4 | Aprobada |
-| FS23a | `/flow-pr` | `fix` sin prueba, dependencias nuevas (justificación, licencia, lockfile) | 5.3, 5.6, 10.1-10.3 | Aprobada |
-| FS23b | `/flow-pr` | Avisos de documentación y de migración (cambio incompatible) | 14.4, 15.4 | Aprobada |
-| FS22 | `/flow-commit` | Reglas nuevas de `flow-refactor` sobre las líneas cambiadas; deuda como inventario | 2.3, 2.4, 2.7, 3.5, 4.2, 15.2, 15.3 | Aprobada |
-| FS32a-c | `/flow-pr` y `/flow-base` | `/flow-ui` sin atarse a ningún proyecto (`.flow/ui.json` y la vara de cada proyecto): reglas estáticas, Playwright con axe y capturas, lista de pantallas pendientes de revisión humana y comparación visual | 5.2 | Aprobada |
-| FS28 | `/flow-ship` | Encadena las compuertas, frena en la primera que bloquea y reusa la evidencia | — | Aprobada |
-| FS24 | `/flow-base` | Bloques de `AGENTS.md` versionados, con `panel:calidad` (incluye Dependabot o Renovate) | 1.3-1.5, 2.1, 2.2, 2.5, 5.5, 5.7, 5.8, 10.4, 14.1 | Aprobada |
-| FS33 | `/flow-check` | Excepciones con vencimiento y pruebas de cada regla de las compuertas | 15.3 | Aprobada |
-| FS25 | `/flow-pr` y `/flow-next` | ADR cuando el diff muestra una decisión de diseño | 3.10, 14.3 | Aprobada |
-| FS35 | `/flow-base` y después de fusionar | Releases y changelog con el mismo mecanismo en todos los proyectos | 15.4 | Aprobada |
-| FS31 | `/flow-check` | Presupuestos de rendimiento (peso del bundle) | 12.1 | Aprobada |
-| FS34 | `/flow-avance` | Métricas del ciclo: tamaño, compuertas que frenaron, excepciones, retrabajo, deuda | 15.1 | Aprobada |
-| FS26 | `/flow-base` | Sugiere `/flow-playbook-sync` después de fusionar; corrige su descripción | — | Aprobada |
-| FS27 | Implementación y `/flow-review` | Secciones nuevas del playbook: diseño, N+1, idempotencia, CSRF, restricciones en la base, restaurar backups | 3.1, 3.2, 3.7, 6.11, 7.3, 7.5, 7.6, 12.3 | Aprobada |
-| FS36 | `/flow-commit` y `/flow-pr` | Compatibilidad: ninguna compuerta bloquea ni da PASS falso en un proyecto que no conoce; lo no cubierto se informa | — | Aprobada |
-| FS37 | Todas las compuertas | Paquete .NET sobre el motor de FS18: soporte profundo de .NET y C# (dependencias, EF Core, Swagger, prefiltro, reglas, playbook); partida en FS37a–FS37d | 6.x, 7.1, 10.x, 15.4 | Aprobada |
+| FS16 | `/flow-commit` | Secretos en el diff preparado: bloquea con `secret-detected`; avisa si `.gitignore` no cubre `.env` | 6.7, 8.6, 9.5 | Completada |
+| FS17 | Cada PR de este repo | Pruebas de `TITLE`, `PROTECTED_BRANCHES` y el árbol limpio de `flow-base`; CI mínimo en Ubuntu | 8.2, 8.3, 9.3 | Completada |
+| FS18 | `/flow-pr` | el antiguo comando de auditoría pasa a ser `/flow-check`: alcance real, códigos de salida coherentes, un esquema, recomendaciones desde la evidencia; núcleo agnóstico, comandos declarados por el proyecto y paquetes de conocimiento por lenguaje | 2.6, 4.5, 6.10, 9.1, 9.2 | Completada |
+| FS19 | `/flow-pr` | Evidencia atada al árbol, guardada fuera de él; si está vieja se vuelve a correr, nunca bloquea por eso | 9.1, 9.3, 16.4 | Completada |
+| FS20 | `/flow-pr` | `/flow-review`: prefiltro determinista, juicio sobre los candidatos y un veredicto por cada uno | Bloques 3, 4, 6 y 7; 8.5, 16.2 | Completada |
+| FS29 | `/flow-next` y `/flow-pr` | Criterios de aceptación verificables en la ficha y evidencia por criterio en el PR | 1.1, 1.2, 16.3 | Completada |
+| FS30 | `/flow-check` y `/flow-pr` | Migraciones destructivas y cambios de contrato detectados por script; nota de rollback o de migración obligatoria | 7.1, 7.6, 13.3, 14.2, 15.4 | Completada |
+| FS21 | `/flow-commit` y `/flow-pr` | Tamaño: acumulado de la rama, aviso a 450, bloqueo a 600 con excepción `sizeException` dada por la persona | 1.6, 8.1, 8.4 | Completada |
+| FS23a | `/flow-pr` | `fix` sin prueba, dependencias nuevas (justificación, licencia, lockfile) | 5.3, 5.6, 10.1-10.3 | Completada |
+| FS23b | `/flow-pr` | Avisos de documentación y de migración (cambio incompatible) | 14.4, 15.4 | Completada |
+| FS22 | `/flow-commit` | Reglas nuevas de `flow-refactor` sobre las líneas cambiadas; deuda como inventario | 2.3, 2.4, 2.7, 3.5, 4.2, 15.2, 15.3 | Completada |
+| FS32a-c | `/flow-pr` y `/flow-base` | `/flow-ui` sin atarse a ningún proyecto (`.flow/ui.json` y la vara de cada proyecto): reglas estáticas, Playwright con axe y capturas, lista de pantallas pendientes de revisión humana y comparación visual | 5.2 | Completada |
+| FS28 | `/flow-ship` | Encadena las compuertas, frena en la primera que bloquea y reusa la evidencia | — | Completada |
+| FS24 | `/flow-base` | Bloques de `AGENTS.md` versionados, con `panel:calidad` (incluye Dependabot o Renovate) | 1.3-1.5, 2.1, 2.2, 2.5, 5.5, 5.7, 5.8, 10.4, 14.1 | Completada |
+| FS33 | `/flow-check` | Excepciones con vencimiento y pruebas de cada regla de las compuertas | 15.3 | Completada |
+| FS25 | `/flow-pr` y `/flow-next` | ADR cuando el diff muestra una decisión de diseño | 3.10, 14.3 | Completada |
+| FS35 | `/flow-base` y después de fusionar | Releases y changelog con el mismo mecanismo en todos los proyectos | 15.4 | Completada |
+| FS31 | `/flow-check` | Presupuestos de rendimiento (peso del bundle) | 12.1 | Completada |
+| FS34 | `/flow-avance` | Métricas del ciclo: tamaño, compuertas que frenaron, excepciones, retrabajo, deuda | 15.1 | Bloqueada |
+| FS26 | `/flow-base` | Sugiere `/flow-playbook-sync` después de fusionar; corrige su descripción | — | Completada |
+| FS27 | Implementación y `/flow-review` | Secciones nuevas del playbook: diseño, N+1, idempotencia, CSRF, restricciones en la base, restaurar backups | 3.1, 3.2, 3.7, 6.11, 7.3, 7.5, 7.6, 12.3 | Completada |
+| FS36 | `/flow-commit` y `/flow-pr` | Compatibilidad: ninguna compuerta bloquea ni da PASS falso en un proyecto que no conoce; lo no cubierto se informa | — | Completada |
+| FS37 | Todas las compuertas | Paquete .NET sobre el motor de FS18: soporte profundo de .NET y C# (dependencias, EF Core, Swagger, prefiltro, reglas, playbook); partida en FS37a–FS37d | 6.x, 7.1, 10.x, 15.4 | Completada |
 
-Fuera del plan: 13.2 y 13.5 son de la infraestructura de cada producto.
+Fuera del plan: 13.2 y 13.5 son de la infraestructura de cada producto. De los 16 ❌ que quedan (ver `Resumen`), solo 15.1 tiene fila (FS34, `Bloqueada`); el resto no tiene fila y crearla es decisión de la persona.
 
 ---
 
