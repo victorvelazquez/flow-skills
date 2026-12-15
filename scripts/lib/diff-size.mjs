@@ -148,7 +148,7 @@ export function sizeGate({ root, baseOid, headOid, sizeException = null }) {
   };
 }
 
-function remoteBase(root) {
+export function remoteBase(root) {
   const head = git(root, ["symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"]);
   if (head.ok && head.stdout.trim()) return head.stdout.trim();
   return ["origin/main", "origin/master"].find((ref) => git(root, ["rev-parse", "--verify", "-q", ref]).ok) ?? null;

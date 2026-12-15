@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-// flow-ship is instruction-only (no runtime script of its own): it chains the two verified transactions that already exist, /flow-commit and then /flow-pr,
+// flow-ship chains (its runtime scripts/flow-ship.mjs only picks the stage and verifies it; see flow-ship-script.test.mjs) the two verified transactions that already exist, /flow-commit and then /flow-pr,
 // each through its own named agent. Its contract is the text the agent reads, so the tests pin that text and the wiring that makes `/flow-ship` exist
 // (skill, prompt, package.json, README, roadmap). The decisions of the person (12 November): the chain stops before the merge (the person reviews the PR and merges),
 // nothing is asked in between because running the command is the confirmation, and a failing stage shows its blocker and stops.
@@ -161,4 +161,19 @@ test("the existing commands keep their one-time contracts: /flow-commit still ne
 
 test("the English rule of the repository: the skill and the prompt carry no Spanish prose", () => {
   for (const text of [SKILL(), PROMPT()]) assert.doesNotMatch(text, /\b(¿|¡|persona define|revisá|fusioná|corré)\b/i);
+});
+
+test("FS51: the skill and the prompt pick and verify each stage through the runtime, which resolves from the SKILL.md", () => {
+  const skill = SKILL();
+  const prompt = PROMPT();
+
+  assert.ok(existsSync(fileURLToPath(new URL("../../scripts/flow-ship.mjs", new URL("../skills/flow-ship/SKILL.md", import.meta.url)))));
+  for (const text of [skill, prompt]) {
+    assert.match(text, /`\.\.\/\.\.\/scripts\/flow-ship\.mjs`/);
+    assert.match(text, /`--verify-commit <head>`/);
+    assert.match(text, /`--verify-pr`/);
+  }
+  assert.match(skill, /## Runtime/);
+  assert.match(skill, /`nothing-to-ship`/);
+  assert.match(skill, /`staged-files`/);
 });
