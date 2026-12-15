@@ -85,7 +85,7 @@ Model routing (`model:` and `thinking:` lines) is local configuration added to t
 
 ## flow-next
 
-Instruction-only: no runtime script. It starts ONE task of the repo's own `docs/ROADMAP.md` and never delivers it: you run `/flow-commit` and `/flow-pr`. Typing `siguiente` in a repo that carries the Orquestación `registro` block is the same command.
+`scripts/flow-next.mjs` does the mechanical part (gate, selection, dependencies, the checkable readiness conditions, pending screens and the move to `En curso` with `--start <ID>`) and answers in JSON; the agent keeps the judgment. It starts ONE task of the repo's own `docs/ROADMAP.md` and never delivers it: you run `/flow-commit` and `/flow-pr`. Typing `siguiente` in a repo that carries the Orquestación `registro` block is the same command.
 
 | Command | What it does |
 | --- | --- |

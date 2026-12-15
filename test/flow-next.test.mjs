@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-// flow-next is instruction-only (no runtime script): its contract is the text the agent reads, so the tests pin that text and
+// The judgment of flow-next is the text the agent reads (its script is tested in flow-next-script.test.mjs), so the tests pin that text and
 // the wiring that makes `/flow-next` exist (skill, prompt, package.json, README).
 const root = (...p) => fileURLToPath(new URL(`../${p.join("/")}`, import.meta.url));
 const read = (...p) => readFileSync(root(...p), "utf8").replace(/\r\n/g, "\n");

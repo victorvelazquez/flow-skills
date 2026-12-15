@@ -220,6 +220,10 @@ export function readJsonFile(file) {
 
 // ─── Branch protection ────────────────────────────────────────────────────────
 
+// The base branch of a repository is the first of these that exists; /flow-base and /flow-next share the order.
+export const DEVELOPMENT_FALLBACK = ["dev", "develop", "development"];
+export const DEFAULT_BRANCH_ORDER = [...DEVELOPMENT_FALLBACK, "main", "master"];
+
 /**
  * Canonical list of protected branch names used at SCRIPT RUNTIME.
  *

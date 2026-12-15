@@ -35,6 +35,8 @@ import {
   offeredBlocks,
 } from "./lib/agents-blocks.mjs";
 import {
+  DEFAULT_BRANCH_ORDER,
+  DEVELOPMENT_FALLBACK,
   parseArgs,
   PROTECTED_BRANCHES as PROTECTED_BRANCH_NAMES,
 } from "./lib/helpers.mjs";
@@ -51,8 +53,6 @@ const TEMPLATES_DIR = path.join(
 const RELEASE_TEMPLATES_DIR = path.join(path.dirname(TEMPLATES_DIR), "release");
 
 const PROTECTED_BRANCHES = new Set(PROTECTED_BRANCH_NAMES);
-const DEVELOPMENT_FALLBACK = ["dev", "develop", "development"];
-const DEFAULT_BRANCH_ORDER = [...DEVELOPMENT_FALLBACK, "main", "master"];
 
 function output(obj) {
   process.stdout.write(JSON.stringify(obj, null, 2) + "\n");

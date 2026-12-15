@@ -48,6 +48,8 @@ export function roadmapRows(markdown) {
       estado: field("Estado").replace(/[*`_]/g, "").trim(),
       ficha: columns.includes("Ficha") ? field("Ficha") : "",
       notas: field("Notas"),
+      // Every column by name, so /flow-next reads `Entrega`, `Depende de` and `Resultado visible` too.
+      fields: Object.fromEntries(columns.map((name, at) => [name, values[at] ?? ""])),
     });
   }
   return rows;
@@ -76,10 +78,10 @@ export function fichaPath(row) {
   const fromNotes = row.notas.match(/Ficha:?\s*(`[^`]+`)/);
   if (fromNotes) return citedPath(fromNotes[1]);
   const fallback = `odd/tasks/${row.id}.md`;
-  return { cited: fallback, path: fallback };
+  return { cited: fallback, path: fallback, fallback: true };
 }
 
-function sectionBody(text, heading) {
+export function sectionBody(text, heading) {
   const lines = text.split(/\r?\n/);
   const start = lines.findIndex((line) => line.trimEnd() === heading);
   if (start < 0) return null;
@@ -88,7 +90,7 @@ function sectionBody(text, heading) {
 }
 
 // A top-level item owns its continuation lines and sub-bullets, so a recommendation written below it counts.
-function openItems(text) {
+export function openItems(text) {
   const items = [];
   for (const line of sectionBody(text, "## Abierto")) {
     if (/^(?:[-*]|\d+\.)\s+/.test(line)) items.push(line.replace(/^(?:[-*]|\d+\.)\s+/, "").trim());
@@ -102,7 +104,7 @@ function openItemProblem(text) {
   return index < 0 ? null : `has ## Abierto item ${index + 1} without a recommendation`;
 }
 
-function isInside(root, target) {
+export function isInside(root, target) {
   const relative = path.relative(root, target);
   return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative);
 }
