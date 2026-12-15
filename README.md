@@ -1,6 +1,6 @@
 # flow-skills
 
-Flow Skills is a collection of portable `flow-*` AI workflows for **Pi** (and Gentle Shell, which is built on Pi). Each skill is a `SKILL.md` that drives a deterministic Node runtime under `scripts/`, except `flow-avance`, `flow-learn`, `flow-next` and `flow-ship`, which are instruction-only.
+Flow Skills is a collection of portable `flow-*` AI workflows for **Pi** (and Gentle Shell, which is built on Pi). Each skill is a `SKILL.md` that drives a deterministic Node runtime under `scripts/`, except `flow-avance` and `flow-learn`, which are instruction-only.
 
 ## Layout
 
@@ -98,7 +98,7 @@ Before anything it checks the gate of the `ciclo` block (base branch, clean tree
 
 ## flow-ship
 
-Instruction-only: no runtime script. It chains the two verified transactions that already exist, `/flow-commit` and then `/flow-pr`, each through its own named agent (the agents of the manual step below must be installed). Running it is the confirmation: it asks nothing in between, except when `/flow-pr` blocks with `size-exceeded`, `regression-test-missing` or `dependency-unjustified`. Then it shows the gate, the data of the script and a motive already drafted from that data, and you choose to accept it, edit it or cancel; without your choice nothing is filled and nothing is published. `/flow-pr` asks the same way. Risk and screen reviews still need your own words. It stops at the pull request: you review it, wait for a green CI, merge it yourself and then run `/flow-base`.
+Its runtime `scripts/flow-ship.mjs` reads the Git state, says which stage comes next and verifies each stage (the commit with Git, the PR with `gh pr view`) in JSON; it runs no agent and writes nothing itself (the review prefilter stores its evidence in `.git/flow/`, as always). It chains the two verified transactions that already exist, `/flow-commit` and then `/flow-pr`, each through its own named agent (the agents of the manual step below must be installed). Running it is the confirmation: it asks nothing in between, except when `/flow-pr` blocks with `size-exceeded`, `regression-test-missing` or `dependency-unjustified`. Then it shows the gate, the data of the script and a motive already drafted from that data, and you choose to accept it, edit it or cancel; without your choice nothing is filled and nothing is published. `/flow-pr` asks the same way. Risk and screen reviews still need your own words. It stops at the pull request: you review it, wait for a green CI, merge it yourself and then run `/flow-base`.
 
 | Command | What it does |
 | --- | --- |

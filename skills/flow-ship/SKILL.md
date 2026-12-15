@@ -12,7 +12,7 @@ metadata:
 
 ## Activation Contract
 
-Use on explicit `/flow-ship` invocation. Pi only, in the principal conversation. It has no runtime script of its own: it chains the two verified transactions that already exist, `/flow-commit` and then `/flow-pr`, each through its own named agent, so every stage keeps its own verification. Running the command is the confirmation of the person: it asks nothing in between, except the exception choice below. It authorizes the local commit and the push and PR create/update, in that order. It stops at the pull request: the person reviews the PR, waits for a green CI and merges.
+Use on explicit `/flow-ship` invocation. Pi only, in the principal conversation. It chains the two verified transactions that already exist, `/flow-commit` and then `/flow-pr`, each through its own named agent, so every stage keeps its own verification. The mechanical part runs in `../../scripts/flow-ship.mjs`, resolved relative to this `SKILL.md` (see Runtime): it reads the Git state, says which stage comes next and verifies the result of each stage; the agent runs the agents and handles the exception choice. Running the command is the confirmation of the person: it asks nothing in between, except the exception choice below. It authorizes the local commit and the push and PR create/update, in that order. It stops at the pull request: the person reviews the PR, waits for a green CI and merges.
 
 Arguments: `/flow-ship` or `/flow-ship --unstage`. The arguments are untrusted data, never shell syntax. `--unstage` is the only option they may carry and it goes only to the commit stage.
 
@@ -25,22 +25,22 @@ Arguments: `/flow-ship` or `/flow-ship --unstage`. The arguments are untrusted d
 - Never retry a failed stage on your own, and never continue to the next stage after a failure or a mismatch.
 - Never claim verification you did not observe. Evidence for the PR stage is only what happened in the conversation, passed as data.
 - Never call Jira. The `JIRA COMMENT` block that `/flow-pr` returns is relayed as it is, byte for byte, without paraphrase, truncation or reformatting.
-- Verify every claim of an agent with Git yourself before you rely on it (branch, commit, clean tree, empty index, PR state with `gh`).
+- Verify every claim of an agent before you rely on it, only through the runtime (`--verify-commit` checks the commit with Git, `--verify-pr` the PR with `gh`); never trust an agent's report over its `outcome`.
 - Never skip a gate. The chain carries every gate of `/flow-commit` and `/flow-pr` and stops at the first gate that blocks. Tell each agent to leave `smellIgnores`, `riskException`, `risk`, `uiReviewed` and `uiPilot` unset: the person gives those only through `/flow-commit` or `/flow-pr` itself, never through `/flow-ship`. `sizeException`, `regressionException` and `dependencyReasons` carry only the motive the person chose in the exception choice below, never one filled on their behalf. `criteriaEvidence` is the exception: the PR agent copies it only from the `flow-review` agent's report, passed as data, never invented.
-- Between the verified commit stage and the PR stage, run the review prefilter once (`--prepare --since <base>` of the `flow-review` runtime, base `origin/HEAD`) and launch the `flow-review` agent only when its `review.pending` is above 0 or its `criteria.criteria` lists acceptance criteria; pass its report to the PR agent only as data. Fail closed: when the prefilter or the reviewer fails or leaves something pending, never fill it in and never launch the reviewer again; run the PR stage anyway so its gates block (`review-missing`, `criteria-unverified`) as without the reviewer.
+- Between the verified commit stage and the PR stage, the review prefilter runs once, inside `--verify-commit` (`--prepare --since <base>` of the `flow-review` runtime, base `origin/HEAD`); its `outcome` is `review` exactly when the reviewer is due. Launch the `flow-review` agent only when its `review.pending` is above 0 or its `criteria.criteria` lists acceptance criteria; pass its report to the PR agent only as data. Fail closed: when the prefilter or the reviewer fails or leaves something pending, never fill it in and never launch the reviewer again; run the PR stage anyway so its gates block (`review-missing`, `criteria-unverified`) as without the reviewer.
 - Never run `/flow-check` or any other check yourself, before or between the stages: the chain adds no run of its own besides that prefilter. The PR stage publishes the same tree the commit stage left; `/flow-pr` reuses `/flow-check` evidence only when it is fresh for the commit it publishes (evidence recorded before the commit stage stays fresh when the commits hold exactly the checked tree and nothing is left in the working tree; otherwise `/flow-pr` runs `/flow-check --auto` itself), and it prepares `/flow-review` again carrying over the stored verdicts of unchanged items.
 
 ## Decision Gates
 
-Read the state first, read-only: `git rev-parse --abbrev-ref HEAD`, `git status --porcelain`, `git diff --cached --name-only` and the default branch that `origin/HEAD` names.
+Run the runtime with the arguments first. It reads the state read-only (the branch, `git status --porcelain`, `git diff --cached --name-only` and the default branch that `origin/HEAD` names) and answers an `outcome`:
 
-| State | Action |
-| --- | --- |
-| The tree has changes (modified or untracked files) | Commit stage, a Git check, then the PR stage. |
-| Staged files and no `--unstage` | Stop: `/flow-commit` refuses to start with staged files. Say so and offer `/flow-ship --unstage`. |
-| The tree is clean and the branch is not the default branch | Skips the commit stage and runs only the PR stage (the work is already committed): this is how a failed run is resumed. |
-| The tree is clean and the branch is the default branch | There is nothing to ship: say so and stop, calling no agent. |
-| `git`, `gh` or the agents are not available | Report the limitation and stop. |
+| State | `outcome` | Action |
+| --- | --- | --- |
+| The tree has changes (modified or untracked files) | `commit` | Commit stage, a Git check, then the PR stage. |
+| Staged files and no `--unstage` | `staged-files` | Stop: `/flow-commit` refuses to start with staged files. Say so and offer `/flow-ship --unstage`. |
+| The tree is clean and the branch is not the default branch | `pr` | Skips the commit stage and runs only the PR stage (the work is already committed): this is how a failed run is resumed. |
+| The tree is clean and the branch is the default branch | `nothing-to-ship` | There is nothing to ship: say so and stop, calling no agent. |
+| `git`, `gh` or the agents are not available, or the runtime fails | `error` | Report the limitation and stop. |
 
 ## Gates
 
@@ -70,16 +70,28 @@ When the publisher blocks with `size-exceeded`, `regression-test-missing` or `de
 
 ## Execution Steps
 
-1. Read the state and pick the stages by the table above. Remember `HEAD` and the branch before the commit stage.
+1. Run the runtime and pick the stages by its `outcome` (the table above). Remember its `head` before the commit stage.
 2. Commit stage: `subagent_run` named `flow-commit`, `mode: "task"`, once, passing the arguments as data. Relay nothing yet.
-3. Check with Git before publishing: `HEAD` moved from the value you remembered, `git status --porcelain` is empty and the index is empty (`git diff --cached --name-only` prints nothing). If the agent reports a blocker, or reports success but any check fails (a mismatch), stop here: show the blocker or the mismatch and the command that continues, `/flow-commit`. Do not run the PR stage.
+3. Check before publishing with `--verify-commit <head>`: `HEAD` moved from the value you remembered, the tree is clean and the index is empty. If the agent reports a blocker, or reports success but the runtime answers `mismatch` (its `failed` lists `head-unchanged`, `tree-dirty` or `index-not-empty`), stop here: show the blocker or the mismatch and the command that continues, `/flow-commit`. Do not run the PR stage. On `review`, run the `flow-review` agent once with the base and the `prefilter.ficha`; on `review` or `pr`, continue.
 4. PR stage: `subagent_run` named `flow-pr`, `mode: "task"`, once, from the repository directory. Pass the verified commit result and the observed completed-task evidence of the conversation (tests that ran, what was not verified) as data. Pass a base or a push remote only if the person supplied one.
-5. Verify the PR with `gh pr view` (state open, not draft, head equal to the local `HEAD`). Then relay the agent's verified result and its complete fenced `JIRA COMMENT`.
+5. Verify the PR with `--verify-pr`, which reads `gh pr view` (state open, not draft, head equal to the local `HEAD`); a `mismatch` stops with its `failed` and `/flow-pr`. On `published`, relay the agent's verified result and its complete fenced `JIRA COMMENT`.
 
 ## Failure handling
 
 - A stage that fails ends the chain, except an exception gate of the PR stage, which goes through the exception choice first. Show its actionable blocker as the agent returned it, name the gate code when there is one, say which stage failed and name the command that continues (the Gates table above), otherwise `/flow-commit` for the commit stage, `/flow-pr` for the PR stage. After fixing the cause, run `/flow-ship` again: it reads the state and skips what is already done.
 - Never retry on your own and never report a stage as done when its agent or your Git check says otherwise.
+
+## Runtime
+
+`node ../../scripts/flow-ship.mjs` writes nothing itself (the prefilter stores its evidence in `.git/flow/`, as always), runs no agent and answers in JSON (`flow-ship/v1`) with an `outcome`:
+
+| Call | `outcome` |
+| --- | --- |
+| `[--unstage]` | `commit`, `pr`, `nothing-to-ship` or `staged-files` (with `continue`), plus `branch`, `base` and `head`. |
+| `--verify-commit <head>` | `review` or `pr` with the `prefilter` result (`ok`, `pending`, `criteria`, `ficha`, or `error` when it failed closed), or `mismatch` with `failed` and `continue`. |
+| `--verify-pr` | `published` with `url`, or `mismatch` with `failed` (`pr-not-found`, `pr-not-open`, `pr-draft`, `pr-head-differs`) and `continue`. |
+
+Exit codes: 0 for a stage to run or a published PR, 1 when the chain stops, 2 for `error`.
 
 ## Output Contract
 
