@@ -11,8 +11,8 @@ skills/          one folder per skill (SKILL.md + references/phases)
 scripts/         flow-*.mjs runtimes, with shared code in scripts/lib/
 core/            debt contract and backlog modules used by flow-debt and flow-refactor
 playbook/        shared engineering playbook used by flow-playbook-sync and flow-playbook-compare
-hosts/pi/        prompts (the /flow-* slash commands) and agent definitions
-package.json     Pi package manifest (declares skills and prompts)
+hosts/pi/        prompts (the /flow-* slash commands), the direct-command extension and agent definitions
+package.json     Pi package manifest (declares skills, prompts and the extension)
 ```
 
 ## Install in Pi
@@ -44,6 +44,8 @@ Pi reads the package in place; nothing is copied. Register this folder as a pack
 ```
 
 The `prompts` and `skills` lists are filters: only what you list is loaded. Omit them to load everything `package.json` declares. A skill gets a `/flow-*` slash command only if it has a prompt in `hosts/pi/prompts/`; today that is `flow-avance`, `flow-base`, `flow-commit`, `flow-learn`, `flow-next`, `flow-pr`, `flow-ship`, `flow-review` and `flow-playbook-sync`. `/flow-pr` sends you to `/flow-review` when it blocks with `review-missing`, and `/flow-base` suggests `/flow-playbook-sync`, so list them together when you filter.
+
+`/flow-check` and `/flow-debt` are not prompts: the extension `hosts/pi/extensions/flow-commands.js` runs their script directly, without a model turn, and shows its JSON result in the conversation (where the agent can read it later). `/flow-check` runs `--auto` by default and passes its modifiers through; `--init` first shows the `--detect` proposal and `--except` shows the exception, and each writes only after you confirm the dialog. `/flow-debt` runs only `list` (`list --status pending|done|promoted|all`); any other operation is refused and goes through the `flow-debt` skill. A settings filter without an `extensions` property loads it; `"extensions": []` turns it off.
 
 ### Agents (manual step)
 
