@@ -132,6 +132,31 @@ test("evidence of an unknown criterion, test evidence that is not a test file of
   assert.equal(gateError(repo, { title: "feat: other", criteriaEvidence: evidence }).code, "criteria-unverified");
 });
 
+test("a test ref with text after the path blocks showing the rejected ref and the bare-path form it expects (FS72)", () => {
+  const repo = taskRepo();
+  const withName = { id: "C1", kind: "test", ref: "test/a.test.mjs — 'loads' (asserts it)" };
+
+  const error = gateError(repo, { criteriaEvidence: [withName, evidence[1]] });
+
+  assert.equal(error.code, "criteria-unverified");
+  assert.equal(
+    error.message,
+    `Evidence of kind "test" must name a test file of the branch's head: C1 (ref "test/a.test.mjs — 'loads' (asserts it)"). ` +
+      `The ref holds only the file path, never a test name: {id, kind: "test", ref: "test/<file>"}.`,
+  );
+});
+
+test("a rejected ref that breaks its line or runs long is shown on one line and cut (FS72)", () => {
+  const repo = taskRepo();
+  const forged = { id: "C1", kind: "test", ref: `test/a.test.mjs\nforged: yes ${"x".repeat(200)}` };
+
+  const message = gateError(repo, { criteriaEvidence: [forged, evidence[1]] }).message;
+
+  assert.doesNotMatch(message, /[\n\r]/);
+  assert.match(message, /C1 \(ref "test\/a\.test\.mjs forged: yes x+…"\)/);
+  assert.ok(message.length < 400, `message has ${message.length} characters`);
+});
+
 // ─── Gate: covered ───────────────────────────────────────────────────────────
 
 test("full evidence covers the task with every criterion in ficha order", () => {

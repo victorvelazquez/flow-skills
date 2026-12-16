@@ -111,6 +111,12 @@ function fichaCandidates(id, cell) {
   return [...new Set([...cited, `odd/tasks/${id}.md`, ...(shared && shared !== id ? [`odd/tasks/${shared}.md`] : [])])];
 }
 
+// A rejected ref is echoed so the agent sees what it sent: on one line and cut, so it can never forge a line of the message.
+function shownRef(ref) {
+  const line = String(ref).replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/"/g, "'");
+  return line.length > 80 ? `${line.slice(0, 80)}…` : line;
+}
+
 // The C# items of `## Criterios` and the S# items of `## Specs`, in order.
 export function parseCriteria(text) {
   const criteria = [];
@@ -192,7 +198,8 @@ export function criteriaGate({ root, baseOid, headOid, title, branch, criteriaEv
   const notTests = evidence.filter((item) => item.kind === "test" && !(matchesAny(TEST_PATTERNS, item.ref) && existsAt(root, headOid, item.ref)));
   if (notTests.length)
     throw gateError(
-      `Evidence of kind "test" must name a test file of the branch's head: ${notTests.map((item) => item.id).join(", ")}.`,
+      `Evidence of kind "test" must name a test file of the branch's head: ${notTests.map((item) => `${item.id} (ref "${shownRef(item.ref)}")`).join(", ")}. ` +
+        `The ref holds only the file path, never a test name: {id, kind: "test", ref: "test/<file>"}.`,
       "criteria-unverified",
     );
   return { status: "COVERED", reason: null, task, ficha, criteria: criteria.map((id) => ({ id, kind: byId.get(id).kind, ref: byId.get(id).ref })) };

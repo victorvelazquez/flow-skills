@@ -52,3 +52,9 @@ test("the agent returns criteriaEvidence only from observed evidence, in its rep
 test("the agent states that --by reviewer is a declaration, not proof of who ran it", () => {
   assert.match(AGENT(), /`--by reviewer` is a declaration, not proof/);
 });
+
+test("criteriaEvidence of kind test carries only the bare test file path in ref (FS72)", () => {
+  const body = AGENT();
+  assert.match(body, /`ref` is only the repository-relative path of the test file/);
+  assert.match(body, /never a test name or a description/);
+});
