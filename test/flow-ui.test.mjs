@@ -215,3 +215,48 @@ test("the skills name /flow-ui, not /flow-refactor, as the design-system drift d
   assert.match(designSystem, /\| `\/flow-ui` \|[^\n]*design-system drift/);
   for (const text of skills) assert.doesNotMatch(text, /flow-refactor(?![^\n.]*\bnot\b)[^\n.]*\bdetects?\b[^\n.]*design-system drift/i);
 });
+
+test("flow-ui points to ui-design-system for the base rules instead of repeating them", () => {
+  const flowUi = fs.readFileSync(path.join(root, "skills/flow-ui/SKILL.md"), "utf8");
+  const repeatedBaseRules = [
+    "- focus visibility",
+    "- keyboard usability in critical flows",
+    "- no color-only meaning",
+    "- layout remains usable at supported widths",
+    "- visible labels\n",
+    "- visible labels for fields",
+    "- required states must exist where applicable",
+    "- responsive usability is mandatory",
+    "- accessibility minimums are mandatory",
+  ];
+  const ownRules = [
+    "never approve on your own",
+    "never a pass",
+    "- restricted/no-permission",
+    "- no placeholder-as-label misuse",
+    "- one clear primary action per view",
+    "- destructive actions must be explicit",
+  ];
+
+  assert.match(flowUi, /`\.\.\/ui-design-system\/SKILL\.md`/);
+  for (const rule of repeatedBaseRules) assert.ok(!flowUi.includes(rule), `flow-ui still repeats: ${rule.trim()}`);
+  for (const rule of ownRules) assert.ok(flowUi.includes(rule), `flow-ui lost its own rule: ${rule}`);
+});
+
+test("every base UI rule flow-ui delegates is written in ui-design-system", () => {
+  const designSystem = fs.readFileSync(path.join(root, "skills/ui-design-system/SKILL.md"), "utf8");
+  const delegatedRules = [
+    /\| \*\*Loading\*\* \|/,
+    /\| \*\*Empty\*\* \|/,
+    /\| \*\*Error\*\* \|/,
+    /\| \*\*Success\*\* \|/,
+    /reachable via `Tab`/,
+    /Focus indicator always visible/,
+    /Form fields have a visible `<label>` associated with them/,
+    /Color never the sole indicator/,
+    /No horizontal scroll/,
+    /Content never overlaps or clips/,
+  ];
+
+  for (const rule of delegatedRules) assert.match(designSystem, rule, `ui-design-system lacks delegated rule ${rule}`);
+});
