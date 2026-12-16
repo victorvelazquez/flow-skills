@@ -27,6 +27,7 @@ node "$SCRIPT" --verdict fixed --id c2
 node "$SCRIPT" --verdict ok --id c4 --by reviewer   # only the independent flow-review agent
 node "$SCRIPT" --verdict accepted --id c3 --reason "<the motive>"
 node "$SCRIPT" --verdict accepted --id r1 --reason "<the person's motive>" --by person
+node "$SCRIPT" --verdicts '[{"id":"c1","verdict":"ok","reason":"validated"},{"id":"r1","verdict":"fixed"}]'   # every verdict in one call
 node "$SCRIPT" --evidence                      # same scope modifiers as --prepare
 ```
 
@@ -41,6 +42,7 @@ Scope modifiers, as in `/flow-check`: `--since <ref>`, `--all`, `--scope <path>`
    - `fixed`: you changed that code and it is still flagged; a candidate that disappears after a fix needs no verdict;
    - `accepted`: the problem stays on purpose, always with `--reason <motive>`. In a high-risk review `accepted` is the person's decision: ask them, and record it with `--by person` only after they gave the motive. Never invent it.
    - `--by` signs the verdict: `agent` (the default), `person`, or `reviewer` for the independent `flow-review` agent (`hosts/pi/agents/flow-review.md`), which judges without the implementer's conversation and records only `ok` or `fixed`; the script refuses `accepted` from `--by reviewer` at any risk. `--by reviewer` is a declaration, not proof of who ran the script. `/flow-pr` shows the count per signature in `## Revisión`.
+   - Several verdicts go in ONE call: `--verdicts '<json>'`, a JSON array of `{id, verdict, reason}` with the same rules per entry; `--by` signs the whole batch. It is all or nothing: one invalid entry (an unknown id, a repeated id, `accepted` without `reason`, a field other than those three) refuses the batch, names its position (`verdict 2 (c2): …`) and stores none of it. With a `'` in a reason, pass the array through a quoted heredoc: `--verdicts "$(cat <<'EOF' … EOF)"`.
 4. After any edit, run `--prepare` again: verdicts of unchanged candidates carry over (even if the line moved); pairs of changed files start over.
 5. The review is done when the status is `COMPLETE`.
 
@@ -51,7 +53,7 @@ Scope modifiers, as in `/flow-check`: `--since <ref>`, `--all`, `--scope <path>`
 - `PENDING`: items without a verdict (`review.pending` counts them).
 - `COMPLETE`: every item has a verdict, or there was nothing to review (a documentation-only diff spends no tokens).
 - `UNCOVERED`: no pack with a `review` section covers the project: the review is «no cubierto» and blocks nothing. Files of an unknown language in a covered project are listed in `coverage.uncovered`. Today `node` and `dotnet` (C#: raw SQL interpolation, `AllowAnonymous`, empty catch, `BinaryFormatter`, secrets in `appsettings*.json`) have one. Data files are not scanned, except those a pattern asks for by `paths` (the `dotnet` secrets patterns read `appsettings*.json`); only those patterns judge them.
-- `ERROR` (exit 1): invalid input or a refused verdict; the stored review is left untouched.
+- `ERROR` (exit 1): invalid input or a refused verdict, or any refused entry of a `--verdicts` batch; the stored review is left untouched.
 
 `--evidence` reads `.git/flow/review-evidence.json` and changes nothing: `FRESH` when `head`, `tree` and the scope asked for match; `STALE` with `reasons` (`head changed`, `tree changed`, `scope changed`), which asks for another `--prepare`; `MISSING` when there is none. Verdicts are refused on a stale review.
 
