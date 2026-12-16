@@ -17,9 +17,17 @@
  *   node flow-ui.mjs --approve [--unit <ID>]
  */
 
-import { execSync } from "child_process";
-import { runSafe, parseArgs, exists, WALK_SKIP_DIRS, walkDir } from "./lib/helpers.mjs";
-import { addedLines, changedFiles, git, names } from "./lib/git-scope.mjs";
+import { parseArgs, exists, WALK_SKIP_DIRS, walkDir } from "./lib/helpers.mjs";
+import {
+  addedLines,
+  changedFiles,
+  changedNames,
+  changedScope,
+  git,
+  names,
+  safeSinceRef,
+  workingTreeNames,
+} from "./lib/git-scope.mjs";
 import { proposeUiConfig, readUiConfig, recordPendingScreens, uiFindings, UI_CONFIG_PATH } from "./lib/ui-rules.mjs";
 import { APPROVED_DIR, CAPTURES_DIR, approvedPath, runVisualReview } from "./lib/ui-visual.mjs";
 import process from "process";
@@ -369,7 +377,7 @@ function getScopeInfo(cwd, flags) {
     ? flags["module"]
     : null;
   const sinceRef = flags["since"] !== true && flags["since"] !== undefined
-    ? flags["since"]
+    ? safeSinceRef(String(flags["since"]))
     : null;
   const stagedOnly = flags["staged"] === true;
   const workingTreeOnly = flags["working-tree"] === true;
@@ -432,65 +440,15 @@ function getScopeInfo(cwd, flags) {
     const isGit = fs.existsSync(path.join(cwd, ".git"));
 
     if (isGit) {
-      const diffFilter = "--diff-filter=ACMRT";
-
       if (stagedOnly) {
-        // Only staged changes
-        const staged = runSafe(`git diff --name-only ${diffFilter} --cached`);
-        if (staged.ok && staged.output) {
-          files = staged.output.split("\n").filter(Boolean);
-          detectionMethod = "git-staged";
-        }
+        files = changedNames("--cached");
+        if (files.length > 0) detectionMethod = "git-staged";
       } else if (workingTreeOnly) {
-        // All working-tree changes: staged + unstaged + untracked
-        const staged = runSafe(`git diff --name-only ${diffFilter} --cached`);
-        const unstaged = runSafe(`git diff --name-only ${diffFilter}`);
-        const untracked = runSafe(`git ls-files --others --exclude-standard`);
-        const all = [
-          ...(staged.ok && staged.output ? staged.output.split("\n") : []),
-          ...(unstaged.ok && unstaged.output ? unstaged.output.split("\n") : []),
-          ...(untracked.ok && untracked.output ? untracked.output.split("\n") : []),
-        ].filter(Boolean);
-        files = [...new Set(all)];
+        files = workingTreeNames();
         detectionMethod = "git-working-tree";
       } else {
-        // Default flow: --since takes priority, then working-tree, then HEAD~1
-        if (sinceRef) {
-          const sinceDiff = runSafe(
-            `git diff --name-only ${diffFilter} ${sinceRef}...HEAD`,
-          );
-          if (sinceDiff.ok && sinceDiff.output) {
-            files = sinceDiff.output.split("\n").filter(Boolean);
-            detectionMethod = `git-since-${sinceRef}`;
-          }
-        }
-
-        // Fallback to working tree changes
-        if (files.length === 0) {
-          const staged = runSafe(`git diff --name-only ${diffFilter} --cached`);
-          const unstaged = runSafe(`git diff --name-only ${diffFilter}`);
-          const untracked = runSafe(`git ls-files --others --exclude-standard`);
-
-          const workingTreeFiles = [
-            ...(staged.ok && staged.output ? staged.output.split("\n") : []),
-            ...(unstaged.ok && unstaged.output ? unstaged.output.split("\n") : []),
-            ...(untracked.ok && untracked.output ? untracked.output.split("\n") : []),
-          ].filter(Boolean);
-
-          if (workingTreeFiles.length > 0) {
-            files = [...new Set(workingTreeFiles)];
-            detectionMethod = "git-working-tree";
-          }
-        }
-
-        // Fallback to last commit diff
-        if (files.length === 0) {
-          const lastDiff = runSafe(`git diff --name-only ${diffFilter} HEAD~1 HEAD`);
-          if (lastDiff.ok && lastDiff.output) {
-            files = lastDiff.output.split("\n").filter(Boolean);
-            detectionMethod = "git-diff-head";
-          }
-        }
+        const changed = changedScope(sinceRef);
+        if (changed.files.length > 0) ({ files, detectionMethod } = changed);
       }
 
       // Last resort: scan frontend directories (only in default mode, not staged/since/working-tree)
