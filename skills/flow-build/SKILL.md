@@ -121,9 +121,37 @@ Wait for user confirmation. Store `SCOPE` and `STANDARDS` (`standalone` or `play
 
 ---
 
-## Stage 3 — Execute Phases (LLM)
+## Stage 3 — Interview (LLM)
 
-Execute each phase in order. **Which file to read depends on `STANDARDS`.**
+Ask everything once, here, so the drafting runs without stopping. **Which phase file to read depends on `STANDARDS`** (table below).
+
+1. If Phase 0 applies, run it first: its audit pre-fills Phase 1, and its own questions are part of this interview.
+2. Read the phase file of each phase that will run (1 to 7, by the table) and ask its questions, phase by phase, in one interview. Use earlier answers to shape later questions (Phase 2 lists entities by the system type from Phase 1; Phases 4-6 adapt to the stack from Phase 3). Skip what the context or the playbook already answers.
+3. Also ask now the choices later phases would stop for: the AI tool the project uses (Phase 8.7), whether to initialize the framework (Phase 8.2.1), whether to run the optional Phases 9-10 (and, for Phase 10, its scope), and in Playbook mode the infrastructure tier Phase 6 reads.
+4. Skip each phase file's own gates ("Is this correct?", "ready/continue"): the person reviews once, in Stage 5.
+
+Never draft a document during the interview. Store every answer by phase and question number (`3.6`, `8.7`).
+
+---
+
+## Stage 4 — Draft (LLM)
+
+Phases 1 and 2 are drafted first, in order, because every later phase reads them. Then phases 3, 4, 5, 6 and 7 (by the table) are drafted in parallel, one subagent per phase when the host has subagents, otherwise one after another without asking. They only need the collected answers and the Phase 1-2 documents, never each other's output.
+
+- Each parallel drafter owns only its own documents (`architecture.md`, `specs/security.md`, `docs/code-standards.md`, `docs/testing.md`, the Phase 7 files) and never edits another's. It returns, as text, the section its phase adds to `ai-instructions.md`.
+- After they finish, a single writer composes `ai-instructions.md` from those sections, in phase order, because phases 3-5 all write that file and parallel edits would overwrite each other.
+- Phase 8 runs after, on the finished documents, and then the chosen Phases 9 and 10, in order.
+- Show progress per phase: `Phase N/10 drafted ✅`.
+
+---
+
+## Stage 5 — Final review (LLM)
+
+Show the person all the generated documents together, once: the list of files, and per file one line on what it holds and which answers it rests on. Apply the corrections they ask for and show only the changed files again. Never commit, push or publish: the documents stay in the working tree for the person to deliver.
+
+---
+
+## Phases
 
 ### Phase execution order
 
@@ -144,11 +172,9 @@ Execute each phase in order. **Which file to read depends on `STANDARDS`.**
 ### For each phase
 
 1. Read the correct phase file from `$PHASES` based on `STANDARDS`
-2. Follow its instructions exactly
+2. Follow its instructions, except its confirmation gates (Stage 3 step 4)
 3. Apply conditional blocks based on `PROJECT_TYPE`
 4. Generate the documents specified in the phase output section
-5. Wait for user confirmation before moving to the next phase
-6. Show progress: `Phase N/10 complete ✅ → Phase N+1: [name]`
 
 ---
 
@@ -157,6 +183,6 @@ Execute each phase in order. **Which file to read depends on `STANDARDS`.**
 - Never skip generating documents at the end of each phase
 - Never regenerate README.md before Phase 8 step 8.5
 - Phases 9-10 are optional: skip if project already has substantial code (detected in Phase 0)
-- Always re-read generated documents before moving to the next phase
+- Always re-read the Phase 1-2 documents before the parallel drafting, and every document before composing `ai-instructions.md` and before Phase 8
 - In Playbook mode: Phase 7 is always skipped — do not ask, do not execute
 - In Playbook mode: reference playbook documents instead of duplicating their content in generated docs

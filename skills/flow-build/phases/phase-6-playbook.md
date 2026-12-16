@@ -40,7 +40,7 @@ Tu elección: __
 
 ```
 El playbook define por defecto según el tier:
-[Mostrar según TIER seleccionado en Stage 2]
+[Mostrar según el TIER preguntado en la entrevista (Stage 3)]
 
 MVP:     dev (local) + production
 Product: dev (local) + staging + production  
