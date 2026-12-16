@@ -550,3 +550,162 @@ test("a .NET change raises high risk on migrations, auth, permission and policy 
   assert.equal(run.json.review.level, "light");
   assert.deepEqual(run.json.review.risk.signals, []);
 });
+
+const batch = (entries) => ["--verdicts", JSON.stringify(entries)];
+
+test("--verdicts records every verdict of the batch in one call; the review is COMPLETE when nothing is pending", () => {
+  const dir = repo();
+  write(dir, "src/load.js", UNSAFE);
+  review(dir, "--prepare");
+  const run = review(dir, ...batch([
+    { id: "c1", verdict: "ok", reason: "raw comes from a trusted file" },
+    { id: "c2", verdict: "accepted", reason: "sandboxed plugin code" },
+  ]));
+  assert.equal(run.status, 0, run.stdout);
+  assert.equal(run.json.mode, "verdicts");
+  assert.equal(run.json.status, "COMPLETE");
+  assert.equal(run.json.review.pending, 0);
+  const saved = stored(dir);
+  assert.equal(saved.status, "COMPLETE");
+  assert.deepEqual(
+    saved.review.candidates.map((c) => [c.id, c.verdict.value, c.verdict.reason, c.verdict.by]),
+    [
+      ["c1", "ok", "raw comes from a trusted file", "agent"],
+      ["c2", "accepted", "sandboxed plugin code", "agent"],
+    ],
+  );
+  assert.match(saved.review.candidates[1].verdict.at, /^\d{4}-\d{2}-\d{2}T/);
+});
+
+test("--by signs the whole batch: the reviewer records ok and fixed in one call", () => {
+  const dir = repo();
+  write(dir, "src/load.js", UNSAFE);
+  review(dir, "--prepare");
+  const run = review(dir, ...batch([{ id: "c1", verdict: "ok" }, { id: "c2", verdict: "fixed" }]), "--by", "reviewer");
+  assert.equal(run.status, 0, run.stdout);
+  assert.deepEqual(
+    stored(dir).review.candidates.map((c) => [c.id, c.verdict.value, c.verdict.reason, c.verdict.by]),
+    [
+      ["c1", "ok", null, "reviewer"],
+      ["c2", "fixed", null, "reviewer"],
+    ],
+  );
+});
+
+test("one invalid verdict refuses the whole batch with exit 1 and stores none of it", () => {
+  const dir = repo();
+  write(dir, "src/load.js", UNSAFE);
+  review(dir, "--prepare");
+  const before = storedBytes(dir);
+  const good = { id: "c1", verdict: "ok", reason: "fine" };
+  const cases = [
+    [["--verdicts", "not json"], /^--verdicts must be a JSON array of \{id, verdict, reason\}: /],
+    [["--verdicts", "{\"id\":\"c1\"}"], "--verdicts must be a non-empty JSON array of {id, verdict, reason}"],
+    [batch([]), "--verdicts must be a non-empty JSON array of {id, verdict, reason}"],
+    [["--verdicts"], "--verdicts must be a non-empty JSON array of {id, verdict, reason}"],
+    [batch([good, "c2"]), "verdict 2: must be an object {id, verdict, reason}"],
+    [batch([good, { id: "c2", verdict: "maybe" }]), "verdict 2 (c2): verdict must be ok, fixed or accepted"],
+    [batch([good, { verdict: "ok" }]), "verdict 2: needs an id, the candidate or pair id"],
+    [batch([good, { id: "c9", verdict: "ok" }]), "verdict 2 (c9): c9 is not a candidate or pair of the stored review"],
+    [batch([good, { id: "c2", verdict: "accepted" }]), "verdict 2 (c2): accepted needs a reason with the motive"],
+    [batch([good, { id: "c2", verdict: "accepted", reason: "  " }]), "verdict 2 (c2): accepted needs a reason with the motive"],
+    [batch([good, { id: "c1", verdict: "fixed" }]), "verdict 2 (c1): c1 appears twice in the batch"],
+    [batch([good, { id: "c2", verdict: "ok", by: "person" }]), "verdict 2 (c2): unknown field by: an entry has only id, verdict and reason, and --by signs the whole batch"],
+    [[...batch([good]), "--by", "boss"], "--by must be agent, person or reviewer"],
+    [[...batch([good]), "--verdict", "ok", "--id", "c1"], "use --verdict or --verdicts, not both"],
+  ];
+  for (const [args, error] of cases) {
+    const run = review(dir, ...args);
+    assert.equal(run.status, 1, args.join(" "));
+    assert.equal(run.json.status, "ERROR");
+    if (error instanceof RegExp) assert.match(run.json.error, error);
+    else assert.equal(run.json.error, error);
+    assert.equal(storedBytes(dir), before, args.join(" "));
+  }
+});
+
+for (const [risk, file] of [
+  ["normal", "src/load.js"],
+  ["high", "src/auth/load.js"],
+]) {
+  test(`a batch can never carry the reviewer's accepted, even with a motive (${risk} risk)`, () => {
+    const dir = repo();
+    write(dir, file, UNSAFE);
+    assert.equal(review(dir, "--prepare").json.review.risk.level, risk);
+    const before = storedBytes(dir);
+    const entries = [{ id: "c1", verdict: "ok" }, { id: "c2", verdict: "accepted", reason: "looks intentional" }];
+    for (const by of [["--by", "reviewer"], ["--by", "person", "--by", "reviewer"]]) {
+      const run = review(dir, ...batch(entries), ...by);
+      assert.equal(run.status, 1);
+      assert.equal(run.json.error, "verdict 2 (c2): the reviewer never records accepted: stop and ask the person, who records it with --by person");
+      assert.equal(storedBytes(dir), before);
+    }
+  });
+}
+
+test("in a high-risk batch, accepted must come from the person", () => {
+  const dir = repo();
+  write(dir, "src/auth/load.js", UNSAFE);
+  review(dir, "--prepare");
+  const before = storedBytes(dir);
+  const entries = [{ id: "r1", verdict: "ok" }, { id: "c1", verdict: "accepted", reason: "fine" }];
+  const byAgent = review(dir, ...batch(entries));
+  assert.equal(byAgent.status, 1);
+  assert.equal(byAgent.json.error, "verdict 2 (c1): high-risk review: accepted is the person's decision; record it with --by person after they give the motive");
+  assert.equal(storedBytes(dir), before);
+  const byPerson = review(dir, ...batch(entries), "--by", "person");
+  assert.equal(byPerson.status, 0, byPerson.stdout);
+  const saved = stored(dir).review;
+  assert.deepEqual([saved.pairs[0].verdict.value, saved.candidates[0].verdict.value, saved.candidates[0].verdict.by], ["ok", "accepted", "person"]);
+});
+
+test("a batch on a stale review is refused and stores nothing", () => {
+  const dir = repo();
+  write(dir, "src/load.js", UNSAFE);
+  review(dir, "--prepare");
+  write(dir, "src/load.js", `${UNSAFE}// more\n`);
+  const before = storedBytes(dir);
+  const run = review(dir, ...batch([{ id: "c1", verdict: "ok" }]));
+  assert.equal(run.status, 1);
+  assert.equal(run.json.error, "the stored review is stale (tree changed): run /flow-review --prepare again before recording verdicts");
+  assert.equal(storedBytes(dir), before);
+});
+
+test("the skill and the reviewer agent record verdicts in one --verdicts call", () => {
+  const skill = fs.readFileSync(path.join(root, "skills", "flow-review", "SKILL.md"), "utf8");
+  const agent = fs.readFileSync(path.join(root, "hosts", "pi", "agents", "flow-review.md"), "utf8");
+  assert.match(skill, /node "\$SCRIPT" --verdicts '\[/);
+  assert.match(agent, /--verdicts '<json>' --by reviewer/);
+});
+
+test("a batch refuses prototype keys, non-string ids and non-text reasons without storing anything", () => {
+  const dir = repo();
+  write(dir, "src/load.js", UNSAFE);
+  review(dir, "--prepare");
+  const before = storedBytes(dir);
+  const cases = [
+    ['[{"id":"c1","verdict":"ok","__proto__":{"by":"person"}}]', "verdict 1 (c1): unknown field __proto__: an entry has only id, verdict and reason, and --by signs the whole batch"],
+    ['[{"id":"c1","verdict":"ok","constructor":1}]', "verdict 1 (c1): unknown field constructor: an entry has only id, verdict and reason, and --by signs the whole batch"],
+    ['[{"id":"toString","verdict":"ok"}]', "verdict 1 (toString): toString is not a candidate or pair of the stored review"],
+    ['[{"id":1,"verdict":"ok"}]', "verdict 1: needs an id, the candidate or pair id"],
+    ['[{"id":"c1","verdict":"ok","reason":123}]', "verdict 1 (c1): reason must be text"],
+    ['[{"id":"c2","verdict":"accepted","reason":{}}]', "verdict 1 (c2): reason must be text"],
+  ];
+  for (const [json, error] of cases) {
+    const run = review(dir, "--verdicts", json);
+    assert.equal(run.status, 1, json);
+    assert.equal(run.json.error, error);
+    assert.equal(storedBytes(dir), before, json);
+  }
+});
+
+test("--verdict before --verdicts is refused too", () => {
+  const dir = repo();
+  write(dir, "src/load.js", UNSAFE);
+  review(dir, "--prepare");
+  const before = storedBytes(dir);
+  const run = review(dir, "--verdict", "ok", "--id", "c1", "--verdicts", '[{"id":"c1","verdict":"ok"}]');
+  assert.equal(run.status, 1);
+  assert.equal(run.json.error, "use --verdict or --verdicts, not both");
+  assert.equal(storedBytes(dir), before);
+});

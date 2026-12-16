@@ -10,6 +10,7 @@
  * Modes (every one prints `flow-review/v1`; any error exits 1):
  *   --prepare [--risk high] [--scope <path>] [--since <ref> | --all]
  *   --verdict <ok|fixed|accepted> --id <id> [--reason <text>] [--by agent|person|reviewer]
+ *   --verdicts '<json array of {id, verdict, reason}>' [--by agent|person|reviewer]
  *   --evidence [--scope <path>] [--since <ref> | --all]
  *
  * The review is stored bound to the tree in `.git/flow/review-evidence.json`;
@@ -155,7 +156,7 @@ function recommend(review, status) {
   if (status === "UNCOVERED") return ["No review pack covers this project: the review is «no cubierto» and blocks nothing."];
   const out = [];
   if (review.pending) {
-    out.push(`Judge the ${review.pending} pending item(s) against the checklist and record each with /flow-review --verdict <ok|fixed|accepted> --id <id>.`);
+    out.push(`Judge the ${review.pending} pending item(s) against the checklist and record them all in one call with /flow-review --verdicts '[{"id":"<id>","verdict":"<ok|fixed|accepted>","reason":"<text>"}]'.`);
   }
   if (review.risk.level === "high" && review.pending) {
     out.push("High-risk review: an accepted verdict needs the person's motive and --by person.");
@@ -284,36 +285,118 @@ function prepare(flags) {
   emit("prepare", status, { review, criteria: pendingCriteria(flags), evidence: { stored }, recommendations });
 }
 
-function verdict(flags) {
-  const given = flags.verdict;
-  if (!VERDICTS.includes(given)) throw new ReviewError("--verdict must be ok, fixed or accepted");
-  const id = value(flags, "id");
-  if (!id) throw new ReviewError("--verdict needs --id <candidate or pair id>");
+function signer(flags) {
   const by = "by" in flags ? flags.by : "agent";
   if (!AUTHORS.includes(by)) throw new ReviewError("--by must be agent, person or reviewer");
-  if (given === "accepted" && by === "reviewer") {
-    throw new ReviewError("the reviewer never records accepted: stop and ask the person, who records it with --by person");
-  }
-  const file = evidencePathFor(EVIDENCE_NAME);
+  return by;
+}
+
+/** The stored review, refused when it no longer matches HEAD and the working tree. */
+function freshRecord(file) {
   const record = readEvidence(file);
   if (!record) throw new ReviewError("no stored review: run /flow-review --prepare first");
   const reasons = treeReasons(record);
   if (reasons.length) {
     throw new ReviewError(`the stored review is stale (${reasons.join(", ")}): run /flow-review --prepare again before recording verdicts`);
   }
-  const { review } = record;
+  return record;
+}
+
+function refuseReviewerAccepted(given, by) {
+  if (given === "accepted" && by === "reviewer") {
+    throw new ReviewError("the reviewer never records accepted: stop and ask the person, who records it with --by person");
+  }
+}
+
+/**
+ * The rules every verdict obeys, single or in a batch: the item exists, accepted
+ * has a motive, the reviewer never accepts and in high risk only the person does.
+ * Returns the item it judges; `reasonName` words the error for each input form.
+ */
+function judgedItem(review, { given, id, reason, by }, reasonName) {
+  refuseReviewerAccepted(given, by);
   const item = items(review).find((entry) => entry.id === id);
   if (!item) throw new ReviewError(`${id} is not a candidate or pair of the stored review`);
-  const reason = value(flags, "reason")?.trim() || null;
-  if (given === "accepted" && !reason) throw new ReviewError("accepted needs --reason with the motive");
+  if (given === "accepted" && !reason) throw new ReviewError(`accepted needs ${reasonName} with the motive`);
   if (given === "accepted" && review.risk?.level === "high" && by !== "person") {
     throw new ReviewError("high-risk review: accepted is the person's decision; record it with --by person after they give the motive");
   }
-  item.verdict = { value: given, reason, by, at: new Date().toISOString() };
+  return item;
+}
+
+function storeVerdicts(mode, file, record, judged) {
+  const at = new Date().toISOString();
+  for (const { item, given, reason, by } of judged) item.verdict = { value: given, reason, by, at };
+  const { review } = record;
   review.pending = countPending(review);
   record.status = reviewStatus(review);
   writeEvidence(file, record);
-  emit("verdict", record.status, { review, evidence: { stored: file }, recommendations: recommend(review, record.status) });
+  emit(mode, record.status, { review, evidence: { stored: file }, recommendations: recommend(review, record.status) });
+}
+
+function verdict(flags) {
+  const given = flags.verdict;
+  if (!VERDICTS.includes(given)) throw new ReviewError("--verdict must be ok, fixed or accepted");
+  const id = value(flags, "id");
+  if (!id) throw new ReviewError("--verdict needs --id <candidate or pair id>");
+  const by = signer(flags);
+  refuseReviewerAccepted(given, by);
+  const file = evidencePathFor(EVIDENCE_NAME);
+  const record = freshRecord(file);
+  const verdictInput = { given, id, reason: value(flags, "reason")?.trim() || null, by };
+  const item = judgedItem(record.review, verdictInput, "--reason");
+  storeVerdicts("verdict", file, record, [{ item, ...verdictInput }]);
+}
+
+const BATCH_FIELDS = ["id", "verdict", "reason"];
+
+function parseBatch(raw) {
+  const shape = "--verdicts must be a non-empty JSON array of {id, verdict, reason}";
+  if (typeof raw !== "string") throw new ReviewError(shape);
+  let entries;
+  try {
+    entries = JSON.parse(raw);
+  } catch (err) {
+    throw new ReviewError(`--verdicts must be a JSON array of {id, verdict, reason}: ${err.message}`);
+  }
+  if (!Array.isArray(entries) || entries.length === 0) throw new ReviewError(shape);
+  return entries;
+}
+
+/** The entry as verdict input; any shape error names its position in the batch. */
+function batchEntry(entry, label) {
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) throw new ReviewError(`${label}: must be an object {id, verdict, reason}`);
+  if (typeof entry.id !== "string" || !entry.id) throw new ReviewError(`${label}: needs an id, the candidate or pair id`);
+  const named = `${label} (${entry.id})`;
+  const unknown = Object.keys(entry).find((key) => !BATCH_FIELDS.includes(key));
+  if (unknown) {
+    throw new ReviewError(`${named}: unknown field ${unknown}: an entry has only id, verdict and reason, and --by signs the whole batch`);
+  }
+  if (!VERDICTS.includes(entry.verdict)) throw new ReviewError(`${named}: verdict must be ok, fixed or accepted`);
+  if ("reason" in entry && typeof entry.reason !== "string") throw new ReviewError(`${named}: reason must be text`);
+  const reason = entry.reason?.trim() || null;
+  return { named, given: entry.verdict, id: entry.id, reason };
+}
+
+/** All or nothing: every entry passes the rules of --verdict before any is stored. */
+function verdicts(flags) {
+  if ("verdict" in flags) throw new ReviewError("use --verdict or --verdicts, not both");
+  const entries = parseBatch(flags.verdicts);
+  const by = signer(flags);
+  const file = evidencePathFor(EVIDENCE_NAME);
+  const record = freshRecord(file);
+  const seen = new Set();
+  const judged = entries.map((entry, index) => {
+    const { named, ...verdictInput } = batchEntry(entry, `verdict ${index + 1}`);
+    if (seen.has(verdictInput.id)) throw new ReviewError(`${named}: ${verdictInput.id} appears twice in the batch`);
+    seen.add(verdictInput.id);
+    try {
+      return { item: judgedItem(record.review, { ...verdictInput, by }, "a reason"), ...verdictInput, by };
+    } catch (err) {
+      throw new ReviewError(`${named}: ${err.message}`);
+    }
+  });
+  storeVerdicts("verdicts", file, record, judged);
 }
 
 /** FRESH when the stored review matches HEAD, the working tree and the scope asked for; STALE says why not. */
@@ -341,15 +424,17 @@ function evidence(flags) {
 }
 
 const USAGE =
-  "usage: flow-review.mjs --prepare [--risk high] | --verdict <ok|fixed|accepted> --id <id> [--reason <text>] [--by agent|person|reviewer] | --evidence" +
+  "usage: flow-review.mjs --prepare [--risk high] | --verdict <ok|fixed|accepted> --id <id> [--reason <text>] [--by agent|person|reviewer]" +
+  " | --verdicts '<json array of {id, verdict, reason}>' [--by agent|person|reviewer] | --evidence" +
   " (scope modifiers: --scope <path>, --since <ref>, --all)";
 
 function main() {
   const flags = parseArgs();
-  const mode = ["prepare", "verdict", "evidence"].find((name) => name in flags) || "usage";
+  const mode = ["prepare", "verdicts", "verdict", "evidence"].find((name) => name in flags) || "usage";
   try {
     moveToRoot(flags);
     if (mode === "prepare") return prepare(flags);
+    if (mode === "verdicts") return verdicts(flags);
     if (mode === "verdict") return verdict(flags);
     if (mode === "evidence") return evidence(flags);
     throw new ReviewError(USAGE);
