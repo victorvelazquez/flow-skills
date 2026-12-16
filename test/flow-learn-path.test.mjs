@@ -120,7 +120,10 @@ test("C3: chained and dangling junctions are rejected, and a vault reached throu
   fs.symlinkSync(path.join(home, "outside"), path.join(vault, "Fuga"), "junction");
   fs.symlinkSync(path.join(vault, "Fuga"), path.join(vault, "Chain"), "junction");
   fs.symlinkSync(path.join(home, "nope"), path.join(vault, "Dang"), "junction");
-  for (const rel of ["Chain/x.md", "Dang/x.md", "FUGA/x.md"]) assert.equal(run(home, "--path", rel).json.error.code, "outside-vault", rel);
+  // A differently-cased name only reaches the junction on a case-insensitive file system (Windows, macOS); on Linux `FUGA` is another folder inside the vault.
+  const caseInsensitive = fs.existsSync(path.join(vault, "FUGA"));
+  const escapes = caseInsensitive ? ["Chain/x.md", "Dang/x.md", "FUGA/x.md"] : ["Chain/x.md", "Dang/x.md"];
+  for (const rel of escapes) assert.equal(run(home, "--path", rel).json.error.code, "outside-vault", rel);
   fs.symlinkSync(vault, path.join(home, "vlink"), "junction");
   writeLearnConfig(home, { vault: path.join(home, "vlink") });
   assert.equal(run(home, "--path", "Seguridad/n.md").json.path, path.join(fs.realpathSync(vault), "Seguridad", "n.md"));
