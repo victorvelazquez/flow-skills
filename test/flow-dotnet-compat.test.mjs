@@ -41,15 +41,6 @@ function run(dir, env, script, ...args) {
   const result = spawnSync(process.execPath, [script, ...args], { cwd: dir, encoding: "utf8", env });
   return { code: result.status, json: JSON.parse(result.stdout) };
 }
-function canonical(value) {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
-  if (value && typeof value === "object")
-    return `{${Object.keys(value)
-      .sort()
-      .map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`)
-      .join(",")}}`;
-  return JSON.stringify(value);
-}
 
 // main pushed to a local bare origin behind a github.com URL, a fake `gh` with
 // no open PR, and a task branch with the uncommitted .NET project.
@@ -89,9 +80,8 @@ console.error("unexpected gh " + a.join(" ")); process.exit(1);
 function commitAll(repo) {
   const prepared = run(repo.dir, repo.env, flowCommit, "--prepare");
   assert.equal(prepared.code, 0, JSON.stringify(prepared.json));
-  const intent = { schema: "flow-commit/author-intent-v1", units: [{ ordinals: prepared.json.changes.map((_, i) => i), title: TITLE }] };
-  const payload = Buffer.from(canonical(intent)).toString("base64url");
-  const authored = run(repo.dir, repo.env, flowCommit, "--author-intent", "--handle", prepared.json.handle, "--payload-b64url", payload);
+  const ordinals = prepared.json.changes.map((_, i) => i).join(",");
+  const authored = run(repo.dir, repo.env, flowCommit, "--author-intent", "--handle", prepared.json.handle, "--unit", ordinals, "--title", TITLE);
   assert.equal(authored.code, 0, JSON.stringify(authored.json));
   const sealed = run(repo.dir, repo.env, flowCommit, "--seal", "--handle", authored.json.authoredHandle);
   assert.equal(sealed.code, 0, JSON.stringify(sealed.json));

@@ -43,26 +43,11 @@ function run(cwd, ...args) {
   return { status: result.status, json: JSON.parse(result.stdout) };
 }
 
-function canonical(value) {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
-  if (value && typeof value === "object")
-    return `{${Object.keys(value)
-      .sort()
-      .map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`)
-      .join(",")}}`;
-  return JSON.stringify(value);
-}
-
 function author(root, title, branchName) {
   const prepared = run(root, "--prepare").json;
   assert.equal(prepared.status, "ready");
-  const intent = {
-    schema: "flow-commit/author-intent-v1",
-    units: [{ ordinals: [0], title }],
-    ...(branchName === undefined ? {} : { branchName }),
-  };
-  const payload = Buffer.from(canonical(intent)).toString("base64url");
-  return run(root, "--author-intent", "--handle", prepared.handle, "--payload-b64url", payload);
+  const branch = branchName === undefined ? [] : ["--branch-name", branchName];
+  return run(root, "--author-intent", "--handle", prepared.handle, ...branch, "--unit", "0", "--title", title);
 }
 
 function snapshot(root) {

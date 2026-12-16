@@ -51,15 +51,12 @@ const ENV_WARNING = {
   message:
     ".gitignore does not cover .env: add it so local secrets never reach a commit.",
 };
-// 6000 Base64URL characters leave room for the executable path, handle, and
-// flags under Windows' conservative 8191-character command-line boundary.
-const MAX_PAYLOAD_B64URL_CHARS = 6000;
 const MAX_STORE_BYTES = 16 * 1024 * 1024;
 const MAX_UNITS = 100;
 const MAX_TITLE_BYTES = 256;
 const MAX_BODY_BYTES = 16 * 1024;
 const RECOVERABLE_AUTHOR_ERRORS = new Set([
-  "invalid-payload",
+  "invalid-cli",
   "invalid-intent",
   "coverage-mismatch",
   "invalid-branch",
@@ -1025,74 +1022,6 @@ function validateAuthorInput(document, state) {
   };
 }
 
-function decodeAuthorPayload(token) {
-  if (
-    typeof token !== "string" ||
-    !token ||
-    token.length > MAX_PAYLOAD_B64URL_CHARS ||
-    !/^[A-Za-z0-9_-]+$/.test(token)
-  )
-    throw new FlowError(
-      `Author payload must be unpadded Base64URL and at most ${MAX_PAYLOAD_B64URL_CHARS} characters.`,
-      "blocked",
-      "invalid-payload",
-    );
-  let bytes;
-  try {
-    bytes = Buffer.from(token, "base64url");
-  } catch {
-    throw new FlowError(
-      "Author payload is not valid Base64URL.",
-      "blocked",
-      "invalid-payload",
-    );
-  }
-  if (bytes.toString("base64url") !== token)
-    throw new FlowError(
-      "Author payload is not canonical Base64URL.",
-      "blocked",
-      "invalid-payload",
-    );
-  let text;
-  try {
-    text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-  } catch {
-    throw new FlowError(
-      "Author payload is not valid UTF-8.",
-      "blocked",
-      "invalid-payload",
-    );
-  }
-  let document;
-  try {
-    document = JSON.parse(text);
-  } catch {
-    throw new FlowError(
-      "Author payload is not valid JSON.",
-      "blocked",
-      "invalid-payload",
-    );
-  }
-  if (canonical(document) !== text)
-    throw new FlowError(
-      "Author payload JSON is not canonical.",
-      "blocked",
-      "invalid-payload",
-    );
-  return document;
-}
-
-function encodeAuthorPayload(document) {
-  const token = Buffer.from(canonical(document), "utf8").toString("base64url");
-  if (token.length > MAX_PAYLOAD_B64URL_CHARS)
-    throw new FlowError(
-      `Canonical author payload exceeds the ${MAX_PAYLOAD_B64URL_CHARS}-character cross-platform limit.`,
-      "blocked",
-      "invalid-payload",
-    );
-  return token;
-}
-
 export function prepareRepository({
   cwd = process.cwd(),
   now = Date.now(),
@@ -1167,11 +1096,34 @@ export function prepareRepository({
     head: state.head.slice(0, 12),
     protected: state.protected,
     changes: state.changes,
+    suggestedUnits: suggestUnits(state.changes),
     handle,
     ...unstagedField,
     ...warningsField,
     ...totalField,
   };
+}
+
+// FS54: a starting grouping for the author, by top-level folder and kind of
+// change. It is only a suggestion: the author regroups by purpose, and
+// validateAuthorInput still demands that every ordinal is covered once.
+function suggestUnits(changes) {
+  const units = new Map();
+  changes.forEach((change, ordinal) => {
+    const folder = change.path.includes("/") ? change.path.split("/")[0] : ".";
+    const status = `${change.indexStatus}${change.worktreeStatus}`;
+    const kind = status.includes("?") || status.includes("A")
+      ? "added"
+      : status.includes("D")
+        ? "deleted"
+        : status.includes("R")
+          ? "renamed"
+          : "modified";
+    const key = JSON.stringify([folder, kind]);
+    if (!units.has(key)) units.set(key, { ordinals: [], folder, change: kind });
+    units.get(key).ordinals.push(ordinal);
+  });
+  return [...units.values()];
 }
 
 // Seal and execute re-check these same content digests, so scanning the
@@ -1321,29 +1273,7 @@ function ignoredSmellsField(intent) {
   return intent.smellIgnores ? { ignoredSmells: intent.smellIgnores } : {};
 }
 
-export function encodeAuthorIntent(
-  handle,
-  document,
-  { now = Date.now() } = {},
-) {
-  const paths = storePaths(handle);
-  if (paths.phase !== "p3")
-    throw new FlowError(
-      "Payload construction requires a fresh prepare handle; prepare again.",
-      "blocked",
-      "invalid-handle",
-    );
-  const prepared = loadPrepared(paths, now);
-  validateAuthorInput(document, authorState(prepared));
-  return {
-    schema: AUTHOR_INPUT_SCHEMA,
-    status: "encoded",
-    payloadB64url: encodeAuthorPayload(document),
-    maxPayloadB64urlChars: MAX_PAYLOAD_B64URL_CHARS,
-  };
-}
-
-export function authorIntent(handle, payloadB64url, { now = Date.now() } = {}) {
+export function authorIntent(handle, document, { now = Date.now() } = {}) {
   const paths = storePaths(handle);
   let preparedAccepted = false;
   try {
@@ -1355,12 +1285,11 @@ export function authorIntent(handle, payloadB64url, { now = Date.now() } = {}) {
       );
     const prepared = loadPrepared(paths, now);
     preparedAccepted = true;
-    const input = decodeAuthorPayload(payloadB64url);
-    const intent = validateAuthorInput(input, authorState(prepared));
+    const intent = validateAuthorInput(document, authorState(prepared));
     const authored = {
       schema: "flow-commit/authored-v3",
       preparedHandle: handle,
-      payloadDigest: digest(payloadB64url),
+      inputDigest: digest(canonical(document)),
       intent,
     };
     const authoredBytes = Buffer.from(canonical(authored), "utf8");
@@ -1470,25 +1399,20 @@ export function sealHandle(handle, { now = Date.now() } = {}) {
       );
     const intent = authored.intent;
     validateAuthorInput(
-      decodeAuthorPayload(
-        Buffer.from(
-          canonical({
-            schema: AUTHOR_INPUT_SCHEMA,
-            ...(intent.branch.action === "create"
-              ? { branchName: intent.branch.name }
-              : {}),
-            units: intent.units.map((unit) => ({
-              ordinals: unit.paths.map((file) =>
-                prepared.changes.findIndex((change) => change.path === file),
-              ),
-              title: unit.title,
-              ...(unit.body === undefined ? {} : { body: unit.body }),
-            })),
-            ...(intent.smellIgnores ? { smellIgnores: intent.smellIgnores } : {}),
-          }),
-          "utf8",
-        ).toString("base64url"),
-      ),
+      {
+        schema: AUTHOR_INPUT_SCHEMA,
+        ...(intent.branch.action === "create"
+          ? { branchName: intent.branch.name }
+          : {}),
+        units: intent.units.map((unit) => ({
+          ordinals: unit.paths.map((file) =>
+            prepared.changes.findIndex((change) => change.path === file),
+          ),
+          title: unit.title,
+          ...(unit.body === undefined ? {} : { body: unit.body }),
+        })),
+        ...(intent.smellIgnores ? { smellIgnores: intent.smellIgnores } : {}),
+      },
       { ...state, smells: prepared.smells },
     );
     const request = {
@@ -2406,77 +2330,84 @@ export function executeHandle(
   }
 }
 
-function parseArgs(argv) {
-  if (argv.includes("--encode-author-intent")) {
-    const document = { schema: AUTHOR_INPUT_SCHEMA, units: [] };
-    let handle;
-    let current = null;
-    let ignore = null;
-    for (let index = 0; index < argv.length; index += 1) {
-      const key = argv[index];
-      if (key === "--encode-author-intent") continue;
-      if (ignore && key !== "--reason")
-        throw new FlowError(
-          "Each --ignore-smell must be followed by --reason.",
-          "blocked",
-          "invalid-cli",
-        );
-      const value = argv[++index];
-      if (!value || value.startsWith("--"))
-        throw new FlowError(
-          `Missing value for ${key}.`,
-          "blocked",
-          "invalid-cli",
-        );
-      if (key === "--handle" && !handle) handle = value;
-      else if (
-        key === "--branch-name" &&
-        !Object.hasOwn(document, "branchName")
-      )
-        document.branchName = value;
-      else if (key === "--unit") {
-        const ordinals = value
-          .split(",")
-          .map((entry) => (/^\d+$/.test(entry) ? Number(entry) : Number.NaN));
-        current = { ordinals, title: null };
-        document.units.push(current);
-      } else if (key === "--title" && current && current.title === null)
-        current.title = value;
-      else if (key === "--body" && current && !Object.hasOwn(current, "body"))
-        current.body = value;
-      else if (key === "--ignore-smell" && /^(.+):(\d+):([^:]+)$/.test(value)) {
-        const [, file, line, rule] = /^(.+):(\d+):([^:]+)$/.exec(value);
-        ignore = { path: file, line: Number(line), rule };
-      } else if (key === "--reason" && ignore) {
-        document.smellIgnores = [
-          ...(document.smellIgnores || []),
-          { ...ignore, reason: value },
-        ];
-        ignore = null;
-      } else
-        throw new FlowError(
-          `Unsupported, duplicate, or out-of-order encoder option: ${key}.`,
-          "blocked",
-          "invalid-cli",
-        );
+// FS54: the author intent travels as readable flags, so the agent authors in
+// one call; validateAuthorInput still checks every field against the prepare.
+function parseAuthorArgs(argv) {
+  const document = { schema: AUTHOR_INPUT_SCHEMA, units: [] };
+  let handle;
+  let current = null;
+  let ignore = null;
+  let operation = false;
+  for (let index = 0; index < argv.length; index += 1) {
+    const key = argv[index];
+    if (key === "--author-intent" && !operation) {
+      operation = true;
+      continue;
     }
-    if (
-      !handle ||
-      ignore ||
-      document.units.some((unit) => unit.title === null)
-    )
+    if (ignore && key !== "--reason")
       throw new FlowError(
-        "Encoder requires --handle, each --unit must be followed by --title, and each --ignore-smell by --reason.",
+        "Each --ignore-smell must be followed by --reason.",
         "blocked",
         "invalid-cli",
       );
-    return { "encode-author-intent": true, handle, document };
+    const value = argv[++index];
+    if (!value || value.startsWith("--"))
+      throw new FlowError(
+        `Missing value for ${key}.`,
+        "blocked",
+        "invalid-cli",
+      );
+    if (key === "--handle" && !handle) handle = value;
+    else if (
+      key === "--branch-name" &&
+      !Object.hasOwn(document, "branchName")
+    )
+      document.branchName = value;
+    else if (key === "--unit") {
+      const ordinals = value
+        .split(",")
+        .map((entry) => (/^\d+$/.test(entry) ? Number(entry) : Number.NaN));
+      current = { ordinals, title: null };
+      document.units.push(current);
+    } else if (key === "--title" && current && current.title === null)
+      current.title = value;
+    else if (key === "--body" && current && !Object.hasOwn(current, "body"))
+      current.body = value;
+    else if (key === "--ignore-smell" && /^(.+):(\d+):([^:]+)$/.test(value)) {
+      const [, file, line, rule] = /^(.+):(\d+):([^:]+)$/.exec(value);
+      ignore = { path: file, line: Number(line), rule };
+    } else if (key === "--reason" && ignore) {
+      document.smellIgnores = [
+        ...(document.smellIgnores || []),
+        { ...ignore, reason: value },
+      ];
+      ignore = null;
+    } else
+      throw new FlowError(
+        `Unsupported, duplicate, or out-of-order author option: ${key}.`,
+        "blocked",
+        "invalid-cli",
+      );
   }
+  if (
+    !handle ||
+    ignore ||
+    document.units.some((unit) => unit.title === null)
+  )
+    throw new FlowError(
+      "--author-intent requires --handle, each --unit must be followed by --title, and each --ignore-smell by --reason.",
+      "blocked",
+      "invalid-cli",
+    );
+  return { "author-intent": true, handle, document };
+}
+
+function parseArgs(argv) {
+  if (argv.includes("--author-intent")) return parseAuthorArgs(argv);
   const flags = {};
-  const valued = new Set(["handle", "payload-b64url"]);
+  const valued = new Set(["handle"]);
   const boolean = new Set([
     "prepare",
-    "author-intent",
     "seal",
     "execute",
     "unstage",
@@ -2516,7 +2447,6 @@ function parseArgs(argv) {
   }
   const operations = [
     flags.prepare,
-    flags["author-intent"],
     flags.seal,
     flags.execute,
   ].filter(Boolean).length;
@@ -2532,27 +2462,15 @@ function parseArgs(argv) {
       "blocked",
       "invalid-cli",
     );
-  if (flags.prepare && (flags.handle || flags["payload-b64url"]))
+  if (flags.prepare && flags.handle)
     throw new FlowError(
-      "--prepare accepts no handle or payload.",
+      "--prepare accepts no handle.",
       "blocked",
       "invalid-cli",
     );
   if (!flags.prepare && !flags.handle)
     throw new FlowError(
       "This operation requires --handle.",
-      "blocked",
-      "invalid-cli",
-    );
-  if (Boolean(flags["author-intent"]) !== Boolean(flags["payload-b64url"]))
-    throw new FlowError(
-      "--author-intent requires exactly one --payload-b64url value.",
-      "blocked",
-      "invalid-cli",
-    );
-  if (!flags["author-intent"] && flags["payload-b64url"])
-    throw new FlowError(
-      "--payload-b64url is valid only with --author-intent.",
       "blocked",
       "invalid-cli",
     );
@@ -2570,7 +2488,6 @@ function safeValidationMessage(error) {
       return "CLI operation requires a handle value.";
     return "CLI options are invalid.";
   }
-  if (error.code === "invalid-payload") return error.message;
   if (error.code === "coverage-mismatch")
     return "Intent path coverage does not match the prepared changes.";
   if (error.code === "invalid-branch")
@@ -2615,14 +2532,9 @@ function main() {
       document: prepareRepository({ unstage: Boolean(flags.unstage) }),
       exitCode: 0,
     };
-  if (flags["encode-author-intent"])
-    return {
-      document: encodeAuthorIntent(flags.handle, flags.document),
-      exitCode: 0,
-    };
   if (flags["author-intent"])
     return {
-      document: authorIntent(flags.handle, flags["payload-b64url"]),
+      document: authorIntent(flags.handle, flags.document),
       exitCode: 0,
     };
   if (flags.seal) return { document: sealHandle(flags.handle), exitCode: 0 };
@@ -2643,9 +2555,7 @@ if (
     process.stdout.write(`${JSON.stringify(document)}\n`);
     process.exitCode = exitCode;
   } catch (error) {
-    const authoringIntent =
-      process.argv.slice(2).includes("--author-intent") ||
-      process.argv.slice(2).includes("--encode-author-intent");
+    const authoringIntent = process.argv.slice(2).includes("--author-intent");
     const document = authoringIntent
       ? {
           status: "author-invalid",

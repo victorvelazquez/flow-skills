@@ -6,6 +6,8 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { authorIntent } from "../scripts/flow-commit.mjs";
+
 const script = path.join(
   path.dirname(fileURLToPath(import.meta.url)),
   "..",
@@ -56,16 +58,6 @@ function run(cwd, ...args) {
   return { status: result.status, json: JSON.parse(result.stdout) };
 }
 
-function canonical(value) {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
-  if (value && typeof value === "object")
-    return `{${Object.keys(value)
-      .sort()
-      .map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`)
-      .join(",")}}`;
-  return JSON.stringify(value);
-}
-
 function prepare(root) {
   const prepared = run(root, "--prepare").json;
   assert.equal(prepared.status, "ready");
@@ -76,14 +68,29 @@ function prepare(root) {
   return prepared.handle;
 }
 
-function author(root, handle, smellIgnores) {
-  const intent = {
-    schema: "flow-commit/author-intent-v1",
-    units: [{ ordinals: [0], title: TITLE }],
-    ...(smellIgnores === undefined ? {} : { smellIgnores }),
-  };
-  const payload = Buffer.from(canonical(intent)).toString("base64url");
-  return run(root, "--author-intent", "--handle", handle, "--payload-b64url", payload);
+function author(root, handle, smellIgnores = []) {
+  const ignores = smellIgnores.flatMap(({ path: file, line, rule, reason }) => [
+    "--ignore-smell",
+    `${file}:${line}:${rule}`,
+    "--reason",
+    reason,
+  ]);
+  return run(root, "--author-intent", "--handle", handle, "--unit", "0", "--title", TITLE, ...ignores);
+}
+
+// Shapes the --ignore-smell flags cannot express reach the same validation
+// through the exported authorIntent.
+function authorDocument(handle, smellIgnores) {
+  try {
+    authorIntent(handle, {
+      schema: "flow-commit/author-intent-v1",
+      units: [{ ordinals: [0], title: TITLE }],
+      smellIgnores,
+    });
+  } catch (error) {
+    return error;
+  }
+  return null;
 }
 
 function snapshot(root) {
@@ -133,37 +140,11 @@ test("an intent without smellIgnores reports no ignoredSmells", () => {
   assert.equal(Object.hasOwn(result.json, "ignoredSmells"), false);
 });
 
-test("the encoder carries --ignore-smell with its --reason", () => {
-  const root = repo();
-  const handle = prepare(root);
-  const encoded = run(
-    root,
-    "--encode-author-intent",
-    "--handle",
-    handle,
-    "--unit",
-    "0",
-    "--title",
-    TITLE,
-    "--ignore-smell",
-    "a.js:1:magic-number",
-    "--reason",
-    REASON,
-  );
-  assert.equal(encoded.status, 0);
-  assert.deepEqual(
-    JSON.parse(Buffer.from(encoded.json.payloadB64url, "base64url").toString("utf8")).smellIgnores,
-    [IGNORE],
-  );
-  const authored = run(root, "--author-intent", "--handle", handle, "--payload-b64url", encoded.json.payloadB64url);
-  assert.equal(authored.json.status, "authored");
-});
-
-test("the encoder rejects --ignore-smell without a following --reason", () => {
+test("author-intent rejects --ignore-smell without a following --reason", () => {
   const root = repo();
   const encoded = run(
     root,
-    "--encode-author-intent",
+    "--author-intent",
     "--handle",
     prepare(root),
     "--unit",
@@ -185,15 +166,30 @@ const invalid = {
   "a multiline reason": [{ ...IGNORE, reason: "first\nsecond" }],
   "a carriage return": [{ ...IGNORE, reason: "first\rsecond" }],
   "a tab": [{ ...IGNORE, reason: "first\tsecond" }],
-  "an empty reason": [{ ...IGNORE, reason: "" }],
   "a blank reason": [{ ...IGNORE, reason: "   " }],
   "a 501-character reason": [{ ...IGNORE, reason: "r".repeat(501) }],
   "a duplicate entry": [IGNORE, { ...IGNORE, reason: "again" }],
+};
+
+const shapeOnly = {
+  "an empty reason": [{ ...IGNORE, reason: "" }],
   "an extra key": [{ ...IGNORE, until: "2027-01-01" }],
   "a missing reason": [{ path: "a.js", line: 1, rule: "magic-number" }],
   "a string line": [{ ...IGNORE, line: "1" }],
   "a numeric reason": [{ ...IGNORE, reason: 5 }],
 };
+
+for (const [name, smellIgnores] of Object.entries(shapeOnly)) {
+  test(`smellIgnores with ${name} is invalid-intent and leaves the repository unchanged`, () => {
+    const root = repo();
+    const handle = prepare(root);
+    const before = snapshot(root);
+    const error = authorDocument(handle, smellIgnores);
+    assert.equal(error?.code, "invalid-intent");
+    assert.match(error.message, /^smellIgnores entry 1 /);
+    assert.deepEqual(snapshot(root), before);
+  });
+}
 
 for (const [name, smellIgnores] of Object.entries(invalid)) {
   test(`smellIgnores with ${name} is invalid-intent and leaves the repository unchanged`, () => {
@@ -215,10 +211,9 @@ for (const [name, smellIgnores] of Object.entries(invalid)) {
 for (const [name, smellIgnores] of Object.entries({ "an empty list": [], "an object": IGNORE })) {
   test(`smellIgnores as ${name} is invalid-intent`, () => {
     const root = repo();
-    const { status, json } = author(root, prepare(root), smellIgnores);
-    assert.equal(status, 1);
-    assert.equal(json.error.code, "invalid-intent");
-    assert.equal(json.error.message, "Intent smellIgnores must be a non-empty list.");
+    const error = authorDocument(prepare(root), smellIgnores);
+    assert.equal(error?.code, "invalid-intent");
+    assert.match(error.message, /^smellIgnores must be a non-empty list/);
   });
 }
 
@@ -248,11 +243,10 @@ test("tampering with a sealed smell ignore fails with sealed-tamper", () => {
   assert.equal(fs.existsSync(store(sealed.executeHandle)), false);
 });
 
-test("tab, U+2028, string line and case-changed rule are invalid-intent without changes", () => {
+test("tab, U+2028 and case-changed rule are invalid-intent without changes", () => {
   for (const bad of [
     { ...IGNORE, reason: "a\tb" },
     { ...IGNORE, reason: "a\u2028b" },
-    { ...IGNORE, line: "1" },
     { ...IGNORE, rule: "Magic-number" },
   ]) {
     const root = repo();
