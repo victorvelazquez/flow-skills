@@ -5,11 +5,11 @@
  * the working tree. Nothing here knows any ecosystem.
  */
 
-import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
+import { runCommand } from "./run-command.mjs";
 
 const MAX_SCAN_BYTES = 1024 * 1024;
 const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
@@ -20,9 +20,8 @@ export class ScopeError extends Error {}
 const value = (flags, name) => (typeof flags[name] === "string" ? flags[name] : null);
 
 export function git(args, { allowFail = false } = {}) {
-  const result = spawnSync("git", ["-c", "core.quotePath=false", ...args], {
+  const result = runCommand("git", ["-c", "core.quotePath=false", ...args], {
     cwd: process.cwd(),
-    encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
   });
   if (result.status !== 0) {

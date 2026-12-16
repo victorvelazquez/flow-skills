@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 
 import { randomBytes } from "node:crypto";
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { execute, failureResult } from "./lib/flow-pr-executor.mjs";
+import { runCommand } from "./lib/run-command.mjs";
 import {
   blankEffects,
   identity,
@@ -93,12 +93,8 @@ function write(value) {
   process.exitCode = value.exit;
 }
 function runGit(args, options = {}) {
-  const value = spawnSync("git", args, {
-    encoding: "utf8",
-    shell: false,
-    ...options,
-  });
-  return value.status === 0 && !value.error ? value.stdout.trim() : "";
+  const value = runCommand("git", args, options);
+  return value.ok ? value.stdout.trim() : "";
 }
 function expiresAt(createdAt) {
   return new Date(Date.parse(createdAt) + HANDLE_TTL_MS).toISOString();
