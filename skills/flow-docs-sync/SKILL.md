@@ -49,6 +49,16 @@ node "$SCRIPT" --auto --dry-run
 - regenerate Mermaid diagrams when relevant
 - run `--update-cache` after doc updates are completed
 
+## Parallel updates
+
+The changed docs never read each other's new content, so they can be updated at the same time.
+
+- With 1 or 2 documents, the main agent updates them itself, one after another: a subagent would cost more than it saves.
+- With 3 or more documents, update them with one subagent per document, in parallel, when the host has subagents; otherwise the main agent updates them one after another without asking.
+- Each writer owns only its own document and never edits another file. Its task names the document, the reason the script gave for the change, and the rules of this skill (incremental edits only, preserve unchanged content and format, regenerate Mermaid diagrams when relevant).
+- Each writer returns what it changed, or why it could not. The main agent reads every result before going on.
+- Run `--update-cache` once, only after every writer finished its document. If a writer failed, fix or report that document and leave the cache as it is.
+
 ## Response Rules
 
 - If `--auto` says there are no changes, report docs are already synchronized
@@ -70,4 +80,5 @@ node "$SCRIPT" --update-cache
 
 - NEVER rewrite whole docs when incremental updates are enough
 - NEVER run `--update-cache` before doc updates are actually finished
+- NEVER run `--update-cache` while a document is unfinished or a writer failed
 - NEVER manually recreate diff/cache logic when `--auto` can do it
