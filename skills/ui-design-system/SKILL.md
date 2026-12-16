@@ -71,6 +71,7 @@ Every data-display component MUST handle these states:
 
 ### Keyboard Navigation
 - All interactive elements reachable via `Tab`
+- Focus indicator always visible on interactive elements
 - `Enter` / `Space` activates buttons and links
 - `Escape` closes modals, drawers, popovers
 - Focus trapped inside modals while open
@@ -84,7 +85,7 @@ Every data-display component MUST handle these states:
 - Tables use `<table>` / `<thead>` / `<tbody>` / `<th>` with `scope`
 
 ### Labels & Descriptions
-- Every `<input>` has an associated `<label>` (or `aria-label` / `aria-labelledby`)
+- Form fields have a visible `<label>` associated with them (`for`/`id` or wrapping); `aria-label` / `aria-labelledby` only for controls without visible text
 - Icon-only buttons have `aria-label`
 - Images have meaningful `alt` text (empty `alt=""` if decorative)
 - Error messages linked via `aria-describedby`
@@ -116,6 +117,7 @@ Default breakpoint scale (Tailwind-compatible):
 ### Responsive Rules
 - Mobile-first: write base styles for mobile, override with `md:` / `lg:` breakpoints
 - No horizontal scroll on any viewport ≥ 320px
+- Content never overlaps or clips at supported widths
 - Touch targets ≥ 44×44px on touch devices
 - Tables: horizontal scroll wrapper on mobile, not collapsed layout
 - Modals: full-screen on mobile (`< 640px`), centered dialog on larger

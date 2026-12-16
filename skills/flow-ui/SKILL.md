@@ -176,7 +176,7 @@ Use when `docs/ui-guide.md` does not exist.
 
 Validate only against:
 
-- global baseline rules in this skill
+- the base rules of `../ui-design-system/SKILL.md` and the baseline rules of this skill
 - project-visible internal consistency
 - `docs/ui-review-checklist.md` if it exists without a guide
 
@@ -205,6 +205,8 @@ Avoid broad repo exploration outside UI scope.
 
 ## What to validate
 
+The base rules live in `../ui-design-system/SKILL.md` (resolved relative to this `SKILL.md`): the loading, empty, error and success states, accessibility (keyboard, focus, semantics, labels, contrast, color-only meaning, dynamic content), responsive behavior and design tokens. Read it and validate against it; the checks below only add what it does not cover.
+
 ### Layout and hierarchy
 
 - page structure is clear
@@ -220,18 +222,13 @@ Avoid broad repo exploration outside UI scope.
 
 ### Required states
 
-Check whether applicable states exist:
+Besides the states of `ui-design-system`, check whether these exist where applicable:
 
-- loading
-- empty
-- error
-- success
 - disabled
 - restricted/no-permission
 
 ### Forms
 
-- visible labels
 - clear validation
 - logical grouping
 - no placeholder-as-label misuse
@@ -242,18 +239,6 @@ Check whether applicable states exist:
 - row actions are predictable
 - empty/search/filter behavior is consistent
 
-### Accessibility
-
-- focus visibility
-- keyboard usability in critical flows
-- labels and semantics
-- no color-only meaning
-
-### Responsive behavior
-
-- layout remains usable at supported widths
-- content does not overlap or become unusable
-
 ### Consistency with guide
 
 - the implementation matches the project guide if present
@@ -261,18 +246,14 @@ Check whether applicable states exist:
 
 ## Baseline rules fallback
 
-Use these only when project rules are missing or incomplete:
+Use these, together with the base rules of `ui-design-system`, only when project rules are missing or incomplete:
 
 - one clear primary action per view
 - consistent spacing and hierarchy
-- visible labels for fields
-- required states must exist where applicable
 - avoid arbitrary visual variants
 - shared components before custom duplicates
 - destructive actions must be explicit
 - long flows should not be hidden inside modals without strong reason
-- responsive usability is mandatory
-- accessibility minimums are mandatory
 
 ## Classification of findings
 
