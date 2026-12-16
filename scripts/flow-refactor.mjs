@@ -3,11 +3,11 @@
  * flow-refactor.mjs — Deterministic, read-only smell detection and draft output.
  */
 
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { parseArgs } from "./lib/helpers.mjs";
+import { runCommand } from "./lib/run-command.mjs";
 import { getScopeInfo } from "./lib/scope.mjs";
 import {
   compareFindings,
@@ -23,7 +23,7 @@ const portablePath = (value) =>
   value.split("/").every((part) => part && part !== "." && part !== "..");
 
 function git(args) {
-  const result = spawnSync("git", args, { encoding: "utf8" });
+  const result = runCommand("git", args);
   return result.status === 0 ? result.stdout : null;
 }
 

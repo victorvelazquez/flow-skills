@@ -1,8 +1,8 @@
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
 import { matchesAny } from "./flow-check-packs.mjs";
+import { runCommand } from "./run-command.mjs";
 
 // Size of the handwritten diff: the size gate of /flow-pr and the branch total
 // of /flow-commit. Lockfiles, generated files and tests are not handwritten, so
@@ -49,8 +49,8 @@ const MAX_OUTPUT = 64 * 1024 * 1024;
 const gateError = (message, code) => Object.assign(new Error(message), { code });
 
 function git(root, args) {
-  const result = spawnSync("git", ["-C", root, ...args], { encoding: "utf8", shell: false, maxBuffer: MAX_OUTPUT });
-  return { ok: result.status === 0 && !result.error, stdout: result.stdout || "" };
+  const { ok, stdout } = runCommand("git", ["-C", root, ...args], { maxBuffer: MAX_OUTPUT });
+  return { ok, stdout };
 }
 
 /** The exclusion patterns: the defaults plus the `exclude` list of `.flow/size.json`. */

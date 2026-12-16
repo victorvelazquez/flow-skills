@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { runCommand } from "./run-command.mjs";
 import {
     blankEffects,
     canonical,
@@ -169,21 +169,7 @@ function drift(phase, expected, observed, facts, effects) {
     });
 }
 function run(command, args, options = {}) {
-    const value = spawnSync(command, args, {
-        cwd: options.cwd,
-        input: options.input,
-        encoding: "utf8",
-        shell: false,
-        env: options.env || process.env,
-    });
-    return {
-        ok: value.status === 0 && !value.error,
-        stdout: value.stdout || "",
-        stderr: value.stderr || value.error?.message || "",
-        status: value.status,
-        signal: value.signal,
-        error: value.error || null,
-    };
+    return runCommand(command, args, { cwd: options.cwd, input: options.input, env: options.env });
 }
 function effect(state, before, after) {
     return { state, before, after };

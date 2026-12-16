@@ -1,4 +1,3 @@
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -6,6 +5,7 @@ import path from "node:path";
 import { DEFAULT_EXCLUDE, TEST_PATTERNS } from "./diff-size.mjs";
 import { detectPacks, loadPacks, matchesAny, scanAddedLines, scanRemovedLines } from "./flow-check-packs.mjs";
 import { hasBreakingFooter, parseConventionalSubject } from "./flow-pr-drafting.mjs";
+import { runCommand } from "./run-command.mjs";
 
 // Rules of /flow-pr over the diff of the branch: a `fix` brings a new test, and
 // every new dependency brings the person's reason. Manifests, lockfiles and the
@@ -30,8 +30,8 @@ const isAdr = (file) => /^docs\/adr\/\d{4}-[^/]+\.md$/.test(file) && !file.start
 const gateError = (message, code) => Object.assign(new Error(message), { code });
 
 function git(root, args) {
-  const result = spawnSync("git", ["-C", root, ...args], { encoding: "utf8", shell: false, maxBuffer: MAX_OUTPUT });
-  return { ok: result.status === 0 && !result.error, stdout: result.stdout || "" };
+  const { ok, stdout } = runCommand("git", ["-C", root, ...args], { maxBuffer: MAX_OUTPUT });
+  return { ok, stdout };
 }
 function must(root, args) {
   const result = git(root, args);

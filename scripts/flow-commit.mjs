@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -11,6 +10,7 @@ import { addedSecrets, isBinary } from "./lib/secret-scan.mjs";
 import { branchTotal, remoteBase } from "./lib/diff-size.mjs";
 import { pendingChecks } from "./lib/flow-pr-checks.mjs";
 import { incompleteFichas, ROADMAP_PATH } from "./lib/task-ficha-gate.mjs";
+import { runCommand } from "./lib/run-command.mjs";
 import {
   compareFindings,
   loadLimits,
@@ -98,17 +98,8 @@ export function contentFactsFingerprint(facts) {
 }
 
 function git(args, { cwd, env = process.env } = {}) {
-  const result = spawnSync("git", args, {
-    cwd,
-    env,
-    encoding: "utf8",
-    shell: false,
-  });
-  return {
-    ok: result.status === 0 && !result.error,
-    stdout: result.stdout || "",
-    stderr: result.stderr || result.error?.message || "",
-  };
+  const { ok, stdout, stderr } = runCommand("git", args, { cwd, env });
+  return { ok, stdout, stderr };
 }
 
 function gitValue(args, label, root) {
@@ -1190,13 +1181,11 @@ function smellWarnings(state) {
     throw new FlowError(error.message, "blocked", "refactor-config-invalid");
   }
   const headBlob = (file) => {
-    const result = spawnSync("git", ["show", `HEAD:${file}`], {
+    const result = runCommand("git", ["show", `HEAD:${file}`], {
       cwd: state.root,
-      encoding: "utf8",
       maxBuffer: SMELL_BASE_BYTES,
-      shell: false,
     });
-    return result.status === 0 && !result.error ? result.stdout : null;
+    return result.ok ? result.stdout : null;
   };
   // With an empty index Git sees a move as a deletion plus a new file, so a
   // file with no HEAD blob is compared against the deleted files' content.
@@ -1283,9 +1272,8 @@ function checksOfPendingTree(context, state) {
 }
 
 function envWarnings(root) {
-  const result = spawnSync("git", ["check-ignore", "-q", "--no-index", ".env"], {
+  const result = runCommand("git", ["check-ignore", "-q", "--no-index", ".env"], {
     cwd: root,
-    shell: false,
   });
   return result.status === 1 ? [ENV_WARNING] : [];
 }

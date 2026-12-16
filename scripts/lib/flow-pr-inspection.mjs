@@ -1,7 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { spawnSync } from "node:child_process";
 import {
   ContractError,
   blankEffects,
@@ -9,27 +8,19 @@ import {
   validateOid,
   validateRef,
 } from "./flow-pr-contracts.mjs";
+import { runCommand } from "./run-command.mjs";
 
 function run(command, args, options = {}) {
-  const result = spawnSync(
+  const result = runCommand(
     command,
     command === "git" ? ["--no-optional-locks", ...args] : args,
-    {
-      cwd: options.cwd,
-      input: options.input,
-      encoding: "utf8",
-      shell: false,
-      env: options.env || process.env,
-      ...(options.maxBuffer === undefined
-        ? {}
-        : { maxBuffer: options.maxBuffer }),
-    },
+    options,
   );
   return {
-    ok: result.status === 0 && !result.error,
+    ok: result.ok,
     status: result.status,
-    stdout: result.stdout || "",
-    stderr: result.stderr || result.error?.message || "",
+    stdout: result.stdout,
+    stderr: result.stderr,
   };
 }
 function value(cwd, args, label) {

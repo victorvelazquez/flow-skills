@@ -106,6 +106,7 @@
     "scripts/lib/playbook-signals.mjs",
     "scripts/lib/release-setup.mjs",
     "scripts/lib/process-control.mjs",
+    "scripts/lib/run-command.mjs",
     "scripts/lib/scope.mjs",
     "scripts/lib/secret-scan.mjs",
     "scripts/lib/smell-rules.mjs",
