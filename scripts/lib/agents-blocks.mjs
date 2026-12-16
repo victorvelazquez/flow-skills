@@ -1,26 +1,21 @@
 /**
  * agents-blocks.mjs — compare and apply the versioned AGENTS.md blocks of templates/agents/.
  * A block runs from its own line `<!-- name vX.Y -->` to its own line `<!-- /name -->`.
- * Pure text functions: the caller reads and writes the files.
+ * Inside a template, a region runs from its own line `<!-- NAME -->` to `<!-- /NAME -->` and is
+ * installed only for a profile that declares it (or when the installed block already has it).
+ * templates/agents/profiles.json declares the block order and the profiles; `base` is always on.
+ * Pure text functions apart from loading the catalog: the caller reads and writes AGENTS.md.
  */
 
 import fs from "node:fs";
 import path from "node:path";
 
-/** Template order: also the order in which missing blocks are appended. */
-export const BLOCK_ORDER = [
-  "orquestacion:registro",
-  "panel:tareas",
-  "panel:entrega",
-  "orquestacion:ciclo",
-  "panel:estado",
-  "panel:calidad",
-];
-
 const NAME = "[a-z][a-z0-9-]*:[a-z][a-z0-9-]*";
 const OPEN = new RegExp(`^<!-- (${NAME}) v(\\d+(?:\\.\\d+)*) -->[ \\t]*$`);
 const CLOSE = new RegExp(`^<!-- /(${NAME}) -->[ \\t]*$`);
+const REGION = /^<!-- (\/?)([A-Z][A-Z0-9_]*) -->[ \t]*$/;
 const OFFERED = new Set(["missing", "outdated"]);
+const BASE_PROFILE = "base";
 
 /** Lines with their character offsets; `end` includes the line terminator. */
 function splitLines(text) {
@@ -76,24 +71,89 @@ function locate(text, name, all = markers(text)) {
   };
 }
 
-/** Read every template; a template must be exactly one well-formed block. */
-export function loadTemplates(dir) {
-  return BLOCK_ORDER.map((name) => {
+/** Region names opened in a text (a template, or a block already installed). */
+function regionsIn(text) {
+  return new Set(splitLines(text).flatMap((line) => {
+    const match = REGION.exec(line.text);
+    return match && !match[1] ? [match[2]] : [];
+  }));
+}
+
+/** Drop every region whose name is not kept, markers included; kept regions keep their markers. */
+function keepRegions(text, kept) {
+  let dropping = null;
+  return splitLines(text)
+    .filter((line) => {
+      const match = REGION.exec(line.text);
+      if (dropping) {
+        if (match && match[1] && match[2] === dropping) dropping = null;
+        return false;
+      }
+      if (match && !match[1] && !kept.has(match[2])) {
+        dropping = match[2];
+        return false;
+      }
+      return true;
+    })
+    .map((line) => text.slice(line.start, line.end))
+    .join("");
+}
+
+/** Validate a template's regions: each one opened and closed on its own lines, never nested. */
+function checkRegions(text, file) {
+  let open = null;
+  for (const line of splitLines(text)) {
+    const match = REGION.exec(line.text);
+    if (!match) continue;
+    if (!match[1] && open === null) open = match[2];
+    else if (match[1] && match[2] === open) open = null;
+    else throw new Error(`Template ${file} has a misplaced region marker: ${line.text}`);
+  }
+  if (open !== null) throw new Error(`Template ${file} does not close its region ${open}`);
+}
+
+/**
+ * Load the catalog for the requested profiles (`base` is always included).
+ * Returns every template of the catalog, in its order, marked with whether a requested
+ * profile holds it, plus the region names those profiles keep.
+ * Throws when a profile is unknown or a template is not exactly one well-formed block.
+ */
+export function loadCatalog(dir, requested = []) {
+  const manifest = JSON.parse(fs.readFileSync(path.join(dir, "profiles.json"), "utf8"));
+  const known = Object.keys(manifest.profiles);
+  const unknown = requested.filter((name) => !known.includes(name));
+  if (unknown.length > 0)
+    throw new Error(`Unknown profile ${unknown.join(", ")}; known profiles: ${known.join(", ")}`);
+  const profiles = known.filter((name) => name === BASE_PROFILE || requested.includes(name));
+  const inProfiles = new Set(profiles.flatMap((name) => manifest.profiles[name].blocks));
+  const regions = new Set(profiles.flatMap((name) => manifest.profiles[name].regions ?? []));
+  const templates = manifest.order.map((name) => {
     const file = path.join(dir, `${name.replace(":", "-")}.md`);
     const text = fs.readFileSync(file, "utf8");
     const block = locate(text, name);
     if (!block.found || block.malformed || block.start !== 0 || block.end !== text.length)
       throw new Error(`Template ${file} is not exactly one ${name} block`);
-    return { name, version: block.version, text: normalize(text) };
+    checkRegions(text, file);
+    const profile = known.find((key) => manifest.profiles[key].blocks.includes(name));
+    return { name, version: block.version, text: normalize(text), profile, inProfiles: inProfiles.has(name) };
   });
+  return { profiles, regions, templates };
 }
 
-/** Status of each template block in the AGENTS.md text (null when the file does not exist). */
-export function compareBlocks(agentsText, templates) {
+/**
+ * Status of each catalog block in the AGENTS.md text (null when the file does not exist).
+ * A block outside the requested profiles is reported only when it is already installed.
+ * Each entry carries the text to install: the template with the requested regions, plus
+ * the regions the installed block already has, so an update never drops them.
+ */
+export function compareBlocks(agentsText, catalog) {
   const text = agentsText ?? "";
   const all = markers(text);
-  return templates.map((template) => {
+  return catalog.templates.flatMap((template) => {
     const block = locate(text, template.name, all);
+    if (!block.found && !template.inProfiles) return [];
+    const installed = block.found && !block.malformed ? text.slice(block.start, block.end) : "";
+    const target = keepRegions(template.text, new Set([...catalog.regions, ...regionsIn(installed)]));
     let status;
     if (!block.found) status = "missing";
     else if (block.malformed) status = "malformed";
@@ -101,15 +161,21 @@ export function compareBlocks(agentsText, templates) {
       const order = compareVersions(block.version, template.version);
       if (order < 0) status = "outdated";
       else if (order > 0) status = "newer";
-      else status = normalize(text.slice(block.start, block.end)) === template.text ? "current" : "modified";
+      else status = normalize(installed) === target ? "current" : "modified";
     }
-    return {
+    return [{
       name: template.name,
       status,
       local: block.found && !block.malformed ? block.version : null,
       template: template.version,
-    };
+      target,
+    }];
   });
+}
+
+/** The report as the runtime prints it: without the text to install. */
+export function publicReport(report) {
+  return report.map(({ target, ...entry }) => entry);
 }
 
 /** Names that can be applied: missing or outdated. */
@@ -121,37 +187,41 @@ export function offeredBlocks(report) {
  * Apply the requested blocks: replace outdated ones between their markers and append missing ones.
  * Throws, without producing text, when a name is unknown or not offered.
  */
-export function applyBlocks(agentsText, templates, requested) {
-  const report = compareBlocks(agentsText, templates);
+export function applyBlocks(agentsText, catalog, requested) {
+  const report = compareBlocks(agentsText, catalog);
   const names = [...new Set(requested)];
   if (names.length === 0) throw new Error("--apply needs --block <name[,name]>");
   for (const name of names) {
     const entry = report.find((block) => block.name === name);
-    if (!entry) throw new Error(`Unknown block ${name}; known blocks: ${BLOCK_ORDER.join(", ")}`);
+    const template = catalog.templates.find((candidate) => candidate.name === name);
+    if (!entry && template)
+      throw new Error(
+        `Block ${name} is not in the profiles ${catalog.profiles.join(", ")}; request it with --profile ${template.profile}`,
+      );
+    if (!entry)
+      throw new Error(`Unknown block ${name}; known blocks: ${catalog.templates.map((t) => t.name).join(", ")}`);
     if (!OFFERED.has(entry.status))
       throw new Error(`Block ${name} is ${entry.status}; only missing or outdated blocks can be applied`);
   }
 
   let text = agentsText ?? "# AGENTS.md\n";
   const eol = text.includes("\r\n") ? "\r\n" : "\n";
-  const chosen = templates.filter((template) => names.includes(template.name));
-  const toEol = (template) => template.text.replace(/\n/g, eol);
+  const chosen = report.filter((entry) => names.includes(entry.name));
+  const toEol = (entry) => entry.target.replace(/\n/g, eol);
 
   const replacements = chosen
-    .filter((template) => report.find((block) => block.name === template.name).status === "outdated")
-    .map((template) => ({ template, ...locate(text, template.name) }))
+    .filter((entry) => entry.status === "outdated")
+    .map((entry) => ({ entry, ...locate(text, entry.name) }))
     .sort((a, b) => b.start - a.start);
-  for (const { template, start, end } of replacements) {
-    text = text.slice(0, start) + toEol(template) + text.slice(end);
+  for (const { entry, start, end } of replacements) {
+    text = text.slice(0, start) + toEol(entry) + text.slice(end);
   }
 
-  const missing = chosen.filter(
-    (template) => report.find((block) => block.name === template.name).status === "missing",
-  );
+  const missing = chosen.filter((entry) => entry.status === "missing");
   if (missing.length > 0) {
     if (text.length > 0 && !text.endsWith("\n")) text += eol;
     if (text.length > 0) text += eol;
     text += missing.map(toEol).join(eol);
   }
-  return { text, applied: chosen.map((template) => template.name) };
+  return { text, applied: chosen.map((entry) => entry.name) };
 }

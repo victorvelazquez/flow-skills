@@ -15,8 +15,8 @@
  *   --checkout --branch <name> [--pull]           Checkout local/remote branch → JSON
  *   --delete --branch <name>                      Delete local branch → JSON
  *   --delete --branch <name> --force              Force delete local branch → JSON
- *   --agents-blocks                               Compare AGENTS.md blocks with templates/agents/ → JSON (read-only)
- *   --agents-blocks --apply --block <a,b>         Insert missing / update outdated AGENTS.md blocks → JSON
+ *   --agents-blocks [--profile <p,q>]             Compare AGENTS.md blocks with templates/agents/ → JSON (read-only)
+ *   --agents-blocks [--profile <p,q>] --apply --block <a,b>   Insert missing / update outdated AGENTS.md blocks → JSON
  *   --release-setup                               Report which release-please files of templates/release/ are missing and whether
  *                                                 GitHub lets release-please open its PR → JSON (read-only)
  *   --release-setup --apply                       Create the missing release-please files, never overwriting one → JSON
@@ -31,8 +31,9 @@ import { fileURLToPath } from "url";
 import {
   applyBlocks,
   compareBlocks,
-  loadTemplates,
+  loadCatalog,
   offeredBlocks,
+  publicReport,
 } from "./lib/agents-blocks.mjs";
 import {
   DEFAULT_BRANCH_ORDER,
@@ -899,7 +900,17 @@ function agentsBlocks(flags) {
   const toplevel = runGitSafe(["rev-parse", "--show-toplevel"]);
   if (!toplevel.ok) failJson(mode, `Not inside a Git repository: ${toplevel.output}`);
   const file = path.join(toplevel.output, "AGENTS.md");
-  const templates = loadTemplates(TEMPLATES_DIR);
+  const requestedProfiles =
+    typeof flags["profile"] === "string" ? flags["profile"].split(",").map((name) => name.trim()).filter(Boolean) : [];
+  // A --profile that names nothing is refused, never read as "base only".
+  if ("profile" in flags && requestedProfiles.length === 0)
+    failJson(mode, "--profile needs <name[,name]>, for example --profile panel,sala");
+  let catalog;
+  try {
+    catalog = loadCatalog(TEMPLATES_DIR, requestedProfiles);
+  } catch (error) {
+    failJson(mode, error.message);
+  }
   // Strict decoding: a lenient one would turn other encodings into U+FFFD outside the markers.
   const read = () => {
     if (!fs.existsSync(file)) return null;
@@ -911,9 +922,9 @@ function agentsBlocks(flags) {
     }
   };
   const report = (text) => {
-    const blocks = compareBlocks(text, templates);
+    const blocks = compareBlocks(text, catalog);
     const offer = offeredBlocks(blocks);
-    return { agentsFile: file, exists: text !== null, blocks, offer };
+    return { agentsFile: file, exists: text !== null, profiles: catalog.profiles, blocks: publicReport(blocks), offer };
   };
 
   if (!flags["apply"]) {
@@ -937,7 +948,7 @@ function agentsBlocks(flags) {
     failJson(mode, `${file} is a symbolic link; update its blocks by hand`);
   let applied;
   try {
-    applied = applyBlocks(read(), templates, requested);
+    applied = applyBlocks(read(), catalog, requested);
   } catch (error) {
     failJson(mode, error.message);
   }
@@ -1031,8 +1042,8 @@ function printHelp() {
       "  node flow-base.mjs --stash [<branch-or-alias>]   (carry local changes: stash -u, switch, update, pop; default branch when omitted)",
       "  node flow-base.mjs --checkout --branch <name> [--pull]",
       "  node flow-base.mjs --delete --branch <name> [--force]",
-      "  node flow-base.mjs --agents-blocks",
-      "  node flow-base.mjs --agents-blocks --apply --block <name[,name]>",
+      "  node flow-base.mjs --agents-blocks [--profile <panel,sala,piloto>]   (profile base always; others add their blocks or regions)",
+      "  node flow-base.mjs --agents-blocks [--profile <panel,sala,piloto>] --apply --block <name[,name]>",
       "  node flow-base.mjs --release-setup [--apply]   (release-please files from templates/release/ and the Actions permission they need; --apply never overwrites)",
     ].join("\n") + "\n",
   );
