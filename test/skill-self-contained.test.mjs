@@ -25,14 +25,32 @@ test("the Pi agents and the flow-pr, flow-avance and flow-ship prompts never poi
   for (const f of files) assert.doesNotMatch(read(...f), /references\//, f.join("/"));
 });
 
-test("flow-pr SKILL.md carries the full output contract: render gate, relay shape and Jira templates", () => {
+test("flow-pr SKILL.md hands the Jira block to its renderer and keeps the drafting guidance and the relay shape", () => {
   const s = read("skills", "flow-pr", "SKILL.md");
   for (const part of [
-    "`phase` is exactly `verify`, proving completed verification semantics.",
+    "`node ../../scripts/flow-pr-jira.mjs --init`",
+    "`--render <path>`",
+    "“Cómo validar: write concrete steps a QA or reviewer can follow, not generic instructions”",
     "````text\n<verified publication status>\n\nJIRA COMMENT\n```markdown",
-    "### Cambios técnicos\n- <reviewer-facing change>",
-    "_Subtareas derivadas de commits (sin SDD tasks detectadas)_",
+    // Diagnostics rules of the old render gate that still bind error relays.
+    "`substep`",
+    "unexpected-error",
+    "best-effort",
   ]) assert.ok(s.includes(part), part);
+  // The render gate and the templates live in scripts/flow-pr-jira.mjs and its tests; the skill no longer repeats them.
+  for (const part of [
+    "`phase` is exactly `verify`, proving completed verification semantics.",
+    "### Cambios técnicos\n- <reviewer-facing change>",
+    "#### Compact",
+  ]) assert.ok(!s.includes(part), part);
+});
+
+test("the Pi flow-pr agent renders the Jira block with the script and relays it byte for byte", () => {
+  const s = read("hosts", "pi", "agents", "flow-pr.md");
+  assert.match(s, /scripts\/flow-pr-jira\.mjs --init/);
+  assert.match(s, /--render/);
+  assert.match(s, /byte-for-byte lossless relay payload/);
+  assert.match(s, /Never call Jira\./);
 });
 
 test("flow-avance SKILL.md carries the full reporting rules: counting and the confirmed continuation selector", () => {
