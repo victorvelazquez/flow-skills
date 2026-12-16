@@ -1,6 +1,6 @@
 # flow-skills
 
-Flow Skills is a collection of portable `flow-*` AI workflows for **Pi** (and Gentle Shell, which is built on Pi). Each skill is a `SKILL.md` that drives a deterministic Node runtime under `scripts/`, except `flow-learn`, which is instruction-only.
+Flow Skills is a collection of portable `flow-*` AI workflows for **Pi** (and Gentle Shell, which is built on Pi). Each skill is a `SKILL.md` that drives a deterministic Node runtime under `scripts/`, except `flow-learn`, which is instructions plus a small vault guard.
 
 ## Layout
 
@@ -110,7 +110,7 @@ It reads the state of Git, so it can be run again after a failure: a dirty tree 
 
 ## flow-learn
 
-Instruction-only: no runtime script, and it never runs unless you call `/flow-learn`. It keeps a single study queue in your Obsidian vault, teaches a topic in a short lesson, and saves distilled notes and glossary terms.
+Instruction-driven, and it never runs unless you call `/flow-learn`. Its only script, `scripts/flow-learn-path.mjs`, checks each slug and resolves every write target to a canonical path inside the configured vault, rejecting `..`, absolute paths, drive letters, reserved device names, non-Markdown targets and links that leave the vault. It keeps a single study queue in your Obsidian vault, teaches a topic in a short lesson, and saves distilled notes and glossary terms.
 
 | Command | What it does |
 | --- | --- |
