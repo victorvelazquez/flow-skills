@@ -4,17 +4,18 @@ import { dirname, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-// flow-avance is instruction-only (no runtime script): FS22c pins the text that makes the report show the /flow-debt inventory.
+// FS22c pins the text that makes the report show the /flow-debt inventory; since FS56 scripts/flow-avance.mjs reads it.
 const root = (...p) => fileURLToPath(new URL(`../${p.join("/")}`, import.meta.url));
 const SKILL_PATH = root("skills", "flow-avance", "SKILL.md");
 const SKILL = () => readFileSync(SKILL_PATH, "utf8").replace(/\r\n/g, "\n");
 const LABEL = "**🧾 DEUDA TÉCNICA**";
-const COMMAND = "node ../../scripts/flow-debt.mjs list --status all";
+const COMMAND = "node ../../scripts/flow-avance.mjs";
 
-test("flow-avance reads the debt inventory with the read-only flow-debt list command, resolved from its SKILL.md", () => {
+test("flow-avance reads the debt inventory through its read-only runtime, resolved from its SKILL.md, which calls flow-debt list", () => {
   const s = SKILL();
   assert.ok(s.includes(COMMAND), "the command is named exactly");
-  assert.ok(existsSync(resolve(dirname(SKILL_PATH), "../../scripts/flow-debt.mjs")), "the relative path resolves to the runtime");
+  assert.ok(existsSync(resolve(dirname(SKILL_PATH), "../../scripts/flow-avance.mjs")), "the relative path resolves to the runtime");
+  assert.match(s, /`flow-debt.mjs list --status all`/);
   assert.match(s, /only command the report phase may run/);
   assert.match(s, /never `\.flow\/debt\/backlog\.json` directly/);
 });
