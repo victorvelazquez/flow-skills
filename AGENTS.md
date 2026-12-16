@@ -57,7 +57,7 @@ Este es el ÚNICO mecanismo de entrega en este repositorio. Cualquier otra instr
 **Al terminar.** Decile a la persona qué sigue (normalmente `/flow-commit`) y el ID de la tarea, para que lo lleve al título del PR o al nombre de la rama.
 <!-- /panel:entrega -->
 
-<!-- orquestacion:ciclo v1.0 -->
+<!-- orquestacion:ciclo v1.1 -->
 ## Orquestación: ciclo de entrega
 
 Una sesión de agente implementa en este repositorio; la persona revisa y entrega.

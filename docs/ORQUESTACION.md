@@ -7,13 +7,24 @@ Este repositorio adopta el perfil de Orquestación (versión 1.0) para trabajar 
 | Bloque | Versión | Uso |
 | --- | --- | --- |
 | `orquestacion:registro` | 1.0 | Registro del trabajo en `docs/ROADMAP.md` |
-| `orquestacion:ciclo` | 1.0 | Ciclo de entrega, sin la región `SALA` |
+| `orquestacion:ciclo` | 1.1 | Ciclo de entrega, sin las regiones `SALA` |
 | `panel:tareas` | 1.5 | Único mecanismo de tareas: filas de `docs/ROADMAP.md` |
 | `panel:entrega` | 1.0 | Entrega por `/flow-base`, `/flow-commit` y `/flow-pr` |
 | `panel:estado` | 1.0 | Estado del trabajo en `.panel/state.json` |
 | `panel:calidad` | 1.0 | Reglas para escribir código, pruebas y documentación |
 
-Las plantillas de estos bloques viven en `templates/agents/`; `/flow-base --agents-blocks` las compara con el `AGENTS.md` de cada proyecto y ofrece insertar los que faltan y actualizar los viejos.
+Las plantillas de estos bloques viven en `templates/agents/`, el único catálogo (FS67); `/flow-base --agents-blocks` las compara con el `AGENTS.md` de cada proyecto y ofrece insertar los que faltan y actualizar los viejos.
+
+`templates/agents/profiles.json` declara el orden y los perfiles:
+
+| Perfil | Suma |
+| --- | --- |
+| `base` (siempre) | `orquestacion:registro`, `panel:tareas`, `panel:entrega`, `orquestacion:ciclo` sin regiones `SALA` y `panel:calidad` |
+| `panel` | `panel:estado` |
+| `sala` | las regiones `SALA` de `orquestacion:ciclo` |
+| `piloto` | `panel:piloto` |
+
+Los perfiles que no son `base` se piden con `--agents-blocks --profile panel,sala,piloto`; el comando `/flow-base` de Pi ofrece solo `base`. Un bloque ya instalado fuera de los perfiles pedidos se sigue ofreciendo si está viejo, y nunca se inserta ni se borra por eso; una región `SALA` ya instalada se conserva al actualizar. Un bloque instalado con una versión más nueva que la del catálogo nunca se baja.
 
 ## Decisiones
 

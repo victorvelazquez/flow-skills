@@ -10,17 +10,25 @@ const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const script = path.join(root, "scripts", "flow-base.mjs");
 const templatesDir = path.join(root, "templates", "agents");
 
-const ORDER = [
+const BASE = [
   "orquestacion:registro",
   "panel:tareas",
   "panel:entrega",
   "orquestacion:ciclo",
-  "panel:estado",
   "panel:calidad",
 ];
 
 function template(name) {
   return fs.readFileSync(path.join(templatesDir, `${name.replace(":", "-")}.md`), "utf8");
+}
+
+/** The template without its SALA regions: what a repository outside a sala installs. */
+function withoutSala(text) {
+  return text.replace(/^<!-- SALA -->\n[\s\S]*?^<!-- \/SALA -->\n/gm, "");
+}
+
+function installed(name) {
+  return withoutSala(template(name));
 }
 
 function git(cwd, ...args) {
@@ -56,12 +64,13 @@ function oldTareas() {
   return "<!-- panel:tareas v1.0 -->\n## Panel: viejo\n\nTexto viejo.\n<!-- /panel:tareas -->\n";
 }
 
-test("this repository's AGENTS.md matches every template", () => {
+test("this repository's AGENTS.md matches the base profile and keeps its installed panel:estado", () => {
   const result = run(root);
   assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.json.profiles, ["base"]);
   assert.deepEqual(
     result.json.blocks.map((block) => [block.name, block.status]),
-    ORDER.map((name) => [name, "current"]),
+    [...BASE.slice(0, 4), "panel:estado", "panel:calidad"].map((name) => [name, "current"]),
   );
   assert.deepEqual(result.json.offer, []);
   assert.equal(result.json.nextAction, "done");
@@ -76,7 +85,7 @@ test("panel:calidad has about twelve numbered rules and names Dependabot or Reno
   assert.match(body, /Dependabot o Renovate/);
 });
 
-test("without AGENTS.md every block is missing and offered, and nothing is written", () => {
+test("without AGENTS.md and without --profile only the base blocks are missing and offered, and nothing is written", () => {
   const dir = repo();
   const result = run(dir);
   assert.equal(result.status, 0, result.stderr);
@@ -84,7 +93,9 @@ test("without AGENTS.md every block is missing and offered, and nothing is writt
   assert.equal(result.json.mode, "agents-blocks");
   assert.equal(result.json.dryRun, true);
   assert.equal(result.json.exists, false);
-  assert.deepEqual(result.json.offer, ORDER);
+  assert.deepEqual(result.json.profiles, ["base"]);
+  assert.deepEqual(result.json.blocks.map((block) => block.name), BASE);
+  assert.deepEqual(result.json.offer, BASE);
   assert.equal(result.json.nextAction, "ask-agents-blocks");
   assert.ok(result.json.blocks.every((block) => block.status === "missing" && block.local === null));
   assert.equal(fs.existsSync(path.join(dir, "AGENTS.md")), false);
@@ -119,7 +130,7 @@ test("an older block is outdated and apply replaces only the text between its ma
 test("apply appends missing blocks after the existing text and keeps CRLF line endings", () => {
   const original = "# Proyecto\r\n\r\nSin bloques.";
   const dir = repo(original);
-  const applied = run(dir, "--apply", "--block", "panel:calidad,panel:estado");
+  const applied = run(dir, "--profile", "panel", "--apply", "--block", "panel:calidad,panel:estado");
   assert.equal(applied.status, 0, applied.stderr);
   assert.deepEqual(applied.json.applied, ["panel:estado", "panel:calidad"]);
   const expected =
@@ -132,14 +143,113 @@ test("apply appends missing blocks after the existing text and keeps CRLF line e
   assert.equal(statusOf(run(dir).json, "panel:calidad"), "current");
 });
 
-test("apply creates AGENTS.md with every block when it does not exist", () => {
+test("apply without --profile creates AGENTS.md with only the base blocks and no SALA region", () => {
   const dir = repo();
-  const applied = run(dir, "--apply", "--block", ORDER.join(","));
+  const applied = run(dir, "--apply", "--block", BASE.join(","));
   assert.equal(applied.status, 0, applied.stderr);
-  assert.equal(readAgents(dir), "# AGENTS.md\n\n" + ORDER.map(template).join("\n"));
+  const agents = readAgents(dir);
+  assert.equal(agents, "# AGENTS.md\n\n" + BASE.map(installed).join("\n"));
+  assert.doesNotMatch(agents, /SALA|Dirección|panel:estado|panel:piloto/);
   const report = run(dir);
   assert.ok(report.json.blocks.every((block) => block.status === "current"));
   assert.equal(report.json.nextAction, "done");
+});
+
+test("the catalog holds panel:estado, panel:piloto and orquestacion:ciclo v1.1 with its two SALA regions", () => {
+  assert.match(template("panel:estado"), /^<!-- panel:estado v1\.0 -->\n/);
+  assert.match(template("panel:piloto"), /^<!-- panel:piloto v1\.0 -->\n[\s\S]*\(Recomendada\)[\s\S]*\n<!-- \/panel:piloto -->\n$/);
+  const ciclo = template("orquestacion:ciclo");
+  assert.match(ciclo, /^<!-- orquestacion:ciclo v1\.1 -->\n/);
+  assert.equal(ciclo.match(/^<!-- SALA -->$/gm).length, 2);
+  assert.equal(ciclo.match(/^<!-- \/SALA -->$/gm).length, 2);
+  assert.match(ciclo, /### Avisos a Dirección/);
+  const profiles = JSON.parse(fs.readFileSync(path.join(templatesDir, "profiles.json"), "utf8")).profiles;
+  assert.deepEqual(profiles.base.blocks, BASE);
+  assert.deepEqual(profiles.panel.blocks, ["panel:estado"]);
+  assert.deepEqual(profiles.sala, { blocks: [], regions: ["SALA"] });
+  assert.deepEqual(profiles.piloto.blocks, ["panel:piloto"]);
+});
+
+test("requested profiles add their blocks and the SALA regions, always on top of base", () => {
+  const dir = repo();
+  const report = run(dir, "--profile", "piloto,sala,panel");
+  assert.equal(report.status, 0, report.stderr);
+  assert.deepEqual(report.json.profiles, ["base", "panel", "sala", "piloto"]);
+  const all = [...BASE.slice(0, 4), "panel:estado", "panel:calidad", "panel:piloto"];
+  assert.deepEqual(report.json.offer, all);
+
+  const applied = run(dir, "--profile", "piloto,sala,panel", "--apply", "--block", all.join(","));
+  assert.equal(applied.status, 0, applied.stderr);
+  assert.equal(readAgents(dir), "# AGENTS.md\n\n" + all.map(template).join("\n"));
+  assert.ok(run(dir, "--profile", "panel,sala,piloto").json.blocks.every((block) => block.status === "current"));
+});
+
+test("requesting sala on an installed v1.0 ciclo without SALA offers the v1.1 update with its regions", () => {
+  const old = installed("orquestacion:ciclo").replace("orquestacion:ciclo v1.1", "orquestacion:ciclo v1.0");
+  const dir = repo("# P\n\n" + old);
+  assert.equal(statusOf(run(dir, "--profile", "sala").json, "orquestacion:ciclo"), "outdated");
+  const applied = run(dir, "--profile", "sala", "--apply", "--block", "orquestacion:ciclo");
+  assert.equal(applied.status, 0, applied.stderr);
+  assert.equal(readAgents(dir), "# P\n\n" + template("orquestacion:ciclo"));
+});
+
+test("outside a sala, updating a ciclo that already has SALA regions keeps them", () => {
+  const old = template("orquestacion:ciclo").replace("orquestacion:ciclo v1.1", "orquestacion:ciclo v1.0");
+  const dir = repo("# P\n\n" + old);
+  const applied = run(dir, "--apply", "--block", "orquestacion:ciclo");
+  assert.equal(applied.status, 0, applied.stderr);
+  assert.equal(readAgents(dir), "# P\n\n" + template("orquestacion:ciclo"));
+  assert.equal(statusOf(run(dir).json, "orquestacion:ciclo"), "current");
+});
+
+test("a newer installed ciclo is never downgraded, even when sala is requested", () => {
+  const content = "# P\n\n" + installed("orquestacion:ciclo").replace("orquestacion:ciclo v1.1", "orquestacion:ciclo v2.0");
+  const dir = repo(content);
+  const report = run(dir, "--profile", "sala");
+  assert.equal(statusOf(report.json, "orquestacion:ciclo"), "newer");
+  assert.equal(report.json.offer.includes("orquestacion:ciclo"), false);
+  const applied = run(dir, "--profile", "sala", "--apply", "--block", "orquestacion:ciclo");
+  assert.equal(applied.status, 1);
+  assert.match(applied.json.error, /orquestacion:ciclo is newer/);
+  assert.equal(readAgents(dir), content);
+});
+
+test("an installed block outside the requested profiles is still offered when outdated", () => {
+  const old = template("panel:estado").replace("panel:estado v1.0", "panel:estado v0.9");
+  const dir = repo("# P\n\n" + old);
+  const report = run(dir);
+  assert.equal(statusOf(report.json, "panel:estado"), "outdated");
+  assert.ok(report.json.offer.includes("panel:estado"));
+  assert.equal(statusOf(report.json, "panel:piloto"), undefined);
+  const applied = run(dir, "--apply", "--block", "panel:estado");
+  assert.equal(applied.status, 0, applied.stderr);
+  assert.equal(readAgents(dir), "# P\n\n" + template("panel:estado"));
+});
+
+test("apply refuses a missing block whose profile was not requested and names the profile to ask for", () => {
+  const dir = repo("# P\n");
+  const applied = run(dir, "--apply", "--block", "panel:piloto");
+  assert.equal(applied.status, 1);
+  assert.equal(applied.json.success, false);
+  assert.match(applied.json.error, /panel:piloto is not in the profiles base; request it with --profile piloto/);
+  assert.equal(readAgents(dir), "# P\n");
+});
+
+test("an unknown profile is refused by report and apply, and nothing is written", () => {
+  const dir = repo("# P\n");
+  for (const args of [
+    ["--profile", "panel,otro"],
+    ["--profile", "otro", "--apply", "--block", "panel:tareas"],
+    ["--profile"],
+    ["--profile", " "],
+    ["--profile", ",", "--apply", "--block", "panel:tareas"],
+  ]) {
+    const result = run(dir, ...args);
+    assert.equal(result.status, 1, args.join(" "));
+    assert.equal(result.json.success, false);
+    assert.match(result.json.error, /profile/, args.join(" "));
+    assert.equal(readAgents(dir), "# P\n");
+  }
 });
 
 const unchanged = {
@@ -265,8 +375,8 @@ test("outside a Git repository the report fails with exit 1", () => {
 test("the help text lists the agents-blocks modes", () => {
   const result = spawnSync(process.execPath, [script], { encoding: "utf8" });
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /--agents-blocks\n/);
-  assert.match(result.stderr, /--agents-blocks --apply --block <name\[,name\]>/);
+  assert.match(result.stderr, /--agents-blocks \[--profile <panel,sala,piloto>\] +\(profile base always/);
+  assert.match(result.stderr, /--agents-blocks \[--profile <panel,sala,piloto>\] --apply --block <name\[,name\]>/);
 });
 
 test("the flow-base skill checks the blocks at cycle start and applies only confirmed names", () => {

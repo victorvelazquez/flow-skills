@@ -1,0 +1,19 @@
+{
+  "order": [
+    "orquestacion:registro",
+    "panel:tareas",
+    "panel:entrega",
+    "orquestacion:ciclo",
+    "panel:estado",
+    "panel:calidad",
+    "panel:piloto"
+  ],
+  "profiles": {
+    "base": {
+      "blocks": ["orquestacion:registro", "panel:tareas", "panel:entrega", "orquestacion:ciclo", "panel:calidad"]
+    },
+    "panel": { "blocks": ["panel:estado"] },
+    "sala": { "blocks": [], "regions": ["SALA"] },
+    "piloto": { "blocks": ["panel:piloto"] }
+  }
+}
