@@ -7,20 +7,12 @@
 import process from "process";
 import path from "path";
 import fs from "fs";
-import { exists, runSafe } from "./helpers.mjs";
+import { exists } from "./helpers.mjs";
+import { changedScope, git, safeSinceRef } from "./git-scope.mjs";
 
 export function resolveSinceRef(flags) {
   if (!("since" in flags)) return null;
-  if (flags["since"] !== true) {
-    const ref = String(flags["since"] || "");
-    if (!isSafeGitRef(ref)) {
-      process.stderr.write(
-        `WARNING: ignoring unsafe --since ref '${ref}'. Use only letters, numbers, '/', '.', '_' and '-'.\n`,
-      );
-      return null;
-    }
-    return ref;
-  }
+  if (flags["since"] !== true) return safeSinceRef(String(flags["since"] || ""));
 
   const candidates = [
     "origin/development",
@@ -34,24 +26,10 @@ export function resolveSinceRef(flags) {
   ];
 
   for (const candidate of candidates) {
-    const existsRef = runSafe(`git rev-parse --verify --quiet ${candidate}`);
-    if (existsRef.ok) return candidate;
+    if (git(["rev-parse", "--verify", "--quiet", candidate], { allowFail: true }) !== null) return candidate;
   }
 
   return null;
-}
-
-export function isSafeGitRef(ref) {
-  return (
-    /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/.test(ref) &&
-    !ref.startsWith("-") &&
-    !ref.includes("..") &&
-    !ref.includes("//") &&
-    !ref.includes("@{") &&
-    !ref.endsWith("/") &&
-    !ref.endsWith(".") &&
-    !ref.endsWith(".lock")
-  );
 }
 
 export function gitPathsToCwdRelative(files, gitRoot) {
@@ -90,58 +68,13 @@ export function getScopeInfo(flags) {
       process.stderr.write(`scope path error: ${err.message}\n`);
     }
   } else {
-    const isGit = runSafe("git rev-parse --is-inside-work-tree");
-    if (isGit.ok && isGit.output.trim() === "true") {
-      const gitRootResult = runSafe("git rev-parse --show-toplevel");
-      const gitRoot = gitRootResult.ok
-        ? gitRootResult.output.trim()
-        : process.cwd();
-      const diffFilter = "--diff-filter=ACMRT";
-
-      if (sinceRef) {
-        const sinceDiff = runSafe(
-          `git diff --name-only ${diffFilter} ${sinceRef}...HEAD`,
-        );
-        if (sinceDiff.ok && sinceDiff.output) {
-          files = gitPathsToCwdRelative(
-            sinceDiff.output.split("\n").filter(Boolean),
-            gitRoot,
-          );
-          detectionMethod = `git-since-${sinceRef}`;
-        }
-      }
-
-      if (files.length === 0) {
-        const staged = runSafe(`git diff --name-only ${diffFilter} --cached`);
-        const unstaged = runSafe(`git diff --name-only ${diffFilter}`);
-        const untracked = runSafe(`git ls-files --others --exclude-standard`);
-
-        const workingTreeFiles = [
-          ...(staged.ok && staged.output ? staged.output.split("\n") : []),
-          ...(unstaged.ok && unstaged.output ? unstaged.output.split("\n") : []),
-          ...(untracked.ok && untracked.output ? untracked.output.split("\n") : []),
-        ].filter(Boolean);
-
-        if (workingTreeFiles.length > 0) {
-          files = gitPathsToCwdRelative(
-            Array.from(new Set(workingTreeFiles)),
-            gitRoot,
-          );
-          detectionMethod = "git-working-tree";
-        }
-      }
-
-      if (files.length === 0) {
-        const lastDiff = runSafe(
-          `git diff --name-only ${diffFilter} HEAD~1 HEAD`,
-        );
-        if (lastDiff.ok && lastDiff.output) {
-          files = gitPathsToCwdRelative(
-            lastDiff.output.split("\n").filter(Boolean),
-            gitRoot,
-          );
-          detectionMethod = "git-diff-head";
-        }
+    const isGit = git(["rev-parse", "--is-inside-work-tree"], { allowFail: true });
+    if (isGit?.trim() === "true") {
+      const gitRoot = git(["rev-parse", "--show-toplevel"], { allowFail: true })?.trim() || process.cwd();
+      const changed = changedScope(sinceRef);
+      if (changed.files.length > 0) {
+        files = gitPathsToCwdRelative(changed.files, gitRoot);
+        detectionMethod = changed.detectionMethod;
       }
     }
 

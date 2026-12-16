@@ -52,6 +52,56 @@ export function changedFiles(base) {
   return { files, renamedFrom };
 }
 
+/** A ref git can only read as a ref: never an option, a range or a reflog entry. */
+export function isSafeGitRef(ref) {
+  return (
+    /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/.test(ref) &&
+    !ref.startsWith("-") &&
+    !ref.includes("..") &&
+    !ref.includes("//") &&
+    !ref.includes("@{") &&
+    !ref.endsWith("/") &&
+    !ref.endsWith(".") &&
+    !ref.endsWith(".lock")
+  );
+}
+
+/** `ref` when it is safe; otherwise a WARNING on stderr and null, so the scope falls back. */
+export function safeSinceRef(ref) {
+  if (isSafeGitRef(ref)) return ref;
+  process.stderr.write(
+    `WARNING: ignoring unsafe --since ref '${ref}'. Use only letters, numbers, '/', '.', '_' and '-'.\n`,
+  );
+  return null;
+}
+
+/** Names changed between `revisions` (`--cached` for the staged ones); none when git fails. */
+export const changedNames = (...revisions) =>
+  names(git(["diff", "--name-only", "-z", "--diff-filter=ACMRT", ...revisions], { allowFail: true }));
+
+/** Staged, unstaged and untracked names, once each. */
+export function workingTreeNames() {
+  const untracked = names(git(["ls-files", "-z", "--others", "--exclude-standard"], { allowFail: true }));
+  return [...new Set([...changedNames("--cached"), ...changedNames(), ...untracked])];
+}
+
+/**
+ * The changes flow-refactor and flow-ui review when no path is given: the branch
+ * since a safe `since` ref, else the working tree, else the last commit. A step
+ * that fails or finds nothing falls through to the next; none of them throws.
+ */
+export function changedScope(since) {
+  if (since) {
+    const files = changedNames(`${since}...HEAD`);
+    if (files.length) return { files, detectionMethod: `git-since-${since}` };
+  }
+  const workingTree = workingTreeNames();
+  if (workingTree.length) return { files: workingTree, detectionMethod: "git-working-tree" };
+  const lastCommit = changedNames("HEAD~1", "HEAD");
+  if (lastCommit.length) return { files: lastCommit, detectionMethod: "git-diff-head" };
+  return { files: [], detectionMethod: null };
+}
+
 /**
  * The scope is a set of files from git: the working tree against HEAD by
  * default, against the merge base with `--since <ref>`, or every file with
