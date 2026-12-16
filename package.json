@@ -70,6 +70,7 @@
     "scripts/flow-commit.mjs",
     "scripts/flow-debt.mjs",
     "scripts/flow-docs-sync.mjs",
+    "scripts/flow-learn-path.mjs",
     "scripts/flow-next.mjs",
     "scripts/flow-playbook-compare.mjs",
     "scripts/flow-playbook-sync.mjs",
