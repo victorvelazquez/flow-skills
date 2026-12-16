@@ -56,6 +56,22 @@ export function roadmapRows(markdown) {
 }
 
 // Rows `Pendiente` in the new roadmap whose line is not identical to the base one.
+// Tokens of `Depende de` that name a row are dependencies; the rest (another project, a tool, a decision) only inform.
+// Shared by /flow-next and /flow-avance, so both read the same order.
+export function rowDependencies(row, rows) {
+  const ids = new Set(rows.map((other) => other.id));
+  const tokens = (row.fields["Depende de"] ?? "")
+    .replace(/[`*_]/g, "")
+    .split(/[\s,;]+/)
+    .filter((token) => token && !/^(?:—|-|y|and)$/.test(token));
+  return { table: tokens.filter((token) => ids.has(token)), informative: tokens.filter((token) => !ids.has(token)) };
+}
+
+export function openDependencies(row, rows) {
+  const done = new Set(rows.filter((other) => other.estado === "Completada").map((other) => other.id));
+  return rowDependencies(row, rows).table.filter((id) => !done.has(id));
+}
+
 export function touchedPendingRows(next, base) {
   const before = new Set(roadmapRows(base).map((row) => row.raw));
   return roadmapRows(next).filter((row) => row.estado === "Pendiente" && !before.has(row.raw));

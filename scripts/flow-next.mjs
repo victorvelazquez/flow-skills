@@ -16,7 +16,16 @@ import path from "node:path";
 import process from "node:process";
 
 import { DEFAULT_BRANCH_ORDER, runFileSafe } from "./lib/helpers.mjs";
-import { ROADMAP_PATH, fichaPath, isInside, openItems, roadmapRows, sectionBody } from "./lib/task-ficha-gate.mjs";
+import {
+  ROADMAP_PATH,
+  fichaPath,
+  isInside,
+  openDependencies,
+  openItems,
+  roadmapRows,
+  rowDependencies as dependencies,
+  sectionBody,
+} from "./lib/task-ficha-gate.mjs";
 import { countPendingScreens, readUiConfig } from "./lib/ui-rules.mjs";
 
 const SCHEMA = "flow-next/v1";
@@ -48,18 +57,6 @@ function checkGate() {
 }
 
 const clean = (text) => text.replace(/[`*_]/g, "").trim();
-
-// Tokens of `Depende de` that name a row are dependencies; the rest (another project, a tool, a decision) only inform.
-function dependencies(row, rows) {
-  const ids = new Set(rows.map((other) => other.id));
-  const tokens = clean(row.fields["Depende de"] ?? "").split(/[\s,;]+/).filter((token) => token && !/^(?:—|-|y|and)$/.test(token));
-  return { table: tokens.filter((token) => ids.has(token)), informative: tokens.filter((token) => !ids.has(token)) };
-}
-
-function openDependencies(row, rows) {
-  const done = new Set(rows.filter((other) => other.estado === "Completada").map((other) => other.id));
-  return dependencies(row, rows).table.filter((id) => !done.has(id));
-}
 
 function readFicha(root, row) {
   const cited = fichaPath(row);
