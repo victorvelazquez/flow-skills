@@ -29,6 +29,7 @@ import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 
+import { emitJson } from "./lib/emit-json.mjs";
 import { parseArgs } from "./lib/helpers.mjs";
 import { terminateProcessTree } from "./lib/process-control.mjs";
 import { classifyFiles, detectPacks, loadPacks, proposeChecks, scanAddedLines, scanRemovedLines } from "./lib/flow-check-packs.mjs";
@@ -64,7 +65,7 @@ class InputError extends Error {}
 
 function emit(mode, status, body) {
   const failed = status === "FAIL" || status === "ERROR";
-  process.stdout.write(JSON.stringify({ schema: SCHEMA, mode, status, ...body }, null, 2) + "\n");
+  emitJson({ schema: SCHEMA, mode, status, ...body }, { pretty: true });
   process.exitCode = failed ? 1 : 0;
 }
 

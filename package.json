@@ -84,6 +84,7 @@
     "scripts/lib/detect-tooling.mjs",
     "scripts/lib/diff-size.mjs",
     "scripts/lib/dotnet-format.mjs",
+    "scripts/lib/emit-json.mjs",
     "scripts/lib/flow-check-budgets.mjs",
     "scripts/lib/flow-check-exceptions.mjs",
     "scripts/lib/flow-check-legacy.mjs",

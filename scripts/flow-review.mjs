@@ -22,6 +22,7 @@ import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 
+import { emitJson } from "./lib/emit-json.mjs";
 import { parseArgs } from "./lib/helpers.mjs";
 import { detectPacks, loadPacks, matchesAny, scanAddedLines } from "./lib/flow-check-packs.mjs";
 import { addedLines, currentHead, evidencePathFor, getScope, moveToRoot, scopeKey, treeFingerprint } from "./lib/git-scope.mjs";
@@ -37,7 +38,7 @@ const AUTHORS = ["agent", "person", "reviewer"];
 class ReviewError extends Error {}
 
 function emit(mode, status, body) {
-  process.stdout.write(JSON.stringify({ schema: SCHEMA, mode, status, ...body }, null, 2) + "\n");
+  emitJson({ schema: SCHEMA, mode, status, ...body }, { pretty: true });
   process.exitCode = status === "ERROR" ? 1 : 0;
 }
 

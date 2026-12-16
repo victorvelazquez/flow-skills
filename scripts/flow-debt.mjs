@@ -11,6 +11,7 @@ import {
   emptyBacklog,
 } from "../core/flow-debt-backlog.mjs";
 import { itemId, normalizeDraft } from "../core/flow-debt-contract.mjs";
+import { emitJson } from "./lib/emit-json.mjs";
 import { readFlowDebtStore } from "./lib/flow-debt-store.mjs";
 import {
   executeFlowDebtPreparation,
@@ -339,15 +340,11 @@ function response(command, repositoryRoot) {
   return { schema: SCHEMA, ok: true, operation: "show", repository, item };
 }
 
-function emit(value) {
-  process.stdout.write(`${JSON.stringify(value)}\n`);
-}
-
 try {
   const command = parse(process.argv.slice(2));
-  emit(response(command, repositoryRoot()));
+  emitJson(response(command, repositoryRoot()));
 } catch (error) {
   const code = messages[error?.code] ? error.code : "store_unavailable";
-  emit({ schema: SCHEMA, ok: false, code, message: messages[code] });
+  emitJson({ schema: SCHEMA, ok: false, code, message: messages[code] });
   process.exitCode = 1;
 }
