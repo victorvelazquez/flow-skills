@@ -1071,7 +1071,7 @@ Now generate AGENT.md with complete information from all documents.
 ---
 ## 8.7: Create Tool-Specific Configs
 
-**Based on AI tool selection from Phase 3 (question 3.8):**
+**Based on the AI tool asked in the Stage 3 interview:**
 
 ### If Claude selected:
 
@@ -1398,7 +1398,7 @@ When executing Phase 8:
 
 **8.6 Create Tool-Specific Configs:**
 
-- [ ] Based on Phase 3 (question 3.8) AI tool selection
+- [ ] Based on the AI tool asked in the Stage 3 interview
 - [ ] Create .clauderules (if Claude)
 - [ ] Create .cursorrules (if Cursor)
 - [ ] Create .github/copilot-instructions.md (if Copilot)
