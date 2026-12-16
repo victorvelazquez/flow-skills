@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { reviewGate, withoutReview, withReview } from "../scripts/lib/flow-pr-review.mjs";
 import { withEvidence } from "../scripts/lib/flow-pr-checks.mjs";
 import { ContractError, validateIntent } from "../scripts/lib/flow-pr-contracts.mjs";
+import { failureResult } from "../scripts/lib/flow-pr-executor.mjs";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const flowPr = path.join(root, "scripts", "flow-pr.mjs");
@@ -343,14 +344,14 @@ function cli(repo, ...args) {
   const result = spawnSync(process.execPath, [flowPr, ...args], { cwd: repo.dir, encoding: "utf8", env: repo.env });
   return { code: result.status, json: JSON.parse(result.stdout) };
 }
-function finalize(repo, edit = {}) {
+function finalize(repo, edit = {}, { verbose = true } = {}) {
   const prepared = cli(repo, "--prepare");
   assert.equal(prepared.code, 0, JSON.stringify(prepared.json));
   const intent = JSON.parse(fs.readFileSync(prepared.json.intentPath, "utf8"));
   assert.equal(intent.risk, null);
   assert.equal(intent.riskException, null);
   fs.writeFileSync(prepared.json.intentPath, JSON.stringify({ ...intent, title: "feat: load", body: "## Resumen\n\nLoads.", ...edit }));
-  return cli(repo, "--prepare", "--handle", prepared.json.handle, "--verbose");
+  return cli(repo, "--prepare", "--handle", prepared.json.handle, ...(verbose ? ["--verbose"] : []));
 }
 
 test("finalize blocks with review-missing and exit 2 when an item has no verdict", () => {
@@ -398,4 +399,149 @@ test("finalize passes the intent's risk to the gate: risk high blocks a light-on
   const out = finalize(repo, { risk: "high" });
   assert.equal(out.code, 2, JSON.stringify(out.json));
   assert.equal(out.json.blocker.code, "review-missing");
+});
+
+// ─── Unexpected failures (FS75) ──────────────────────────────────────────────
+
+// A preload that answers for flow-review with the canned stdout of `fake`
+// (keyed by mode), so the gate meets output the real script never prints.
+const fakeReviewPreload = (() => {
+  const file = path.join(temp("fprv-preload-"), "fake-flow-review.mjs");
+  fs.writeFileSync(
+    file,
+    `import fs from "node:fs";
+const fake = process.env.FAKE_FLOW_REVIEW ? JSON.parse(process.env.FAKE_FLOW_REVIEW) : null;
+const mode = process.argv.find((arg) => arg === "--prepare" || arg === "--evidence");
+if (fake && (process.argv[1] ?? "").endsWith("flow-review.mjs") && Object.hasOwn(fake, mode)) {
+  fs.writeSync(1, fake[mode]);
+  process.exit(0);
+}
+`,
+  );
+  return pathToFileUrl(file);
+})();
+const fakeReviewEnv = (fake) => ({
+  NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --import=${fakeReviewPreload}`.trim(),
+  FAKE_FLOW_REVIEW: JSON.stringify(fake),
+});
+function withFakeReview(fake, run) {
+  const saved = { NODE_OPTIONS: process.env.NODE_OPTIONS, FAKE_FLOW_REVIEW: process.env.FAKE_FLOW_REVIEW };
+  Object.assign(process.env, fakeReviewEnv(fake));
+  try {
+    return run();
+  } finally {
+    for (const [name, value] of Object.entries(saved))
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+  }
+}
+
+test("the gate blocks with review-missing when flow-review prints null instead of its result", () => {
+  const repo = branchRepo();
+  commit(repo, { "src/load.js": UNSAFE });
+
+  const error = withFakeReview({ "--prepare": "null" }, () => gateError(() => gate(repo)));
+
+  assert.equal(error.code, "review-missing");
+  assert.equal(error.message, "flow-review --prepare did not return its result; run /flow-review --prepare to see why.");
+});
+
+test("the gate blocks with review-missing when the evidence is FRESH but carries no stored record", () => {
+  const repo = branchRepo();
+  commit(repo, { "src/load.js": UNSAFE });
+  judgeAll(repo, "c");
+  const fresh = JSON.stringify({ status: "FRESH", evidence: { stored: null } });
+
+  const error = withFakeReview({ "--evidence": fresh }, () => gateError(() => gate(repo)));
+
+  assert.equal(error.code, "review-missing");
+  assert.equal(error.message, "The review does not describe the commit to publish; prepare again.");
+});
+
+// FRESH evidence of the right commit whose record has no review: the gate fails with an uncoded TypeError.
+function brokenReviewRepo() {
+  const repo = cliRepo({ "src/load.js": UNSAFE });
+  judgeAll(repo, "c");
+  const evidence = JSON.stringify({ status: "FRESH", evidence: { stored: { head: repo.head(), status: "COMPLETE" } } });
+  return { ...repo, env: { ...repo.env, ...fakeReviewEnv({ "--evidence": evidence }) } };
+}
+
+test("an unexpected failure in the review substep reports the substep and phase prepare, without a cause by default", () => {
+  const repo = brokenReviewRepo();
+
+  const out = finalize(repo, {}, { verbose: false });
+
+  assert.equal(out.code, 5, JSON.stringify(out.json));
+  assert.equal(out.json.status, "failure");
+  assert.equal(out.json.phase, "prepare");
+  assert.equal(out.json.error.code, "runtime-failure");
+  assert.equal(out.json.error.message, "Runtime diagnostics were withheld for privacy.");
+  assert.equal(out.json.error.diagnostics.substep, "review");
+  assert.equal(out.json.error.diagnostics.reasonCode, "unexpected-error");
+  assert.equal(Object.hasOwn(out.json.error.diagnostics, "cause"), false);
+});
+
+test("with --verbose an unexpected finalize failure also carries the name and message of its cause", () => {
+  const repo = brokenReviewRepo();
+
+  const out = finalize(repo);
+
+  assert.equal(out.code, 5, JSON.stringify(out.json));
+  assert.equal(out.json.phase, "prepare");
+  assert.equal(out.json.error.diagnostics.substep, "review");
+  assert.equal(out.json.error.diagnostics.cause.name, "TypeError");
+  assert.match(out.json.error.diagnostics.cause.message, /'risk'/);
+});
+
+test("the verbose cause hides the home directory and GitHub tokens and is capped at 500 characters", () => {
+  const home = os.homedir();
+  const token = `ghp_${"a".repeat(36)}`;
+  const pat = `github_pat_${"B1_".repeat(10)}`;
+  const message = `open ${home}${path.sep}repo failed in ${home.toUpperCase().replaceAll("\\", "/")}/x with ${token} and ${pat}`;
+  const error = Object.assign(new Error(message), { name: "SystemError" });
+
+  const verbose = failureResult(error, { verbose: true });
+  const quiet = failureResult(error);
+  const long = failureResult(new Error("x".repeat(900)), { verbose: true });
+
+  assert.deepEqual(verbose.error.diagnostics.cause, {
+    name: "SystemError",
+    message: `open ~${path.sep}repo failed in ~/x with [redacted] and [redacted]`,
+  });
+  assert.equal(Object.hasOwn(quiet.error.diagnostics, "cause"), false);
+  assert.equal(long.error.diagnostics.cause.message.length, 500);
+});
+
+test("the verbose cause redacts before the 500-character cut and cleans the error name too", () => {
+  const token = `ghp_${"B".repeat(36)}`;
+  const edge = failureResult(new Error("x".repeat(495) + token), { verbose: true });
+  const named = Object.assign(new Error("boom"), { name: `Err ${os.homedir()} ${token}` });
+
+  const cause = failureResult(named, { verbose: true }).error.diagnostics.cause;
+
+  assert.equal(edge.error.diagnostics.cause.message.includes("ghp_"), false);
+  assert.equal(cause.name, "Err ~ [redacted]");
+});
+
+test("the verbose cause hides credentials embedded in a remote URL", () => {
+  const error = new Error("push to https://someone:s3cret-value@github.com/o/r.git failed");
+
+  const verbose = failureResult(error, { verbose: true });
+
+  assert.equal(
+    verbose.error.diagnostics.cause.message,
+    "push to https://[redacted]@github.com/o/r.git failed",
+  );
+});
+
+test("a failure of the bare --prepare keeps phase preflight and no finalize substep", () => {
+  const repo = cliRepo({ "src/load.js": UNSAFE });
+  git(repo.dir, "switch", "-q", "main");
+
+  const out = cli(repo, "--prepare", "--verbose");
+
+  assert.equal(out.json.status, "failure", JSON.stringify(out.json));
+  assert.equal(out.json.phase, "preflight");
+  assert.equal(out.json.error.code, "unsafe-local-state");
+  assert.equal(Object.hasOwn(out.json.error.diagnostics, "substep"), false);
 });

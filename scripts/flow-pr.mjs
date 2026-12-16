@@ -819,8 +819,11 @@ function executeHandle(handle, verbose) {
   }
 }
 
+// Read by the catch too: --verbose adds the sanitized cause of a runtime failure.
+let verbose = false;
 try {
   const options = parse(process.argv.slice(2));
+  verbose = options.verbose;
   if (options.mode === "prepare")
     write(prepare(options.base, options.pushRemote, options.verbose));
   else if (options.mode === "finalize")
@@ -931,7 +934,8 @@ try {
   else {
     const finalizeFailure = error?.[FINALIZE_FAILURE] === true ? error : null;
     const cause = finalizeFailure ? finalizeFailure.cause : error;
-    const output = compactResult(failureResult(cause), false);
+    const output = compactResult(failureResult(cause, { verbose }), false);
+    if (finalizeFailure) output.phase = "prepare";
     const knownCodes = new Set([
       "temp-root-unsupported",
       "unsafe-local-state",
@@ -967,7 +971,12 @@ try {
         "context-read",
         "intent-read",
         "repository-reinspection",
+        "size",
+        "rules",
+        "criteria",
         "local-checks",
+        "review",
+        "ui",
         "request-validation",
         "persistence-summary",
       ].includes(finalizeFailure.substep)
