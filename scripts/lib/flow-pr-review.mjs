@@ -27,13 +27,18 @@ function flowReview(root, args) {
     shell: false,
     maxBuffer: MAX_OUTPUT,
   });
+  const missing = () =>
+    reviewMissing(`flow-review ${args[0]} did not return its result; run /flow-review ${args[0]} to see why.`);
+  // A failed spawn leaves no stdout, and `JSON.parse("null")` is no result either.
+  if (response.error || typeof response.stdout !== "string") throw missing();
+  let result;
   try {
-    return JSON.parse(response.stdout);
+    result = JSON.parse(response.stdout);
   } catch {
-    throw reviewMissing(
-      `flow-review ${args[0]} did not return its result; run /flow-review ${args[0]} to see why.`,
-    );
+    throw missing();
   }
+  if (result === null || typeof result !== "object") throw missing();
+  return result;
 }
 
 const where = (item) => (item.pair ? `${item.file} (${item.block})` : `${item.file}:${item.line}`);
@@ -58,7 +63,7 @@ export function reviewGate({ root, baseOid, headOid, risk = null, riskException 
     );
   const evidence = flowReview(root, ["--evidence", ...scope]);
   const record = evidence.evidence?.stored;
-  if (evidence.status !== "FRESH" || record.head !== headOid)
+  if (evidence.status !== "FRESH" || record?.head !== headOid)
     throw reviewMissing("The review does not describe the commit to publish; prepare again.");
   if (record.status === "UNCOVERED")
     return { status: "UNCOVERED", head: record.head, tree: record.tree, uncovered: record.review.coverage.uncovered };

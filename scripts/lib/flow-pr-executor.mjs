@@ -1,3 +1,5 @@
+import os from "node:os";
+
 import { runCommand } from "./run-command.mjs";
 import {
     blankEffects,
@@ -504,8 +506,36 @@ function verifyPr(cwd, env, target, number, runner) {
     });
 }
 
-export function failureResult(_error) {
-    return result(
+const MAX_CAUSE_MESSAGE = 500;
+const GITHUB_TOKEN = /gh[opsur]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}/g;
+// Git and gh echo remote URLs, which may carry `user:secret@` credentials.
+const URL_CREDENTIALS = /(:\/\/)[^\s/@]+@/g;
+// Both slash styles of the home directory, ignoring case (Windows paths are).
+function homePattern() {
+    const home = os.homedir();
+    if (!home) return null;
+    const styles = [...new Set([home, home.replaceAll("\\", "/")])];
+    const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(styles.map(escape).join("|"), "gi");
+}
+// The exception behind a runtime failure, for --verbose only: no home path,
+// no GitHub token, and bounded, so it can be relayed.
+function sanitizedCause(error) {
+    const home = homePattern();
+    // Redact before cutting, so a secret at the edge never leaks half-shown.
+    const scrub = (text, limit) =>
+        (home ? text.replace(home, "~") : text)
+            .replace(URL_CREDENTIALS, "$1[redacted]@")
+            .replace(GITHUB_TOKEN, "[redacted]")
+            .slice(0, limit);
+    return {
+        name: scrub(String(error?.name ?? "Error"), 64),
+        message: scrub(String(error?.message ?? error ?? ""), MAX_CAUSE_MESSAGE),
+    };
+}
+
+export function failureResult(error, { verbose = false } = {}) {
+    const failure = result(
         "failure",
         "preflight",
         { expected: null, observed: null, facts: null },
@@ -522,6 +552,8 @@ export function failureResult(_error) {
             ),
         },
     );
+    if (verbose) failure.error.diagnostics.cause = sanitizedCause(error);
+    return failure;
 }
 
 export function execute(
