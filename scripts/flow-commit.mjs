@@ -8,7 +8,8 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 
 import { addedSecrets, isBinary } from "./lib/secret-scan.mjs";
-import { branchTotal } from "./lib/diff-size.mjs";
+import { branchTotal, remoteBase } from "./lib/diff-size.mjs";
+import { pendingChecks } from "./lib/flow-pr-checks.mjs";
 import { incompleteFichas, ROADMAP_PATH } from "./lib/task-ficha-gate.mjs";
 import {
   compareFindings,
@@ -1044,7 +1045,9 @@ export function prepareRepository({
   ensureReadyTasks(state);
   const smells = state.changes.length ? smellWarnings(state) : [];
   const unstagedField = unstaged ? { unstaged } : {};
-  const warnings = [...envWarnings(state.root), ...smells];
+  const checks = state.changes.length ? checksOfPendingTree(context, state) : null;
+  const checksField = checks ? { checks: checks.result } : {};
+  const warnings = [...envWarnings(state.root), ...smells, ...(checks?.warnings ?? [])];
   const warningsField = warnings.length ? { warnings } : {};
   // Informative only: /flow-pr is the one that warns and blocks on size.
   const total = branchTotal(state.root);
@@ -1099,6 +1102,7 @@ export function prepareRepository({
     suggestedUnits: suggestUnits(state.changes),
     handle,
     ...unstagedField,
+    ...checksField,
     ...warningsField,
     ...totalField,
   };
@@ -1249,6 +1253,33 @@ function notCoveredWarning(paths) {
     code: "smells-not-covered",
     message: `The code-smell rules do not cover ${paths.length} file${paths.length === 1 ? "" : "s"} (no cubierto): ${shown}${more}.`,
   };
+}
+
+// FS55: the /flow-check checks on the tree about to be committed. They only
+// warn: /flow-pr stays the gate, and reuses the evidence stored here.
+function checksOfPendingTree(context, state) {
+  const base = remoteBase(state.root);
+  const baseOid = base && git(["rev-parse", "--verify", "-q", base], { cwd: state.root });
+  if (!baseOid?.ok)
+    return { result: { status: "UNCOVERED", reused: false, reason: "no remote base", failed: [] }, warnings: [] };
+  const result = pendingChecks({ root: state.root, baseOid: baseOid.stdout.trim() });
+  const warnings = [];
+  if (result.status === "FAIL")
+    warnings.push({
+      code: "checks-failed",
+      message: `Local checks failed: ${result.failed.join(", ") || "an error finding"}. /flow-pr blocks until they pass: fix them and run /flow-commit again.`,
+    });
+  if (result.status === "ERROR")
+    warnings.push({ code: "checks-not-run", message: `The local checks could not run (${result.reason}).` });
+  // The handle seals the tree seen before the checks; a check that writes
+  // files (a formatter) makes it stale, and sealing it would fail later.
+  if (!result.reused && currentState(context).fingerprint !== state.fingerprint)
+    warnings.push({
+      code: "checks-changed-tree",
+      message:
+        "The checks changed the working tree: review what they wrote and run /flow-commit --prepare again; this preparation no longer matches the tree.",
+    });
+  return { result, warnings };
 }
 
 function envWarnings(root) {

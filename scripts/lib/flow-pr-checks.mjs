@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -109,6 +110,31 @@ export function localChecks({ root, baseOid, headOid, rerun = false }) {
     tree: record.tree,
     checks,
   };
+}
+
+/**
+ * The checks of /flow-commit (FS55) on the pending tree, scoped like /flow-pr
+ * (`--since <baseOid>`) so the evidence it stores is the one /flow-pr reuses
+ * once the commits hold exactly that tree. Fresh evidence is reused. It never
+ * throws: a failure is a status to warn about, because /flow-pr is the gate.
+ */
+export function pendingChecks({ root, baseOid }) {
+  if (!fs.existsSync(path.join(root, ".flow", "checks.json")))
+    return { status: "UNCOVERED", reused: false, reason: "no .flow/checks.json", failed: [] };
+  const scope = ["--since", baseOid];
+  try {
+    const evidence = flowCheck(root, ["--evidence", ...scope]);
+    const reused = evidence.status === "FRESH" && Boolean(evidence.evidence?.stored?.status);
+    const record = reused ? evidence.evidence.stored : flowCheck(root, ["--auto", ...scope]);
+    const checks = (reused ? record.checks : record.evidence?.checks) || [];
+    if (record.status === "ERROR")
+      return { status: "ERROR", reused, reason: "run /flow-check --auto to see why", failed: [] };
+    if (record.status === "FAIL") return { status: "FAIL", reused, reason: null, failed: failedIds({ checks }) };
+    if (record.status === "PASS") return { status: "PASS", reused, reason: null, failed: [] };
+    return { status: "UNCOVERED", reused, reason: "no configured check applies to the changed files", failed: [] };
+  } catch (error) {
+    return { status: "ERROR", reused: false, reason: error.message, failed: [] };
+  }
 }
 
 function section(local) {
