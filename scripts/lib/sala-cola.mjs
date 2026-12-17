@@ -49,11 +49,13 @@ export function loadSala(dir) {
     if (names.has(nombre.toLowerCase())) return fail("bad_sala", `${at}.nombre is repeated: ${nombre}`);
     names.add(nombre.toLowerCase());
     if (typeof entry.ruta !== "string" || !entry.ruta.trim()) return fail("bad_sala", `${at}.ruta must be a folder`);
+    // FS70a: the round shows the member's lane; the queue ignores it.
+    if (entry.carril !== undefined && entry.carril !== null && typeof entry.carril !== "string") return fail("bad_sala", `${at}.carril must be text`);
     const prefijo = entry.prefijo ?? null;
     if (prefijo !== null && (typeof prefijo !== "string" || !PREFIJO.test(prefijo))) return fail("bad_sala", `${at}.prefijo must be capitals and digits, for example CORE`);
     if (prefijo !== null && prefijos.has(prefijo)) return fail("bad_sala", `${at}.prefijo is repeated: ${prefijo}`);
     if (prefijo !== null) prefijos.add(prefijo);
-    miembros.push({ nombre, ruta: path.resolve(dir, entry.ruta.trim()), prefijo });
+    miembros.push({ nombre, ruta: path.resolve(dir, entry.ruta.trim()), carril: entry.carril ? entry.carril.trim() || null : null, prefijo });
   }
   const nombre = typeof data.nombre === "string" && data.nombre.trim() ? data.nombre.trim().slice(0, NAME_MAX) : path.basename(path.resolve(dir));
   return { ok: true, sala: { nombre, miembros } };

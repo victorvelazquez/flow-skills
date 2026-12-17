@@ -212,6 +212,21 @@ test("C2: a member whose ruta is a file is unreadable (`no-base`) and does not h
   assert.deepEqual(reasons(json)["roto:"], [{ tipo: "ilegible", error: "no-base" }]);
 });
 
+// FS70a: loadSala keeps the member's `carril` for the round; the queue must not change because of it.
+test("a member's carril leaves the queue as it is without one", (t) => {
+  const dir = scratch(t);
+  member(dir, "core", { "docs/ROADMAP.md": roadmap([["A1", "", "Pendiente"], ["A2", "A1", "Pendiente"]]) });
+  const gh = fakeGh(dir, {});
+  const queue = ({ at, ...rest }) => rest;
+
+  const plain = run(["--sala", sala(dir, [{ nombre: "core", ruta: "../core" }])], { cwd: dir, gh });
+  const withCarril = run(["--sala", sala(dir, [{ nombre: "core", ruta: "../core", carril: "backend" }])], { cwd: dir, gh });
+
+  assert.equal(withCarril.status, 0);
+  assert.deepEqual(queue(withCarril.json), queue(plain.json));
+  assert.deepEqual(ids(withCarril.json), [["core:A1"], ["core:A2"]]);
+});
+
 test("C2: a sala.json that is not JSON answers `error` with exit 2", (t) => {
   const dir = scratch(t);
   const salaDir = path.join(dir, "sala");

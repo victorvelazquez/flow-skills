@@ -72,10 +72,11 @@ function gitFacts(root) {
   };
 }
 
-// FLOW_STATES_GH_SCRIPT runs a Node script instead of `gh`, so the tests never reach GitHub.
-export function openPullRequests(root) {
+// FLOW_STATES_GH_SCRIPT runs a Node script instead of `gh`, so the tests never reach GitHub. `fields` lets the room's
+// round (FS70a) also ask for the draft flag and the CI.
+export function openPullRequests(root, fields = "number,title,headRefName") {
   const fake = process.env.FLOW_STATES_GH_SCRIPT;
-  const args = ["pr", "list", "--state", "open", "--limit", "100", "--json", "number,title,headRefName"];
+  const args = ["pr", "list", "--state", "open", "--limit", "100", "--json", fields];
   const listed = runFileSafe(fake ? process.execPath : "gh", fake ? [fake, ...args] : args, { cwd: root, timeout: GH_TIMEOUT_MS });
   if (!listed.ok) return { ok: false, reason: clip(listed.output || `gh exited with ${listed.status}`) };
   try {
