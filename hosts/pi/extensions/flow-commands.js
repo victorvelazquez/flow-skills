@@ -118,8 +118,8 @@ function baseArgs(args) {
   return stash ? ["--stash", rest[0]] : [rest[0]];
 }
 
-async function runBase(pi, ctx, args) {
-  const result = await runScript(pi, ctx, "flow-base", args);
+async function runShown(pi, ctx, name, args) {
+  const result = await runScript(pi, ctx, name, args);
   showResult(pi, result);
   try {
     return JSON.parse(result.stdout);
@@ -127,6 +127,8 @@ async function runBase(pi, ctx, args) {
     return {};
   }
 }
+
+const runBase = (pi, ctx, args) => runShown(pi, ctx, "flow-base", args);
 
 // Without a UI (print or JSON mode) a dialog cannot reach the person, so
 // nothing that needs their choice or approval runs.
@@ -233,7 +235,48 @@ async function flowBase(pi, args, ctx) {
   }
 }
 
+// The one form /flow-adopt accepts: --check and --profile; --block and --hook
+// come only from the dialogs, never from the command line.
+const PROFILE_LIST = /^[a-z]+(,[a-z]+)*$/;
+
+function adoptArgs(args) {
+  const check = args[0] === "--check";
+  const rest = check ? args.slice(1) : args;
+  if (rest.length === 0) return { check, profile: [] };
+  if (rest.length === 2 && rest[0] === "--profile" && PROFILE_LIST.test(rest[1])) return { check, profile: rest };
+  return null;
+}
+
+async function flowAdopt(pi, args, ctx) {
+  const parsed = adoptArgs(args);
+  if (!parsed) {
+    ctx.ui.notify(`/flow-adopt accepts only [--check] [--profile panel,sala,piloto]; got "${args.join(" ")}".`, "error");
+    return;
+  }
+  if (parsed.check) return void (await runShown(pi, ctx, "flow-adopt", ["--check", ...parsed.profile]));
+  const plan = await runShown(pi, ctx, "flow-adopt", ["--plan", ...parsed.profile]);
+  if (plan.hook && plan.hook.status !== "missing") ctx.ui.notify(`pre-commit hook: ${plan.hook.detail}`, "warning");
+  if (plan.nextAction !== "ask-adopt") return;
+  const chosen = [];
+  for (const name of plan.offer) {
+    const block = plan.blocks.find((candidate) => candidate.name === name);
+    const body = `Apply the ${name} block to AGENTS.md (${block.status}: ${block.local ?? "none"} → ${block.template})? Your own rules stay as they are.`;
+    if (await confirmed(ctx, "/flow-adopt AGENTS.md", body)) chosen.push(name);
+  }
+  const hook = plan.hook?.status === "missing" && (await confirmed(ctx, "/flow-adopt pre-commit hook", `Install .git/hooks/pre-commit? ${plan.hook.detail}; commits on a task branch, like /flow-commit's, pass.`));
+  if (chosen.length === 0 && !hook) return;
+  const apply = ["--apply", ...parsed.profile, ...(chosen.length > 0 ? ["--block", chosen.join(",")] : []), ...(hook ? ["--hook"] : [])];
+  const applied = await runShown(pi, ctx, "flow-adopt", apply);
+  if (applied.outcome === "error") return;
+  await runShown(pi, ctx, "flow-adopt", ["--check", ...parsed.profile]);
+  if (chosen.length > 0) ctx.ui.notify("AGENTS.md changed: deliver it like any change, with /flow-commit and /flow-pr.", "info");
+}
+
 export default function registerFlowCommands(pi) {
+  pi.registerCommand("flow-adopt", {
+    description: "Show what adopting this repo would do ([--check] [--profile panel,sala,piloto]); each block and the hook ask first",
+    handler: (raw, ctx) => flowAdopt(pi, splitArgs(raw), ctx),
+  });
   pi.registerCommand("flow-base", {
     description: "Return to the updated base branch ([<branch> | list] [--stash]); choosing, deleting and applying ask first",
     handler: (raw, ctx) => flowBase(pi, splitArgs(raw), ctx),

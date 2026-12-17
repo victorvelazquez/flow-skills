@@ -137,6 +137,7 @@
     "skills/flow-ui/**",
     "skills/ui-design-system/**",
     "templates/agents/**",
+    "templates/hooks/**",
     "templates/release/**"
   ],
   "license": "MIT"

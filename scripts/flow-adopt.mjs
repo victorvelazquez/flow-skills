@@ -1,9 +1,15 @@
 #!/usr/bin/env node
 /**
- * scripts/flow-adopt.mjs — whether a repository is «en condiciones» for the flow, per profile (FS68a).
+ * scripts/flow-adopt.mjs — whether a repository is «en condiciones» for the flow, per profile (FS68a), and the
+ * adoption that puts it there (FS68b).
  *
  * Usage:
  *   node flow-adopt.mjs --check [--profile panel,sala,piloto]   Read-only; `base` is always checked
+ *   node flow-adopt.mjs --plan  [--profile ...]                 Read-only: the blocks and the hook it would install
+ *   node flow-adopt.mjs --apply [--profile ...] [--block a,b] [--hook]   Writes only what the person confirmed
+ *
+ * --apply never deletes: it appends missing blocks, replaces outdated ones between their markers and creates
+ * .git/hooks/pre-commit only when no hook exists. Anything it cannot apply is an error before the first write.
  *
  * Reads the working tree of the repository it runs in, so a check right after an adoption sees what it wrote.
  * Each check carries `id`, `profile`, `level` (`required` | `recommended`), `status` (`pass` | `fail` | `outdated`),
@@ -16,12 +22,13 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
-import { blockRegions, compareBlocks, loadCatalog } from "./lib/agents-blocks.mjs";
+import { applyBlocks, blockRegions, compareBlocks, loadCatalog, offeredBlocks, publicReport } from "./lib/agents-blocks.mjs";
 import { DEFAULT_BRANCH_ORDER, runFileSafe } from "./lib/helpers.mjs";
 import { FICHA_SECTIONS, ROADMAP_PATH, fichaPath, fichaProblem, roadmapRows } from "./lib/task-ficha-gate.mjs";
 
 const SCHEMA = "flow-adopt/v1";
 const TEMPLATES_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "templates", "agents");
+const HOOK_TEMPLATE = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "templates", "hooks", "pre-commit");
 const HEADER_LINES = ["**Dónde está:**", "**Qué sigue:**", "**Qué lo bloquea:**"];
 const STATES = ["Pendiente", "En curso", "Completada", "Bloqueada"];
 const TABLE_COLUMNS = ["ID", "Entrega", "Depende de", "Estado"];
@@ -58,19 +65,33 @@ function check(id, profile, level, problem, remedy, status = "fail") {
 
 // Strict on purpose: repo-panel builds this command line, and an ignored argument would report a repo as ready
 // without checking what was asked.
+const USAGE = "--check | --plan | --apply [--block a,b] [--hook], each with an optional --profile panel,sala,piloto";
+const MODES = new Set(["--check", "--plan", "--apply"]);
+
+function listValue(args, at, what) {
+  const value = args[at + 1] ?? "";
+  const names = value.split(",").map((name) => name.trim()).filter(Boolean);
+  if (names.length === 0 || value.startsWith("--")) throw new Error(`${args[at]} needs a value: ${what}, comma separated`);
+  return names;
+}
+
 function parseArguments(args) {
-  const options = { check: false, profiles: null };
+  const options = { mode: null, profiles: null, blocks: null, hook: false };
   for (let at = 0; at < args.length; at += 1) {
     const arg = args[at];
-    if (arg === "--check" && !options.check) options.check = true;
+    if (MODES.has(arg) && options.mode === null) options.mode = arg.slice(2);
     else if (arg === "--profile" && options.profiles === null) {
-      options.profiles = (args[at + 1] ?? "").split(",").map((name) => name.trim()).filter(Boolean);
-      if (options.profiles.length === 0 || args[at + 1].startsWith("--"))
-        throw new Error("--profile needs a value: panel, sala or piloto, comma separated");
+      options.profiles = listValue(args, at, "panel, sala or piloto");
       at += 1;
-    } else throw new Error(`Unexpected or repeated argument ${arg}; usage: --check [--profile panel,sala,piloto]`);
+    } else if (arg === "--block" && options.blocks === null) {
+      options.blocks = listValue(args, at, "block names from --plan");
+      at += 1;
+    } else if (arg === "--hook" && !options.hook) options.hook = true;
+    else throw new Error(`Unexpected or repeated argument ${arg}; usage: ${USAGE}`);
   }
-  if (!options.check) throw new Error("Nothing to do: run with --check [--profile panel,sala,piloto]");
+  if (options.mode === null) throw new Error(`Nothing to do; usage: ${USAGE}`);
+  if (options.mode !== "apply" && (options.blocks || options.hook)) throw new Error(`--block and --hook go only with --apply; usage: ${USAGE}`);
+  if (options.mode === "apply" && !options.blocks && !options.hook) throw new Error("--apply needs --block <names>, --hook or both");
   return options;
 }
 
@@ -180,19 +201,103 @@ function profileChecks(root, agents, profiles) {
   return checks;
 }
 
+function baseBranch() {
+  return DEFAULT_BRANCH_ORDER.find((name) => git("rev-parse", "-q", "--verify", `refs/remotes/origin/${name}`).ok) ?? null;
+}
+
+function repositoryRoot() {
+  const top = git("rev-parse", "--show-toplevel");
+  if (!top.ok) throw new Error(`Not inside a Git repository: ${process.cwd()}`);
+  const root = path.resolve(top.stdout);
+  process.chdir(root);
+  return root;
+}
+
+// What the hook part of the adoption can do. Never "replace": an existing hook is the repo's own and stays.
+function hookPlan(root, base) {
+  const hook = git("rev-parse", "--git-path", "hooks/pre-commit");
+  if (!hook.ok) throw new Error(`Cannot locate the hooks directory: ${hook.stderr || hook.stdout}`);
+  const file = path.resolve(root, hook.stdout);
+  const hooksPath = git("config", "--get", "core.hooksPath");
+  if (fs.lstatSync(file, { throwIfNoEntry: false }))
+    return { status: "present", path: file, detail: "A pre-commit hook already exists; /flow-adopt never replaces it. Make sure it rejects commits on the base branch." };
+  if (hooksPath.ok && hooksPath.stdout)
+    return { status: "unavailable", path: file, detail: `core.hooksPath is set to ${hooksPath.stdout}, so Git would not run .git/hooks/pre-commit` };
+  if (!base) return { status: "unavailable", path: file, detail: "origin has none of the branches dev, develop, development, main, master; push the base branch first" };
+  return { status: "missing", path: file, detail: `Would install a hook that rejects commits on ${base}` };
+}
+
+// Raw strict UTF-8, without the NFC normalization of the check: the apply writes this text back.
+function readAgentsForWrite(root) {
+  const file = path.join(root, "AGENTS.md");
+  if (fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error("AGENTS.md is a symbolic link; update its blocks by hand");
+  if (!fs.existsSync(file)) return null;
+  try {
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(fs.readFileSync(file));
+  } catch {
+    throw new Error("AGENTS.md is not valid UTF-8; fix its encoding and run the adoption again");
+  }
+}
+
+// Next to the target and renamed, so a failure never leaves a half-written AGENTS.md.
+function writeAgents(root, text) {
+  const file = path.join(root, "AGENTS.md");
+  const temporary = `${file}.flow-adopt-${process.pid}.tmp`;
+  try {
+    fs.writeFileSync(temporary, text, { flag: "wx" });
+    fs.renameSync(temporary, file);
+  } catch (error) {
+    fs.rmSync(temporary, { force: true });
+    throw error;
+  }
+}
+
+// `wx` fails if a hook appeared since the plan: even then, an existing hook is never overwritten.
+function installHook(file, base) {
+  const text = fs.readFileSync(HOOK_TEMPLATE, "utf8").replaceAll("__BASE_BRANCH__", base);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, text, { flag: "wx", mode: 0o755 });
+}
+
+function adoptionState(root, catalog) {
+  const base = baseBranch();
+  const agents = readAgentsForWrite(root);
+  const blocks = compareBlocks(agents, catalog);
+  return { base, agents, blocks, offer: offeredBlocks(blocks), hook: hookPlan(root, base) };
+}
+
+function runPlan(options) {
+  const root = repositoryRoot();
+  const catalog = loadCatalog(TEMPLATES_DIR, options.profiles ?? []);
+  const { base, blocks, offer, hook } = adoptionState(root, catalog);
+  const nextAction = offer.length > 0 || hook.status === "missing" ? "ask-adopt" : "done";
+  finish({ mode: "plan", root, base, profiles: catalog.profiles, blocks: publicReport(blocks), offer, hook, nextAction }, 0);
+}
+
+function runApply(options) {
+  const root = repositoryRoot();
+  const catalog = loadCatalog(TEMPLATES_DIR, options.profiles ?? []);
+  const { base, agents, hook } = adoptionState(root, catalog);
+  if (options.hook && hook.status !== "missing") throw new Error(`The pre-commit hook was not installed: ${hook.detail}`);
+  // applyBlocks validates every name before producing text, so a refused block writes nothing at all.
+  const blocks = options.blocks ? applyBlocks(agents, catalog, options.blocks) : { applied: [] };
+  if (options.blocks) writeAgents(root, blocks.text);
+  if (options.hook) installHook(hook.path, base);
+  const after = adoptionState(root, catalog);
+  const installed = options.hook ? { ...after.hook, status: "installed", detail: `Rejects commits on ${base}` } : after.hook;
+  finish({ mode: "apply", root, base, profiles: catalog.profiles, applied: blocks.applied, hook: installed, offer: after.offer, nextAction: "check" }, 0);
+}
+
 function summarize(checks, level) {
   const scoped = checks.filter((entry) => entry.level === level);
   return { pass: scoped.filter((entry) => entry.status === "pass").length, total: scoped.length };
 }
 
 function runCheck(options) {
-  const top = git("rev-parse", "--show-toplevel");
-  if (!top.ok) throw new Error(`Not inside a Git repository: ${process.cwd()}`);
-  const root = path.resolve(top.stdout);
-  process.chdir(root);
+  const root = repositoryRoot();
   const catalog = loadCatalog(TEMPLATES_DIR, options.profiles ?? []);
   const agents = readText(root, "AGENTS.md");
-  const base = DEFAULT_BRANCH_ORDER.find((name) => git("rev-parse", "-q", "--verify", `refs/remotes/origin/${name}`).ok);
+  const base = baseBranch();
   const checks = [
     check("base-branch", "base", "required", base ? null : "origin has none of the branches dev, develop, development, main, master", "Push the base branch to origin"),
     check("agents-file", "base", "required", agents === null ? "AGENTS.md does not exist" : null, "Create AGENTS.md and install the blocks with /flow-base --agents-blocks"),
@@ -203,11 +308,14 @@ function runCheck(options) {
   ];
   const required = summarize(checks, "required");
   const ready = required.pass === required.total;
-  finish({ mode: "check", root, base: base ?? null, profiles: catalog.profiles, ready, summary: { required, recommended: summarize(checks, "recommended") }, checks }, ready ? 0 : 1);
+  finish({ mode: "check", root, base, profiles: catalog.profiles, ready, summary: { required, recommended: summarize(checks, "recommended") }, checks }, ready ? 0 : 1);
 }
 
+const RUNNERS = { check: runCheck, plan: runPlan, apply: runApply };
+
 try {
-  runCheck(parseArguments(process.argv.slice(2)));
+  const options = parseArguments(process.argv.slice(2));
+  RUNNERS[options.mode](options);
 } catch (error) {
   finish({ outcome: "error", error: error.message }, 2);
 }

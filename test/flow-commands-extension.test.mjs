@@ -44,9 +44,9 @@ function fakePi({ outputs = {}, confirm = true } = {}) {
   return { commands, runs, messages, userMessages, notices, confirms, run };
 }
 
-test("registers /flow-base, /flow-check, /flow-debt and /flow-review as extension commands", () => {
+test("registers /flow-adopt, /flow-base, /flow-check, /flow-debt and /flow-review as extension commands", () => {
   const { commands } = fakePi();
-  assert.deepEqual([...commands.keys()].sort(), ["flow-base", "flow-check", "flow-debt", "flow-review"]);
+  assert.deepEqual([...commands.keys()].sort(), ["flow-adopt", "flow-base", "flow-check", "flow-debt", "flow-review"]);
   for (const options of commands.values()) assert.match(options.description, /\S/);
 });
 
@@ -239,7 +239,7 @@ test("/flow-review hands nothing to the model when --prepare fails or prints no 
 
 // FS52c: /flow-base runs scripts/flow-base.mjs directly, with Pi dialogs for
 // what the person chooses or approves; every deletion keeps its confirmation.
-function fakeBase({ outputs = {}, confirms = [], selects = [], hasUI = true } = {}) {
+function fakeBase({ outputs = {}, confirms = [], selects = [], hasUI = true, command = "flow-base" } = {}) {
   const commands = new Map();
   const runs = [];
   const messages = [];
@@ -253,7 +253,7 @@ function fakeBase({ outputs = {}, confirms = [], selects = [], hasUI = true } = 
       return { stdout: JSON.stringify(out), stderr: "", code: out.success === false ? 1 : 0, killed: false };
     },
     sendMessage: (message, options) => messages.push({ message, options }),
-    sendUserMessage: () => assert.fail("/flow-base never starts a model turn"),
+    sendUserMessage: () => assert.fail(`/${command} never starts a model turn`),
   });
   const ctx = {
     cwd: "/repo",
@@ -271,7 +271,7 @@ function fakeBase({ outputs = {}, confirms = [], selects = [], hasUI = true } = 
       notify: (text, level) => notices.push({ text, level }),
     },
   };
-  const run = (raw) => commands.get("flow-base").handler(raw, ctx);
+  const run = (raw) => commands.get(command).handler(raw, ctx);
   return { runs, messages, notices, asked, run };
 }
 
@@ -525,4 +525,87 @@ test("playbook categories no pack covers are named as not covered", async () => 
   await pi.run("develop");
 
   assert.ok(pi.notices.some((notice) => /dependencies, infrastructure.*not covered/.test(notice.text)));
+});
+
+// FS68b: /flow-adopt shows the adoption plan, asks for each block and for the
+// hook, applies only what the person confirmed and then runs the check.
+const adoptPlan = {
+  mode: "plan",
+  nextAction: "ask-adopt",
+  offer: ["panel:tareas", "panel:entrega"],
+  blocks: [
+    { name: "panel:tareas", status: "missing", local: null, template: "1.5" },
+    { name: "panel:entrega", status: "outdated", local: "0.9", template: "1.0" },
+  ],
+  hook: { status: "missing", detail: "Would install a hook that rejects commits on main" },
+};
+
+test("/flow-adopt applies only the confirmed blocks and the hook, then runs the check", async () => {
+  const pi = fakeBase({ command: "flow-adopt", outputs: { "--plan": adoptPlan }, confirms: [true, false, true] });
+
+  await pi.run("");
+
+  assert.deepEqual(pi.runs, [["--plan"], ["--apply", "--block", "panel:tareas", "--hook"], ["--check"]]);
+  assert.equal(pi.asked.length, 3);
+  assert.match(pi.asked[1].body, /panel:entrega.*outdated: 0\.9 → 1\.0/);
+  assert.match(pi.asked[2].body, /rejects commits on main/);
+  assert.equal(pi.messages.length, 3);
+  assert.ok(pi.notices.some((notice) => /\/flow-commit/.test(notice.text)));
+});
+
+test("/flow-adopt passes --profile through and applies nothing when every dialog is declined", async () => {
+  const pi = fakeBase({ command: "flow-adopt", outputs: { "--plan --profile panel": adoptPlan }, confirms: [false, false, false] });
+
+  await pi.run("--profile panel");
+
+  assert.deepEqual(pi.runs, [["--plan", "--profile", "panel"]]);
+});
+
+test("/flow-adopt never offers to replace an existing hook and says so", async () => {
+  const plan = { ...adoptPlan, offer: [], hook: { status: "present", detail: "A pre-commit hook already exists; /flow-adopt never replaces it." } };
+  const pi = fakeBase({ command: "flow-adopt", outputs: { "--plan": { ...plan, nextAction: "done" } } });
+
+  await pi.run("");
+
+  assert.deepEqual(pi.runs, [["--plan"]]);
+  assert.deepEqual(pi.asked, []);
+  assert.ok(pi.notices.some((notice) => notice.level === "warning" && /never replaces/.test(notice.text)));
+});
+
+test("/flow-adopt without a UI shows the plan and applies nothing", async () => {
+  const pi = fakeBase({ command: "flow-adopt", outputs: { "--plan": adoptPlan }, confirms: [true, true, true], hasUI: false });
+
+  await pi.run("");
+
+  assert.deepEqual(pi.runs, [["--plan"]]);
+});
+
+test("/flow-adopt --check runs only the read-only check", async () => {
+  const pi = fakeBase({ command: "flow-adopt" });
+
+  await pi.run("--check --profile panel,sala");
+
+  assert.deepEqual(pi.runs, [["--check", "--profile", "panel,sala"]]);
+});
+
+for (const raw of ["--apply --block panel:tareas", "--hook", "--profile", "x", "--check --check"]) {
+  test(`/flow-adopt refuses "${raw}" and runs nothing`, async () => {
+    const pi = fakeBase({ command: "flow-adopt" });
+
+    await pi.run(raw);
+
+    assert.deepEqual(pi.runs, []);
+    assert.equal(pi.notices[0].level, "error");
+    assert.match(pi.notices[0].text, /\[--check\] \[--profile/);
+  });
+}
+
+test("/flow-adopt stops after a failed apply: no check and no delivery notice", async () => {
+  const failed = { outcome: "error", error: "The pre-commit hook was not installed" };
+  const pi = fakeBase({ command: "flow-adopt", outputs: { "--plan": adoptPlan, "--apply --block panel:tareas": failed }, confirms: [true, false, false] });
+
+  await pi.run("");
+
+  assert.deepEqual(pi.runs, [["--plan"], ["--apply", "--block", "panel:tareas"]]);
+  assert.ok(!pi.notices.some((notice) => /\/flow-commit/.test(notice.text)));
 });

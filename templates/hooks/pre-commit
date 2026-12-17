@@ -1,0 +1,9 @@
+#!/bin/sh
+# flow-adopt pre-commit v1: rejects commits on the base branch __BASE_BRANCH__.
+# /flow-commit commits on the task branch, so it is never stopped here.
+branch=$(git symbolic-ref --short -q HEAD)
+if [ "$branch" = "__BASE_BRANCH__" ]; then
+  echo "pre-commit: commits on the base branch __BASE_BRANCH__ are rejected; commit on a task branch with /flow-commit." >&2
+  exit 1
+fi
+exit 0
