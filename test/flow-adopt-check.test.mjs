@@ -231,3 +231,53 @@ test("a repeated, =-joined, empty or unknown argument is an error, never silentl
     assert.equal(json.outcome, "error", args.join(" "));
   }
 });
+
+// FS68d: --check absorbs what upen-ceo/estrategia/verificar-adopcion.sh validated and it did not cover yet.
+test("FS68d: a dependency cycle between rows and a cell with a | fail the required roadmap checks", (t) => {
+  const roadmap = `${HEADER}${TABLE}| A1 | Uno | A2 | Pendiente | x |\n| A2 | Dos | A1 | Pendiente | a | b |\n`;
+  const cwd = repo(t, { ...ADOPTED, "docs/ROADMAP.md": roadmap, "odd/tasks/A1.md": FICHA });
+
+  const { status, json } = run(cwd, "--check");
+
+  assert.equal(status, 1);
+  assert.equal(byId(json, "roadmap-dependency-cycle").status, "fail");
+  assert.match(byId(json, "roadmap-dependency-cycle").detail, /A1 → A2 → A1/);
+  assert.equal(byId(json, "roadmap-cells").status, "fail");
+  assert.match(byId(json, "roadmap-cells").detail, /line 10: A2/);
+});
+
+test("FS68d: placeholders, loose rows, the old marker and an unpublished roadmap are recommended warnings", (t) => {
+  const roadmap = `${HEADER.replace("y", "<qué sigue>")}${TABLE}| A1 | Hecha | — | Completada | \`<id>\` en código no cuenta<br> |\n\n| A3 | Suelta | — | Pendiente | x |\n`;
+  const cwd = repo(t, { ...ADOPTED, "AGENTS.md": `${ADOPTED["AGENTS.md"]}\n<!-- orquestacion:bloque v0.9 -->\n` });
+  fs.writeFileSync(path.join(cwd, "docs", "ROADMAP.md"), roadmap);
+
+  const { status, json } = run(cwd, "--check");
+
+  assert.equal(status, 0, JSON.stringify(json.checks.filter((check) => check.status !== "pass")));
+  for (const id of ["roadmap-placeholders", "roadmap-loose-rows", "old-marker", "roadmap-published"]) {
+    assert.equal(byId(json, id).level, "recommended", id);
+    assert.equal(byId(json, id).status, "fail", id);
+  }
+  assert.match(byId(json, "roadmap-placeholders").detail, /<qué sigue>/);
+  assert.doesNotMatch(byId(json, "roadmap-placeholders").detail, /<id>|<br>/);
+  assert.match(byId(json, "roadmap-loose-rows").detail, /line 11/);
+  assert.match(byId(json, "roadmap-published").detail, /differs from origin\/main/);
+});
+
+test("FS68d: an adopted, published roadmap passes every absorbed check", (t) => {
+  const cwd = repo(t, ADOPTED);
+
+  const { json } = run(cwd, "--check");
+
+  for (const id of ["roadmap-dependency-cycle", "roadmap-cells", "roadmap-placeholders", "roadmap-loose-rows", "old-marker", "roadmap-published"])
+    assert.equal(byId(json, id).status, "pass", id);
+});
+
+test("FS68d: a row that leaves out its trailing empty cells is not a | inside a cell", (t) => {
+  const table = "| ID | Entrega | Depende de | Estado | Notas | Ficha |\n| --- | --- | --- | --- | --- | --- |\n| A1 | Hecha | — | Completada | PR #1 |\n";
+  const cwd = repo(t, { ...ADOPTED, "docs/ROADMAP.md": `${HEADER}${table}` });
+
+  const { json } = run(cwd, "--check");
+
+  assert.equal(byId(json, "roadmap-cells").status, "pass", byId(json, "roadmap-cells").detail);
+});

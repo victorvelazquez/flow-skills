@@ -82,6 +82,7 @@
     "scripts/flow-review.mjs",
     "scripts/flow-ship.mjs",
     "scripts/flow-ui.mjs",
+    "scripts/lib/adopt-tasks.mjs",
     "scripts/lib/agents-blocks.mjs",
     "scripts/lib/detect-tooling.mjs",
     "scripts/lib/diff-size.mjs",
