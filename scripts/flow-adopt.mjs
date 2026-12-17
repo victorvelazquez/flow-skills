@@ -1,15 +1,18 @@
 #!/usr/bin/env node
 /**
  * scripts/flow-adopt.mjs — whether a repository is «en condiciones» for the flow, per profile (FS68a), and the
- * adoption that puts it there (FS68b).
+ * adoption that puts it there (FS68b): blocks, hook, and the padrón of the panel profile (FS68c).
  *
  * Usage:
  *   node flow-adopt.mjs --check [--profile panel,sala,piloto]   Read-only; `base` is always checked
- *   node flow-adopt.mjs --plan  [--profile ...]                 Read-only: the blocks and the hook it would install
- *   node flow-adopt.mjs --apply [--profile ...] [--block a,b] [--hook]   Writes only what the person confirmed
+ *   node flow-adopt.mjs --plan  [--profile ...]                 Read-only: the blocks, the hook and the padrón it would
+ *                                                               write, and the obsolete files and repeated sections
+ *   node flow-adopt.mjs --apply [--profile ...] [--block a,b] [--hook] [--padron]   Writes only what was confirmed
  *
- * --apply never deletes: it appends missing blocks, replaces outdated ones between their markers and creates
- * .git/hooks/pre-commit only when no hook exists. Anything it cannot apply is an error before the first write.
+ * --apply never deletes: it appends missing blocks, replaces outdated ones between their markers, creates
+ * .git/hooks/pre-commit only when no hook exists and writes only the padrón line of docs/ORQUESTACION.md. Obsolete
+ * instruction files and repeated AGENTS.md sections are only named. Anything it cannot apply is an error before the
+ * first write.
  *
  * Reads the working tree of the repository it runs in, so a check right after an adoption sees what it wrote.
  * Each check carries `id`, `profile`, `level` (`required` | `recommended`), `status` (`pass` | `fail` | `outdated`),
@@ -36,6 +39,22 @@ const TASK_ID = /^[A-Za-z][A-Za-z0-9._-]*$/;
 const PADRON_FILE = "docs/ORQUESTACION.md";
 const PADRON_LINE = /^[ \t]*(?:[-*][ \t]+)?\*\*Padrón del panel:\*\*[ \t]*v?(\d+(?:\.\d+)*)[ \t]*\r?$/m;
 const OPEN_STATES = new Set(["Pendiente", "En curso"]);
+// Files that give agents other instructions; the blocks of AGENTS.md replace them (repo-panel INSTALL.md, step 5).
+const OBSOLETE_FILES = [
+  ".cursorrules",
+  ".cursor/rules",
+  ".github/copilot-instructions.md",
+  ".github/PULL_REQUEST_TEMPLATE.md",
+  ".github/pull_request_template.md",
+  ".windsurfrules",
+  "CLAUDE.md",
+  "GEMINI.md",
+  "ai-instructions.md",
+];
+// Titles of AGENTS.md sections a block already says, as repo-panel's checks.js knows them; one outside the blocks repeats it.
+const LEFTOVER_TITLES = new Set(["estados", "comando siguiente", "al terminar una unidad", "memoria", "avisos a dirección", "órdenes de dirección", "órdenes y pases de dirección", "tamaño", "verificación según el riesgo", "contratos entre proyectos", "comandos del propietario", "comandos de la persona", "informar en pantalla", "reporte de unidad", "orquestación"]);
+const LEFTOVER_PREFIXES = ["puerta", "antes de escribir el primer archivo"];
+const BLOCK_REGION = /<!-- ([a-z]+:[a-z]+) v\d+(?:\.\d+)* -->[\s\S]*?<!-- \/\1 -->/g;
 
 function finish(result, status) {
   process.stdout.write(`${JSON.stringify({ schema: SCHEMA, ...result }, null, 2)}\n`);
@@ -65,7 +84,7 @@ function check(id, profile, level, problem, remedy, status = "fail") {
 
 // Strict on purpose: repo-panel builds this command line, and an ignored argument would report a repo as ready
 // without checking what was asked.
-const USAGE = "--check | --plan | --apply [--block a,b] [--hook], each with an optional --profile panel,sala,piloto";
+const USAGE = "--check | --plan | --apply [--block a,b] [--hook] [--padron], each with an optional --profile panel,sala,piloto";
 const MODES = new Set(["--check", "--plan", "--apply"]);
 
 function listValue(args, at, what) {
@@ -76,7 +95,7 @@ function listValue(args, at, what) {
 }
 
 function parseArguments(args) {
-  const options = { mode: null, profiles: null, blocks: null, hook: false };
+  const options = { mode: null, profiles: null, blocks: null, hook: false, padron: false };
   for (let at = 0; at < args.length; at += 1) {
     const arg = args[at];
     if (MODES.has(arg) && options.mode === null) options.mode = arg.slice(2);
@@ -87,11 +106,13 @@ function parseArguments(args) {
       options.blocks = listValue(args, at, "block names from --plan");
       at += 1;
     } else if (arg === "--hook" && !options.hook) options.hook = true;
+    else if (arg === "--padron" && !options.padron) options.padron = true;
     else throw new Error(`Unexpected or repeated argument ${arg}; usage: ${USAGE}`);
   }
   if (options.mode === null) throw new Error(`Nothing to do; usage: ${USAGE}`);
-  if (options.mode !== "apply" && (options.blocks || options.hook)) throw new Error(`--block and --hook go only with --apply; usage: ${USAGE}`);
-  if (options.mode === "apply" && !options.blocks && !options.hook) throw new Error("--apply needs --block <names>, --hook or both");
+  if (options.mode !== "apply" && (options.blocks || options.hook || options.padron))
+    throw new Error(`--block, --hook and --padron go only with --apply; usage: ${USAGE}`);
+  if (options.mode === "apply" && !options.blocks && !options.hook && !options.padron) throw new Error("--apply needs --block <names>, --hook, --padron or a mix");
   return options;
 }
 
@@ -170,6 +191,54 @@ function hookCheck(root) {
   );
 }
 
+// Exact names: on a case-insensitive disk existsSync would report both pull request templates for one file.
+function existsExactly(root, relative) {
+  const parent = path.join(root, path.dirname(relative));
+  return fs.existsSync(parent) && fs.readdirSync(parent).includes(path.basename(relative));
+}
+
+function obsoleteFiles(root) {
+  return OBSOLETE_FILES.filter((relative) => existsExactly(root, relative)).sort();
+}
+
+// Level 2 to 4 headings of AGENTS.md outside the block regions whose title a block already says.
+function leftoverSections(agents) {
+  if (agents === null) return [];
+  // The plan reads AGENTS.md raw: without this a BOM or an NFD title would make --plan and --check disagree.
+  return agents
+    .replace(/^\uFEFF/, "")
+    .normalize("NFC")
+    .replace(BLOCK_REGION, "")
+    .split(/\r?\n/)
+    .flatMap((line) => {
+      const heading = /^#{2,4}\s+(.*?)\s*#*\s*$/.exec(line)?.[1];
+      if (!heading) return [];
+      const title = heading.toLowerCase().replace(/`/g, "").replace(/[\s.:;,!?]+$/, "").trim();
+      return LEFTOVER_TITLES.has(title) || LEFTOVER_PREFIXES.some((prefix) => title.startsWith(prefix)) ? [heading] : [];
+    });
+}
+
+function noticeChecks(root, agents) {
+  const obsolete = obsoleteFiles(root);
+  const leftovers = leftoverSections(agents);
+  return [
+    check(
+      "obsolete-instructions",
+      "base",
+      "recommended",
+      obsolete.length ? `Files that give agents other instructions: ${obsolete.join(", ")}` : null,
+      "The AGENTS.md blocks replace them: do not follow them; /flow-adopt never deletes them, remove them by hand once nothing in them is needed",
+    ),
+    check(
+      "leftover-sections",
+      "base",
+      "recommended",
+      leftovers.length ? `AGENTS.md sections outside the blocks that a block already says: ${leftovers.join("; ")}` : null,
+      "Replace each section with the block that says it, keeping only the repo's own lines; /flow-adopt never deletes them",
+    ),
+  ];
+}
+
 function padronCheck(root, expected) {
   const remedy = `Write the line - **Padrón del panel:** ${expected} in ${PADRON_FILE}`;
   const text = readText(root, PADRON_FILE);
@@ -180,13 +249,16 @@ function padronCheck(root, expected) {
   return check("padron", "panel", "required", null);
 }
 
+function expectedPadron() {
+  return JSON.parse(fs.readFileSync(path.join(TEMPLATES_DIR, "profiles.json"), "utf8")).profiles.panel.padron;
+}
+
 function profileChecks(root, agents, profiles) {
-  const manifest = JSON.parse(fs.readFileSync(path.join(TEMPLATES_DIR, "profiles.json"), "utf8"));
   const checks = [];
   if (profiles.includes("panel")) {
     const ignored = git("check-ignore", "-q", "--", ".panel/state.json").ok;
     checks.push(check("panel-ignored", "panel", "required", ignored ? null : ".panel/ is not ignored by Git", "Add .panel/ to .git/info/exclude (never to .gitignore)"));
-    checks.push(padronCheck(root, manifest.profiles.panel.padron));
+    checks.push(padronCheck(root, expectedPadron()));
   }
   if (profiles.includes("sala")) {
     const regions = blockRegions(agents, "orquestacion:ciclo");
@@ -239,11 +311,12 @@ function readAgentsForWrite(root) {
   }
 }
 
-// Next to the target and renamed, so a failure never leaves a half-written AGENTS.md.
-function writeAgents(root, text) {
-  const file = path.join(root, "AGENTS.md");
+// Next to the target and renamed, so a failure never leaves a half-written file.
+function writeWhole(root, relative, text) {
+  const file = path.join(root, relative);
   const temporary = `${file}.flow-adopt-${process.pid}.tmp`;
   try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(temporary, text, { flag: "wx" });
     fs.renameSync(temporary, file);
   } catch (error) {
@@ -259,33 +332,105 @@ function installHook(file, base) {
   fs.writeFileSync(file, text, { flag: "wx", mode: 0o755 });
 }
 
+// Raw, like AGENTS.md: the padrón apply writes the rest of this file back untouched.
+function readPadronForWrite(root) {
+  const file = path.join(root, PADRON_FILE);
+  if (fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error(`${PADRON_FILE} is a symbolic link; write the padrón by hand`);
+  if (!fs.existsSync(file)) return null;
+  if (!fs.statSync(file).isFile()) throw new Error(`${PADRON_FILE} is not a file; move it away and run the adoption again`);
+  try {
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(fs.readFileSync(file));
+  } catch {
+    throw new Error(`${PADRON_FILE} is not valid UTF-8; fix its encoding and run the adoption again`);
+  }
+}
+
+// Numeric, part by part, so 1.10 is newer than 1.9: a newer padrón is never lowered, like a newer block.
+function compareVersions(left, right) {
+  const a = left.split(".").map(Number);
+  const b = right.split(".").map(Number);
+  for (let at = 0; at < Math.max(a.length, b.length); at += 1) if ((a[at] ?? 0) !== (b[at] ?? 0)) return (a[at] ?? 0) - (b[at] ?? 0);
+  return 0;
+}
+
+// Only the panel profile has a padrón; without it the plan says null.
+function padronPlan(root, profiles) {
+  if (!profiles.includes("panel")) return null;
+  const expected = expectedPadron();
+  readPadronForWrite(root);
+  // Read like --check (BOM dropped, NFC), so the plan never asks for a padrón the check already passes.
+  const found = PADRON_LINE.exec(readText(root, PADRON_FILE) ?? "")?.[1] ?? null;
+  const order = found === null ? null : compareVersions(found, expected);
+  const status = order === null ? "missing" : order === 0 ? "present" : order < 0 ? "outdated" : "newer";
+  return { status, file: PADRON_FILE, found, expected };
+}
+
+// Creates the file, or changes only the version of its padrón line, or appends that line: every other line stays.
+function padronText(raw, expected, profiles) {
+  const line = `- **Padrón del panel:** ${expected}`;
+  // The BOM goes back in front untouched; without stripping it the first line never matches PADRON_LINE.
+  const bom = raw?.startsWith("\uFEFF") ? "\uFEFF" : "";
+  const current = raw === null ? null : raw.slice(bom.length);
+  if (current !== null && !PADRON_LINE.test(current) && PADRON_LINE.test(current.normalize("NFC")))
+    throw new Error(`The padrón line of ${PADRON_FILE} is not in NFC form; write ${line} by hand`);
+  if (current === null) {
+    const date = new Date().toISOString().slice(0, 10);
+    return `# Orquestación\n\n- **Adopción:** ${date}\n- **Perfiles:** ${profiles.join(", ")}\n${line}\n`;
+  }
+  if (PADRON_LINE.test(current))
+    return bom + current.replace(PADRON_LINE, (match, version) => {
+      const at = match.lastIndexOf(version);
+      return `${match.slice(0, at)}${expected}${match.slice(at + version.length)}`;
+    });
+  const eol = current.includes("\r\n") ? "\r\n" : "\n";
+  const separator = current === "" || current.endsWith("\n") ? "" : eol;
+  return `${bom}${current}${separator}${line}${eol}`;
+}
+
 function adoptionState(root, catalog) {
   const base = baseBranch();
   const agents = readAgentsForWrite(root);
   const blocks = compareBlocks(agents, catalog);
-  return { base, agents, blocks, offer: offeredBlocks(blocks), hook: hookPlan(root, base) };
+  return {
+    base,
+    agents,
+    blocks,
+    offer: offeredBlocks(blocks),
+    hook: hookPlan(root, base),
+    padron: padronPlan(root, catalog.profiles),
+    obsolete: obsoleteFiles(root),
+    leftovers: leftoverSections(agents),
+  };
 }
 
 function runPlan(options) {
   const root = repositoryRoot();
   const catalog = loadCatalog(TEMPLATES_DIR, options.profiles ?? []);
-  const { base, blocks, offer, hook } = adoptionState(root, catalog);
-  const nextAction = offer.length > 0 || hook.status === "missing" ? "ask-adopt" : "done";
-  finish({ mode: "plan", root, base, profiles: catalog.profiles, blocks: publicReport(blocks), offer, hook, nextAction }, 0);
+  const { base, blocks, offer, hook, padron, obsolete, leftovers } = adoptionState(root, catalog);
+  const pending = offer.length > 0 || hook.status === "missing" || ["missing", "outdated"].includes(padron?.status);
+  const nextAction = pending ? "ask-adopt" : "done";
+  finish({ mode: "plan", root, base, profiles: catalog.profiles, blocks: publicReport(blocks), offer, hook, padron, obsolete, leftovers, nextAction }, 0);
 }
 
 function runApply(options) {
   const root = repositoryRoot();
   const catalog = loadCatalog(TEMPLATES_DIR, options.profiles ?? []);
-  const { base, agents, hook } = adoptionState(root, catalog);
+  const { base, agents, hook, padron } = adoptionState(root, catalog);
   if (options.hook && hook.status !== "missing") throw new Error(`The pre-commit hook was not installed: ${hook.detail}`);
-  // applyBlocks validates every name before producing text, so a refused block writes nothing at all.
+  if (options.padron && padron === null) throw new Error("--padron needs --profile panel: the padrón belongs to the panel profile");
+  if (options.padron && padron.status === "present") throw new Error(`The padrón is already ${padron.expected} in ${PADRON_FILE}; nothing to write`);
+  if (options.padron && padron.status === "newer")
+    throw new Error(`The padrón ${padron.found} in ${PADRON_FILE} is newer than the catalog's ${padron.expected}; /flow-adopt never lowers it`);
+  // Every text is produced, and so every refusal raised, before the first write: nothing is ever half applied.
   const blocks = options.blocks ? applyBlocks(agents, catalog, options.blocks) : { applied: [] };
-  if (options.blocks) writeAgents(root, blocks.text);
+  const padronFile = options.padron ? padronText(readPadronForWrite(root), padron.expected, catalog.profiles) : null;
+  if (options.blocks) writeWhole(root, "AGENTS.md", blocks.text);
   if (options.hook) installHook(hook.path, base);
+  if (options.padron) writeWhole(root, PADRON_FILE, padronFile);
   const after = adoptionState(root, catalog);
   const installed = options.hook ? { ...after.hook, status: "installed", detail: `Rejects commits on ${base}` } : after.hook;
-  finish({ mode: "apply", root, base, profiles: catalog.profiles, applied: blocks.applied, hook: installed, offer: after.offer, nextAction: "check" }, 0);
+  const written = options.padron ? { ...after.padron, status: "written" } : after.padron;
+  finish({ mode: "apply", root, base, profiles: catalog.profiles, applied: blocks.applied, hook: installed, padron: written, offer: after.offer, nextAction: "check" }, 0);
 }
 
 function summarize(checks, level) {
@@ -304,6 +449,7 @@ function runCheck(options) {
     ...blockChecks(agents, catalog),
     ...roadmapChecks(root),
     hookCheck(root),
+    ...noticeChecks(root, agents),
     ...profileChecks(root, agents, catalog.profiles),
   ];
   const required = summarize(checks, "required");

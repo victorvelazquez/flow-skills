@@ -609,3 +609,42 @@ test("/flow-adopt stops after a failed apply: no check and no delivery notice", 
   assert.deepEqual(pi.runs, [["--plan"], ["--apply", "--block", "panel:tareas"]]);
   assert.ok(!pi.notices.some((notice) => /\/flow-commit/.test(notice.text)));
 });
+
+// FS68c: /flow-adopt warns about obsolete files and repeated sections, and asks before writing the padrón.
+test("/flow-adopt warns about obsolete files and repeated sections and writes the padrón only when confirmed", async () => {
+  const plan = {
+    ...adoptPlan,
+    offer: [],
+    hook: { status: "present", detail: "A pre-commit hook already exists" },
+    obsolete: ["CLAUDE.md"],
+    leftovers: ["Tamaño"],
+    padron: { status: "missing", file: "docs/ORQUESTACION.md", found: null, expected: "1.4" },
+  };
+  const pi = fakeBase({ command: "flow-adopt", outputs: { "--plan --profile panel": plan }, confirms: [true] });
+
+  await pi.run("--profile panel");
+
+  assert.deepEqual(pi.runs, [["--plan", "--profile", "panel"], ["--apply", "--profile", "panel", "--padron"], ["--check", "--profile", "panel"]]);
+  assert.match(pi.asked[0].body, /Padrón del panel:\*\* 1\.4.*docs\/ORQUESTACION\.md/);
+  assert.ok(pi.notices.some((notice) => notice.level === "warning" && /CLAUDE\.md/.test(notice.text)));
+  assert.ok(pi.notices.some((notice) => notice.level === "warning" && /Tamaño/.test(notice.text)));
+});
+
+test("/flow-adopt writes no padrón when its dialog is declined", async () => {
+  const plan = { ...adoptPlan, offer: [], hook: { status: "present", detail: "x" }, obsolete: [], leftovers: [], padron: { status: "outdated", file: "docs/ORQUESTACION.md", found: "1.3", expected: "1.4" } };
+  const pi = fakeBase({ command: "flow-adopt", outputs: { "--plan --profile panel": plan }, confirms: [false] });
+
+  await pi.run("--profile panel");
+
+  assert.deepEqual(pi.runs, [["--plan", "--profile", "panel"]]);
+});
+
+test("/flow-adopt never offers to lower a newer padrón", async () => {
+  const plan = { ...adoptPlan, offer: [], hook: { status: "present", detail: "x" }, obsolete: [], leftovers: [], padron: { status: "newer", file: "docs/ORQUESTACION.md", found: "2.0", expected: "1.4" } };
+  const pi = fakeBase({ command: "flow-adopt", outputs: { "--plan --profile panel": plan }, confirms: [true] });
+
+  await pi.run("--profile panel");
+
+  assert.deepEqual(pi.runs, [["--plan", "--profile", "panel"]]);
+  assert.deepEqual(pi.asked, []);
+});
