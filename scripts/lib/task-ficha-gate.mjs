@@ -129,7 +129,7 @@ function isIgnored(root, relative) {
   return spawnSync("git", ["check-ignore", "-q", "--", relative], { cwd: root, shell: false }).status === 0;
 }
 
-function fichaProblem(root, { cited, path: relative }) {
+export function fichaProblem(root, { cited, path: relative }) {
   if (!relative) return `${cited} is outside the repository`;
   const target = path.resolve(root, relative);
   if (!isInside(root, target)) return `${relative} is outside the repository`;
