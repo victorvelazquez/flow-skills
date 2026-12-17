@@ -225,3 +225,9 @@ export function applyBlocks(agentsText, catalog, requested) {
   }
   return { text, applied: chosen.map((entry) => entry.name) };
 }
+
+/** Region names inside one installed block of the AGENTS.md text; null when the block is absent or malformed. */
+export function blockRegions(agentsText, name) {
+  const block = locate(agentsText ?? "", name);
+  return block.found && !block.malformed ? regionsIn(agentsText.slice(block.start, block.end)) : null;
+}

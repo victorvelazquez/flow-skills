@@ -12,7 +12,7 @@
     "base": {
       "blocks": ["orquestacion:registro", "panel:tareas", "panel:entrega", "orquestacion:ciclo", "panel:calidad"]
     },
-    "panel": { "blocks": ["panel:estado"] },
+    "panel": { "blocks": ["panel:estado"], "padron": "1.4" },
     "sala": { "blocks": [], "regions": ["SALA"] },
     "piloto": { "blocks": ["panel:piloto"] }
   }
