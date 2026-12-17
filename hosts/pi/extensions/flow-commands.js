@@ -258,6 +258,8 @@ async function flowAdopt(pi, args, ctx) {
   if (plan.hook && plan.hook.status !== "missing") ctx.ui.notify(`pre-commit hook: ${plan.hook.detail}`, "warning");
   if (plan.obsolete?.length) ctx.ui.notify(`Obsolete agent instructions, never deleted by /flow-adopt: ${plan.obsolete.join(", ")}`, "warning");
   if (plan.leftovers?.length) ctx.ui.notify(`AGENTS.md sections that repeat a block, never deleted by /flow-adopt: ${plan.leftovers.join("; ")}`, "warning");
+  const byAgent = plan.tasks?.sources.filter((source) => source.migratedBy === "agent").map((source) => source.path) ?? [];
+  if (byAgent.length) ctx.ui.notify(`Old task sources the agent migrates to docs/ROADMAP.md by hand: ${byAgent.join(", ")}`, "warning");
   if (plan.nextAction !== "ask-adopt") return;
   const chosen = [];
   for (const name of plan.offer) {
@@ -269,17 +271,21 @@ async function flowAdopt(pi, args, ctx) {
   const padron = ["missing", "outdated"].includes(plan.padron?.status);
   const padronBody = padron && `Write - **Padrón del panel:** ${plan.padron.expected} in ${plan.padron.file} (${plan.padron.status})? Its other lines stay as they are.`;
   const writePadron = padron && (await confirmed(ctx, "/flow-adopt padrón", padronBody));
-  if (chosen.length === 0 && !hook && !writePadron) return;
-  const apply = ["--apply", ...parsed.profile, ...(chosen.length > 0 ? ["--block", chosen.join(",")] : []), ...(hook ? ["--hook"] : []), ...(writePadron ? ["--padron"] : [])];
+  const tasks = plan.tasks && (plan.tasks.roadmap === "missing" || plan.tasks.migrate.length > 0);
+  const rows = tasks && plan.tasks.migrate.map((item) => `${item.id} (${item.unchecked} of ${item.total} steps unchecked)`);
+  const tasksBody = tasks && `${plan.tasks.roadmap === "missing" ? "Create" : "Append to"} docs/ROADMAP.md${rows.length ? `, one Pendiente row «Migrada; sin verificar» with a new ficha per OpenSpec change: ${rows.join(", ")}` : ""}? The old task files are never deleted.`;
+  const migrateTasks = tasks && (await confirmed(ctx, "/flow-adopt tasks", tasksBody));
+  if (chosen.length === 0 && !hook && !writePadron && !migrateTasks) return;
+  const apply = ["--apply", ...parsed.profile, ...(chosen.length > 0 ? ["--block", chosen.join(",")] : []), ...(hook ? ["--hook"] : []), ...(writePadron ? ["--padron"] : []), ...(migrateTasks ? ["--tasks"] : [])];
   const applied = await runShown(pi, ctx, "flow-adopt", apply);
   if (applied.outcome === "error") return;
   await runShown(pi, ctx, "flow-adopt", ["--check", ...parsed.profile]);
-  if (chosen.length > 0 || writePadron) ctx.ui.notify("AGENTS.md or docs/ORQUESTACION.md changed: deliver it like any change, with /flow-commit and /flow-pr.", "info");
+  if (chosen.length > 0 || writePadron || migrateTasks) ctx.ui.notify("AGENTS.md, docs/ORQUESTACION.md or docs/ROADMAP.md changed: deliver it like any change, with /flow-commit and /flow-pr.", "info");
 }
 
 export default function registerFlowCommands(pi) {
   pi.registerCommand("flow-adopt", {
-    description: "Show what adopting this repo would do ([--check] [--profile panel,sala,piloto]); each block, the hook and the padrón ask first",
+    description: "Show what adopting this repo would do ([--check] [--profile panel,sala,piloto]); each block, the hook, the padrón and the task migration ask first",
     handler: (raw, ctx) => flowAdopt(pi, splitArgs(raw), ctx),
   });
   pi.registerCommand("flow-base", {

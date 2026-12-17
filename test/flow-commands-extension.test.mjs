@@ -648,3 +648,39 @@ test("/flow-adopt never offers to lower a newer padrón", async () => {
   assert.deepEqual(pi.runs, [["--plan", "--profile", "panel"]]);
   assert.deepEqual(pi.asked, []);
 });
+
+// FS68d: /flow-adopt asks once before migrating the OpenSpec changes to docs/ROADMAP.md and names the sources
+// the agent migrates by hand.
+const tasksPlanOnly = {
+  ...adoptPlan,
+  offer: [],
+  hook: { status: "present", detail: "x" },
+  obsolete: [],
+  leftovers: [],
+  padron: null,
+  tasks: {
+    roadmap: "missing",
+    sources: [{ path: "planning/", migratedBy: "agent" }, { path: "openspec/changes/add-login/tasks.md", migratedBy: "script" }],
+    migrate: [{ id: "add-login", change: "openspec/changes/add-login/tasks.md", unchecked: 2, total: 3, ficha: "odd/tasks/add-login.md" }],
+  },
+};
+
+test("/flow-adopt migrates the tasks only when confirmed and names the sources left to the agent", async () => {
+  const pi = fakeBase({ command: "flow-adopt", outputs: { "--plan": tasksPlanOnly }, confirms: [true] });
+
+  await pi.run("");
+
+  assert.deepEqual(pi.runs, [["--plan"], ["--apply", "--tasks"], ["--check"]]);
+  assert.match(pi.asked[0].body, /docs\/ROADMAP\.md.*add-login \(2 of 3 steps unchecked\)/s);
+  assert.match(pi.asked[0].body, /never deleted/);
+  assert.ok(pi.notices.some((notice) => notice.level === "warning" && /planning\//.test(notice.text) && !/add-login/.test(notice.text)));
+  assert.ok(pi.notices.some((notice) => /\/flow-commit/.test(notice.text)));
+});
+
+test("/flow-adopt migrates nothing when the tasks dialog is declined", async () => {
+  const pi = fakeBase({ command: "flow-adopt", outputs: { "--plan": tasksPlanOnly }, confirms: [false] });
+
+  await pi.run("");
+
+  assert.deepEqual(pi.runs, [["--plan"]]);
+});
