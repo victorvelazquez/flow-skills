@@ -3,8 +3,9 @@
  * scripts/flow-avance.mjs — the counting of /flow-avance, answered in JSON (FS56). Writes nothing.
  *
  * Usage:
- *   node flow-avance.mjs   Rows of docs/ROADMAP.md by state, the open rows ordered by their dependencies, the next row
- *                          (as /flow-next picks it) and the /flow-debt inventory; the agent only writes the report.
+ *   node flow-avance.mjs   Rows of docs/ROADMAP.md by state, the open rows ordered by their dependencies, the computed
+ *                          states and the next row (both from flow-states.mjs) and the /flow-debt inventory; the agent
+ *                          only writes the report.
  *
  * `outcome` is `ok`, `no-roadmap` (exit 1) or `error` (exit 2).
  */
@@ -14,6 +15,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 
 import { runFileSafe } from "./lib/helpers.mjs";
+import { computeStates } from "./lib/roadmap-states.mjs";
 import { ROADMAP_PATH, openDependencies, roadmapRows, rowDependencies } from "./lib/task-ficha-gate.mjs";
 
 const SCHEMA = "flow-avance/v1";
@@ -65,12 +67,6 @@ function routeEntry({ row, cycle }, rows) {
   return { ...entry, reason: notas.length > MAX_REASON ? `${notas.slice(0, MAX_REASON)}…` : notas };
 }
 
-// The same row /flow-next takes: the first Pendiente whose table dependencies are all Completada.
-function nextRow(rows) {
-  const row = rows.find((candidate) => candidate.estado === "Pendiente" && openDependencies(candidate, rows).length === 0);
-  return row ? { id: row.id, entrega: row.fields.Entrega ?? "" } : null;
-}
-
 // Through `flow-debt list`, so the store keeps its own validation; archived items are neither listed nor counted.
 function debtInventory(root) {
   const listed = runFileSafe(process.execPath, [DEBT_SCRIPT, "list", "--status", "all"], { cwd: root });
@@ -101,12 +97,14 @@ function main() {
   const rows = fs.existsSync(file) ? roadmapRows(fs.readFileSync(file, "utf8")) : [];
   if (!rows.length) finish({ outcome: "no-roadmap", reason: `${ROADMAP_PATH} is missing or has no table with ID and Estado columns` }, 1);
 
+  const states = computeStates(root, rows);
   finish({
     outcome: "ok",
     counts: countByState(rows),
     total: rows.length,
     inProgress: rows.filter((row) => row.estado === "En curso").map((row) => row.id),
-    next: nextRow(rows),
+    next: states.next,
+    states,
     route: orderedRoute(rows).map((entry) => routeEntry(entry, rows)),
     debt: debtInventory(root),
   });
