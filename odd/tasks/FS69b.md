@@ -1,0 +1,34 @@
+# FS69b — Cola en olas en flow-skills
+
+Fila FS69b de `docs/ROADMAP.md`, parte 2 de 2 de FS69. El contexto completo y las decisiones del 15-dic y del 17-dic están en `odd/tasks/FS69.md`.
+
+## Qué es
+
+repo-panel arma hoy la cola de trabajo de los repos de una sala (`/api/room/cola`): en cada ola, cada miembro aporta su próxima tarea lista, y una tarea espera mientras una dependencia suya, propia o de otro miembro por prefijo (por ejemplo `CORE-E09`), no esté `Completada` en la rama base remota. La tarea pasa ese cálculo al script de estados de FS69a, en JSON versionado, para que funcione sin repo-panel.
+
+## Decisiones
+
+- 17-dic — Los miembros salen de `sala.json`, que el script recibe con `--sala <dir>`, con el mismo formato que repo-panel (`miembros[{nombre, ruta, prefijo}]`).
+- 17-dic — Una sola regla de `En revisión`, la de FS69a, que en la cola también acepta `PREFIJO-ID`.
+
+## Cuidados
+
+- Sin red o sin `gh`, el estado queda «no cubierto»: nunca inventa un estado.
+- La salida es un contrato JSON versionado (campo `schema`) que repo-panel consume (riesgo alto, ítem 3): verificación independiente.
+- Un miembro ilegible no oculta a los demás: queda informado como ilegible.
+
+## Plan propuesto
+
+Propuesto por el agente el 17-dic con lo que vio en repo-panel; no es una decisión de la persona.
+
+- Portar `loadSala` (`repo-panel/server/ronda.js`) y `buildCola`, `findDep` y `readMember` (`repo-panel/server/cola.js`), sin la caché ni el HTTP.
+- Leer el roadmap de cada miembro desde `origin/<base>` con `git show`, como hoy, y reusar `matchesUnitId` de `scripts/lib/roadmap-states.mjs`.
+- Probar con las situaciones de `repo-panel/test/rp256a-cola.test.js`.
+
+## Abierto
+
+- ¿El script calcula también `En curso` desde una rama local sin trabajo, como hace repo-panel (`lib.js:390-391`), y `next` la saltea? Recomendación: sí, porque repo-panel va a correr este script en lugar del suyo y sin eso su `next` cambia; falta la decisión de la persona.
+
+## Criterios
+
+- C2 — La cola sale en olas por dependencias entre miembros con prefijos, como `CORE-E09` (evidencia: prueba)
