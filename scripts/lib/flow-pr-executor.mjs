@@ -10,6 +10,7 @@ import {
 } from "./flow-pr-contracts.mjs";
 import { inspect } from "./flow-pr-inspection.mjs";
 import { commitStatusArgs } from "./flow-pr-checks.mjs";
+import { redactSecrets } from "./redact-secrets.mjs";
 
 const PROTECTED = new Set(["main", "master", "dev", "develop", "development"]);
 export const MAX_GH_DIAGNOSTIC_BYTES = 512;
@@ -507,9 +508,6 @@ function verifyPr(cwd, env, target, number, runner) {
 }
 
 const MAX_CAUSE_MESSAGE = 500;
-const GITHUB_TOKEN = /gh[opsur]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}/g;
-// Git and gh echo remote URLs, which may carry `user:secret@` credentials.
-const URL_CREDENTIALS = /(:\/\/)[^\s/@]+@/g;
 // Both slash styles of the home directory, ignoring case (Windows paths are).
 function homePattern() {
     const home = os.homedir();
@@ -524,10 +522,7 @@ function sanitizedCause(error) {
     const home = homePattern();
     // Redact before cutting, so a secret at the edge never leaks half-shown.
     const scrub = (text, limit) =>
-        (home ? text.replace(home, "~") : text)
-            .replace(URL_CREDENTIALS, "$1[redacted]@")
-            .replace(GITHUB_TOKEN, "[redacted]")
-            .slice(0, limit);
+        redactSecrets(home ? text.replace(home, "~") : text).slice(0, limit);
     return {
         name: scrub(String(error?.name ?? "Error"), 64),
         message: scrub(String(error?.message ?? error ?? ""), MAX_CAUSE_MESSAGE),

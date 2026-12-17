@@ -127,8 +127,22 @@ test("C1: uncommitted changes on the branch of a task make it `Lista`; a merged 
   const { json } = run(script, root, gh);
 
   assert.deepEqual(json.rows.find((row) => row.id === "A5"), { id: "A5", estado: "Pendiente", computed: "Lista", via: "branch", branch: "feat/a5-now" });
-  assert.equal(json.rows.find((row) => row.id === "A6").computed, null);
+  assert.deepEqual(json.rows.find((row) => row.id === "A6"), { id: "A6", estado: "Pendiente", computed: "En curso", via: "branch", branch: "feat/a6-merged" }, "a merged branch is not `Lista`, only started");
   assert.deepEqual(json.next, { id: "A2", entrega: "Con PR abierto" }, "the next row skips the one already `Lista`");
+});
+
+// FS69b, decided on 17-dic: as repo-panel does, a local branch without work names a task that someone started.
+test("FS69b: a local branch without work makes a `Pendiente` row `En curso`, and the next row skips it", (t) => {
+  const { dir, root } = repo(t);
+  git(root, "branch", "feat/a2-started");
+  git(root, "branch", "feat/a3-started");
+  const gh = fakeGh(dir);
+
+  const { json } = run(script, root, gh);
+
+  assert.deepEqual(json.rows.find((row) => row.id === "A2"), { id: "A2", estado: "Pendiente", computed: "En curso", via: "branch", branch: "feat/a2-started" });
+  assert.equal(json.rows.find((row) => row.id === "A3").computed, null, "a row already written `En curso` is not computed again");
+  assert.deepEqual(json.next, { id: "A5", entrega: "La siguiente" });
 });
 
 test("C3: when `gh` fails, every open row is «no cubierto» and the gap says why", (t) => {

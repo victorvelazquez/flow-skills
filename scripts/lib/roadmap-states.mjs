@@ -1,5 +1,6 @@
 // FS69a: the states nobody writes in docs/ROADMAP.md, computed as the Orquestación registro block says:
-// `Lista` (done in the tree, not delivered) from Git and `En revisión` (pull request open) from the host.
+// `Lista` (done in the tree, not delivered) from Git and `En revisión` (pull request open) from the host; since FS69b
+// also `En curso` from a local branch without work, as repo-panel computes it.
 // Ported from repo-panel (`deriveUnitStates`, `derivedFacts`, `matchesUnitId`) so it runs without the panel.
 // Missing coverage never invents a state: an open row is then «no cubierto».
 import process from "node:process";
@@ -31,35 +32,48 @@ export function matchesUnitId(text, id) {
 
 const clip = (text) => (text.length > MAX_REASON ? `${text.slice(0, MAX_REASON)}…` : text);
 
-// Local refs only, never a fetch: the caller decides when the remote is refreshed.
-function gitFacts(root) {
-  const git = (...args) => runFileSafe("git", args, { cwd: root });
-  const base = DEFAULT_BRANCH_ORDER.find((name) => git("rev-parse", "-q", "--verify", `refs/remotes/origin/${name}`).ok);
-  if (!base) return { ok: false, reason: "no origin base branch (origin/main, origin/master or a development branch) to compare with" };
-  const listed = git("for-each-ref", `--no-merged=refs/remotes/origin/${base}`, "--format=%(refname:short)%09%(upstream:track)", "refs/heads");
-  const ahead = git("rev-list", "--count", `refs/remotes/origin/${base}..HEAD`);
-  const status = git("status", "--porcelain");
-  const failed = [listed, ahead, status].find((result) => !result.ok);
-  if (failed) return { ok: false, reason: clip(failed.output || "git failed") };
-  // A branch whose upstream is gone was merged on the host (squash): it is not pending delivery.
-  const branches = listed.stdout
+export const NO_ORIGIN_BASE = "no origin base branch (origin/main, origin/master or a development branch) to compare with";
+
+// The first branch of DEFAULT_BRANCH_ORDER that `origin` has, from local refs, or undefined.
+export function originBase(root) {
+  return DEFAULT_BRANCH_ORDER.find((name) => runFileSafe("git", ["rev-parse", "-q", "--verify", `refs/remotes/origin/${name}`], { cwd: root }).ok);
+}
+
+// `name<TAB>upstream track` lines of for-each-ref, without the base and without branches whose upstream is gone:
+// those were merged on the host (squash).
+const liveBranches = (listed, base) =>
+  listed
     .split("\n")
     .filter(Boolean)
     .map((line) => line.split("\t"))
     .filter(([name, track = ""]) => name !== base && !track.includes("gone"))
     .map(([name]) => name);
+
+// Local refs only, never a fetch: the caller decides when the remote is refreshed.
+function gitFacts(root) {
+  const git = (...args) => runFileSafe("git", args, { cwd: root });
+  const base = originBase(root);
+  if (!base) return { ok: false, reason: NO_ORIGIN_BASE };
+  const format = "--format=%(refname:short)%09%(upstream:track)";
+  const listed = git("for-each-ref", `--no-merged=refs/remotes/origin/${base}`, format, "refs/heads");
+  const all = git("for-each-ref", format, "refs/heads");
+  const ahead = git("rev-list", "--count", `refs/remotes/origin/${base}..HEAD`);
+  const status = git("status", "--porcelain");
+  const failed = [listed, all, ahead, status].find((result) => !result.ok);
+  if (failed) return { ok: false, reason: clip(failed.output || "git failed") };
   return {
     ok: true,
     base,
     current: git("symbolic-ref", "-q", "--short", "HEAD").stdout || null,
     dirty: status.stdout !== "",
     aheadCurrent: Number(ahead.stdout) > 0,
-    branches,
+    branches: liveBranches(listed.stdout, base),
+    localBranches: liveBranches(all.stdout, base),
   };
 }
 
 // FLOW_STATES_GH_SCRIPT runs a Node script instead of `gh`, so the tests never reach GitHub.
-function openPullRequests(root) {
+export function openPullRequests(root) {
   const fake = process.env.FLOW_STATES_GH_SCRIPT;
   const args = ["pr", "list", "--state", "open", "--limit", "100", "--json", "number,title,headRefName"];
   const listed = runFileSafe(fake ? process.execPath : "gh", fake ? [fake, ...args] : args, { cwd: root, timeout: GH_TIMEOUT_MS });
@@ -79,6 +93,9 @@ function rowState(row, facts) {
   const currentWork = facts.current && matchesUnitId(facts.current, row.id) && (facts.dirty || facts.aheadCurrent);
   const branch = currentWork ? facts.current : facts.branches.find((name) => matchesUnitId(name, row.id));
   if (branch) return { computed: "Lista", via: "branch", branch };
+  // Only a branch, without work: someone started the task (FS69b, as repo-panel computes it).
+  const started = [facts.current, ...facts.localBranches].find((name) => name && matchesUnitId(name, row.id));
+  if (started && row.estado !== "En curso") return { computed: "En curso", via: "branch", branch: started };
   return { computed: null };
 }
 

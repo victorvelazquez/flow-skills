@@ -1,5 +1,7 @@
 # FS69b — Cola en olas en flow-skills
 
+**Estado:** cerrada el 17-dic. `scripts/lib/sala-cola.mjs`, `--sala <dir>` en `scripts/flow-states.mjs`, `En curso` desde una rama local en `scripts/lib/roadmap-states.mjs`; pruebas en `test/flow-states-cola.test.mjs` y `test/flow-states-script.test.mjs`; verificación independiente PASS.
+
 Fila FS69b de `docs/ROADMAP.md`, parte 2 de 2 de FS69. El contexto completo y las decisiones del 15-dic y del 17-dic están en `odd/tasks/FS69.md`.
 
 ## Qué es
@@ -10,6 +12,7 @@ repo-panel arma hoy la cola de trabajo de los repos de una sala (`/api/room/cola
 
 - 17-dic — Los miembros salen de `sala.json`, que el script recibe con `--sala <dir>`, con el mismo formato que repo-panel (`miembros[{nombre, ruta, prefijo}]`).
 - 17-dic — Una sola regla de `En revisión`, la de FS69a, que en la cola también acepta `PREFIJO-ID`.
+- 17-dic — El script también calcula `En curso` desde una rama local sin trabajo, como repo-panel (`lib.js:390-391`), y `next` la saltea.
 
 ## Cuidados
 
@@ -27,8 +30,9 @@ Propuesto por el agente el 17-dic con lo que vio en repo-panel; no es una decisi
 
 ## Abierto
 
-- ¿El script calcula también `En curso` desde una rama local sin trabajo, como hace repo-panel (`lib.js:390-391`), y `next` la saltea? Recomendación: sí, porque repo-panel va a correr este script en lugar del suyo y sin eso su `next` cambia; falta la decisión de la persona.
+nada (la pregunta de `En curso` se decidió el 17-dic: ver `## Decisiones`).
 
 ## Criterios
 
 - C2 — La cola sale en olas por dependencias entre miembros con prefijos, como `CORE-E09` (evidencia: prueba)
+- C3 — Una rama local sin trabajo que nombra una fila `Pendiente` la calcula `En curso`, y `next` la saltea (evidencia: prueba)
