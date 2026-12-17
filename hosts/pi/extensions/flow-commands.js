@@ -256,6 +256,8 @@ async function flowAdopt(pi, args, ctx) {
   if (parsed.check) return void (await runShown(pi, ctx, "flow-adopt", ["--check", ...parsed.profile]));
   const plan = await runShown(pi, ctx, "flow-adopt", ["--plan", ...parsed.profile]);
   if (plan.hook && plan.hook.status !== "missing") ctx.ui.notify(`pre-commit hook: ${plan.hook.detail}`, "warning");
+  if (plan.obsolete?.length) ctx.ui.notify(`Obsolete agent instructions, never deleted by /flow-adopt: ${plan.obsolete.join(", ")}`, "warning");
+  if (plan.leftovers?.length) ctx.ui.notify(`AGENTS.md sections that repeat a block, never deleted by /flow-adopt: ${plan.leftovers.join("; ")}`, "warning");
   if (plan.nextAction !== "ask-adopt") return;
   const chosen = [];
   for (const name of plan.offer) {
@@ -264,17 +266,20 @@ async function flowAdopt(pi, args, ctx) {
     if (await confirmed(ctx, "/flow-adopt AGENTS.md", body)) chosen.push(name);
   }
   const hook = plan.hook?.status === "missing" && (await confirmed(ctx, "/flow-adopt pre-commit hook", `Install .git/hooks/pre-commit? ${plan.hook.detail}; commits on a task branch, like /flow-commit's, pass.`));
-  if (chosen.length === 0 && !hook) return;
-  const apply = ["--apply", ...parsed.profile, ...(chosen.length > 0 ? ["--block", chosen.join(",")] : []), ...(hook ? ["--hook"] : [])];
+  const padron = ["missing", "outdated"].includes(plan.padron?.status);
+  const padronBody = padron && `Write - **Padrón del panel:** ${plan.padron.expected} in ${plan.padron.file} (${plan.padron.status})? Its other lines stay as they are.`;
+  const writePadron = padron && (await confirmed(ctx, "/flow-adopt padrón", padronBody));
+  if (chosen.length === 0 && !hook && !writePadron) return;
+  const apply = ["--apply", ...parsed.profile, ...(chosen.length > 0 ? ["--block", chosen.join(",")] : []), ...(hook ? ["--hook"] : []), ...(writePadron ? ["--padron"] : [])];
   const applied = await runShown(pi, ctx, "flow-adopt", apply);
   if (applied.outcome === "error") return;
   await runShown(pi, ctx, "flow-adopt", ["--check", ...parsed.profile]);
-  if (chosen.length > 0) ctx.ui.notify("AGENTS.md changed: deliver it like any change, with /flow-commit and /flow-pr.", "info");
+  if (chosen.length > 0 || writePadron) ctx.ui.notify("AGENTS.md or docs/ORQUESTACION.md changed: deliver it like any change, with /flow-commit and /flow-pr.", "info");
 }
 
 export default function registerFlowCommands(pi) {
   pi.registerCommand("flow-adopt", {
-    description: "Show what adopting this repo would do ([--check] [--profile panel,sala,piloto]); each block and the hook ask first",
+    description: "Show what adopting this repo would do ([--check] [--profile panel,sala,piloto]); each block, the hook and the padrón ask first",
     handler: (raw, ctx) => flowAdopt(pi, splitArgs(raw), ctx),
   });
   pi.registerCommand("flow-base", {
