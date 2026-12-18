@@ -1,5 +1,51 @@
 # Changelog
 
+## [0.5.0](https://github.com/victorvelazquez/flow-skills/compare/v0.4.0...v0.5.0) (2026-12-18)
+
+
+### Features
+
+* **adopt:** add /flow-adopt plan and apply with pre-commit hook (FS68b) ([#174](https://github.com/victorvelazquez/flow-skills/issues/174)) ([f2815b4](https://github.com/victorvelazquez/flow-skills/commit/f2815b4bfac1e158e42bb2841bcfb3e742161f55))
+* **adopt:** add flow-adopt --check readiness report (FS68a) ([#173](https://github.com/victorvelazquez/flow-skills/issues/173)) ([ff8bb23](https://github.com/victorvelazquez/flow-skills/commit/ff8bb23ba411336a48e7e892c72b7ec8f7476935))
+* **adopt:** apply adoption from the Pi command (FS68c) ([#175](https://github.com/victorvelazquez/flow-skills/issues/175)) ([b443b04](https://github.com/victorvelazquez/flow-skills/commit/b443b0481fa7317671d910bca4f6c54b75b4f33f))
+* **avance:** add read-only flow-avance runtime script ([#160](https://github.com/victorvelazquez/flow-skills/issues/160)) ([29e343e](https://github.com/victorvelazquez/flow-skills/commit/29e343ec0a85510c0927862776193ae6f9b9bac6))
+* **avance:** FS69a compute roadmap states from Git in flow-states ([#177](https://github.com/victorvelazquez/flow-skills/issues/177)) ([63033e3](https://github.com/victorvelazquez/flow-skills/commit/63033e3d3dcf785b921d9b726371d6e63dfe8d65))
+* **commit:** block incomplete Pendiente task fichas (FS64) ([#142](https://github.com/victorvelazquez/flow-skills/issues/142)) ([664a310](https://github.com/victorvelazquez/flow-skills/commit/664a310cf3482b1cf303f921fe3231e48a099620))
+* **commit:** run /flow-check checks on the tree to commit at prepare (FS55) ([#158](https://github.com/victorvelazquez/flow-skills/issues/158)) ([208489d](https://github.com/victorvelazquez/flow-skills/commit/208489ded6e725a9da64eb645533ede1147f366c))
+* **flow-base:** FS67 add AGENTS.md block catalog with profiles ([#172](https://github.com/victorvelazquez/flow-skills/issues/172)) ([1989244](https://github.com/victorvelazquez/flow-skills/commit/1989244a9157914973fd839a9b4a5fe729112c57))
+* **flow-base:** report release-please permission status in --release-setup (FS44) ([#138](https://github.com/victorvelazquez/flow-skills/issues/138)) ([166dbd3](https://github.com/victorvelazquez/flow-skills/commit/166dbd3eb5bc41dfc1f0d11a59ff38f6c74c4e17))
+* **flow-build:** ask all questions once in a single interview stage ([#165](https://github.com/victorvelazquez/flow-skills/issues/165)) ([e6ef41c](https://github.com/victorvelazquez/flow-skills/commit/e6ef41cf5ee5e8adbfffa780dd9dc747a1649b98))
+* **flow-commit:** cut authoring to fewer calls ([#157](https://github.com/victorvelazquez/flow-skills/issues/157)) ([01a47f6](https://github.com/victorvelazquez/flow-skills/commit/01a47f643838497bba046e92372524078cfe637e))
+* **flow-docs-sync:** document parallel updates (FS63) ([#171](https://github.com/victorvelazquez/flow-skills/issues/171)) ([31eb1a2](https://github.com/victorvelazquez/flow-skills/commit/31eb1a29548dccabab23707adacd59acc8240e89))
+* **flow-learn:** add vault path guard script (FS60) ([#168](https://github.com/victorvelazquez/flow-skills/issues/168)) ([c2925b0](https://github.com/victorvelazquez/flow-skills/commit/c2925b01d138097bc51bacc42b8a30ac1ff95b31))
+* **flow-next:** add JSON runtime with gate, selection and --start ([#149](https://github.com/victorvelazquez/flow-skills/issues/149)) ([002765d](https://github.com/victorvelazquez/flow-skills/commit/002765dcaa844f6b4ad7de31b7378ae0b0a2fef3))
+* **flow-next:** ask only on open decisions and show a start brief ([#126](https://github.com/victorvelazquez/flow-skills/issues/126)) ([68e4c8a](https://github.com/victorvelazquez/flow-skills/commit/68e4c8a9e4cf1fdc70b830f32dc882d6bb03ca0b))
+* **flow-next:** save task context in the ficha when it is created ([#139](https://github.com/victorvelazquez/flow-skills/issues/139)) ([17c0d0a](https://github.com/victorvelazquez/flow-skills/commit/17c0d0a62ad1cc1b1e4fa832113405eaf9452cde))
+* **flow-pr:** invoke flow-review agent from flow-pr and flow-ship ([#136](https://github.com/victorvelazquez/flow-skills/issues/136)) ([8d80963](https://github.com/victorvelazquez/flow-skills/commit/8d8096347bcf958dda0741f9b99c55e20b132f6c))
+* **flow-pr:** propose motives for exception gates ([#143](https://github.com/victorvelazquez/flow-skills/issues/143)) ([0ddd9e2](https://github.com/victorvelazquez/flow-skills/commit/0ddd9e2ef4d9f800a7b87ab2f87a58f48b547d76))
+* **flow-pr:** read .NET dependencies from csproj and Directory.Packages.props ([#130](https://github.com/victorvelazquez/flow-skills/issues/130)) ([3daa080](https://github.com/victorvelazquez/flow-skills/commit/3daa0802f01f7337bd51c5a991719783a332fa5f))
+* **flow-pr:** render the JIRA COMMENT block with a script (FS53a) ([#155](https://github.com/victorvelazquez/flow-skills/issues/155)) ([5947b52](https://github.com/victorvelazquez/flow-skills/commit/5947b5222046deb616b587e2b937a8648eee0892))
+* **flow-review:** add all-or-nothing --verdicts batch (FS61) ([#169](https://github.com/victorvelazquez/flow-skills/issues/169)) ([ff329fa](https://github.com/victorvelazquez/flow-skills/commit/ff329faea85a8a3efc92e2db92a2097c809cc21f))
+* **flow-ship:** add mechanical stage script for /flow-ship (FS51) ([#150](https://github.com/victorvelazquez/flow-skills/issues/150)) ([70df62e](https://github.com/victorvelazquez/flow-skills/commit/70df62e466bd41bee1b68999bffc7ba855d22057))
+* **packs:** add FS37a .NET knowledge pack with EF Core migration rules ([#129](https://github.com/victorvelazquez/flow-skills/issues/129)) ([e6730d6](https://github.com/victorvelazquez/flow-skills/commit/e6730d6b19d769c41c3ecfbe0e305635673fcff6))
+* **packs:** detect .NET exported Swagger as contract-openapi ([#132](https://github.com/victorvelazquez/flow-skills/issues/132)) ([8fd77c0](https://github.com/victorvelazquez/flow-skills/commit/8fd77c05c2b4e0afed38f235d3f7cf13ce778aed))
+* **pi:** run /flow-base as an extension command with dialogs ([#154](https://github.com/victorvelazquez/flow-skills/issues/154)) ([cfdfafe](https://github.com/victorvelazquez/flow-skills/commit/cfdfafec48874c21e2aba4d3c23d6c483eaee2d5))
+* **pi:** run /flow-check and /flow-debt list without a model turn ([#151](https://github.com/victorvelazquez/flow-skills/issues/151)) ([054acef](https://github.com/victorvelazquez/flow-skills/commit/054acef7b345ab139c39e38624dd86c174a00cba))
+* **pi:** run /flow-review as an extension command without a model turn ([#152](https://github.com/victorvelazquez/flow-skills/issues/152)) ([a23933a](https://github.com/victorvelazquez/flow-skills/commit/a23933ac0355dacc142a7d71343e948ef84429f7))
+* **review:** add C# patterns to the dotnet pack prefilter ([#131](https://github.com/victorvelazquez/flow-skills/issues/131)) ([8fe50b2](https://github.com/victorvelazquez/flow-skills/commit/8fe50b2474de2e4d8e935f170c106e2ea0d59394))
+* **review:** add independent reviewer agent and judges gate in flow-pr ([#135](https://github.com/victorvelazquez/flow-skills/issues/135)) ([651366c](https://github.com/victorvelazquez/flow-skills/commit/651366cc440010c4b684052b795884bfa40718ba))
+* **sala:** port the room round command (FS70a) ([#179](https://github.com/victorvelazquez/flow-skills/issues/179)) ([c039849](https://github.com/victorvelazquez/flow-skills/commit/c039849ec1de840f66246bcf766b145dccdaa8cf))
+* **states:** queue room work in waves with --sala (FS69b) ([#178](https://github.com/victorvelazquez/flow-skills/issues/178)) ([2acaf98](https://github.com/victorvelazquez/flow-skills/commit/2acaf989fca97d9eccb19732746a2b633a84c09d))
+
+
+### Bug Fixes
+
+* **flow-pr:** create missing labels before opening or editing a PR ([#133](https://github.com/victorvelazquez/flow-skills/issues/133)) ([ca48655](https://github.com/victorvelazquez/flow-skills/commit/ca486552304c29433c983a6f9fea8fe3ab613abb))
+* **flow-pr:** report finalize phase and substeps, return review-missing ([#167](https://github.com/victorvelazquez/flow-skills/issues/167)) ([57547d8](https://github.com/victorvelazquez/flow-skills/commit/57547d8689b2efc4a086c5575ec803d7e5d52b15))
+* **gates:** stop false-blocking projects no pack covers ([#128](https://github.com/victorvelazquez/flow-skills/issues/128)) ([44ed327](https://github.com/victorvelazquez/flow-skills/commit/44ed3271e11cb78e5d44318b015ddc35726b70aa))
+* **package:** publish flow-pr-temp and test imports against files ([#144](https://github.com/victorvelazquez/flow-skills/issues/144)) ([eca8f8f](https://github.com/victorvelazquez/flow-skills/commit/eca8f8f4c80006e92a9f4c8cc9747eb696523284))
+* **pr:** show the rejected criteria evidence ref and the bare-path form (FS72) ([#159](https://github.com/victorvelazquez/flow-skills/issues/159)) ([0732c41](https://github.com/victorvelazquez/flow-skills/commit/0732c4184ebb6474f84a80b7515d3f082ef2e081))
+
 ## [0.4.0](https://github.com/victorvelazquez/flow-skills/compare/v0.3.1...v0.4.0) (2026-12-12)
 
 
